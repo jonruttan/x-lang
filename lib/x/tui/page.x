@@ -32,8 +32,8 @@
 (module x/tui/page)
 (import x/type/class)
 (import x/type/vector)
-(import x/codec/utf8 utf8-cp-at utf8-width)
-(import x/tui/width char-width text-width)
+(import x/codec/utf8 utf8-width)
+(import x/tui/width text-width text-fit text-fit-to)
 (import x/tui/style)
 (import x/tui/screen Screen screen-put! screen-fill! screen-row-cells screen-row!)
 (import x/protocol/str/str8 str-find-byte)
@@ -229,14 +229,6 @@
            (first pieces))))))
 
 ; --- tokens to lines -------------------------------------------------------
-; The first bytes of S, from I, that fit in W columns: their end.  S is N
-; bytes: its length is measured once, not a character at a time.
-(def %pg-fit-to
-  (fn (self s i w n)
-    (match ((int= i n) i)
-           ((int< w (char-width (utf8-cp-at s i))) i)
-           (#t (self s (int+ i (utf8-width s i)) (int+ w (int- 0 (char-width (utf8-cp-at s i)))) n)))))
-(def %pg-fit (fn (_ s i w) (%pg-fit-to s i w (str-byte-len s))))
 (def %pg-frags-width
   (fn (self frags) (match ((eq? frags ()) 0) (#t (int+ (%pg-4th (first frags)) (self (rest frags)))))))
 ; Tokens laid out WIDTH wide: lines, in order.
@@ -248,7 +240,7 @@
     ; A fragment wider than what is left of the line, broken where it runs out.
     (def broken! (fn (go f)
       (def s (first f))
-      (def e (%pg-fit s 0 (int+ width (int- 0 col))))
+      (def e (text-fit s 0 (int+ width (int- 0 col))))
       (match
         ((int= e (str-byte-len s)) (run! s (%pg-2nd f) (%pg-3rd f) (text-width s)))
         ((match ((int= e 0) (int= col 0)) (#t #f))
@@ -324,7 +316,7 @@
            (match ((int= e n) (pair (list (list (str-byte-sub s i (int- e i)) 0 ())) out))
                   (#t (do (%pg-tidy! 1)
                           (self s e n width (pair (list (list (str-byte-sub s i (int- e i)) 0 ())) out))))))
-         ((fn (_ e) (match ((int= e i) (int+ i (utf8-width s i))) (#t e))) (%pg-fit-to s i width n))))
+         ((fn (_ e) (match ((int= e i) (int+ i (utf8-width s i))) (#t e))) (text-fit-to s i width n))))
       ((int= i 0) (pair (list (list s 0 ())) out))
       (#t (pair (list (list (str-byte-sub s i (int- n i)) 0 ())) out)))))
 
