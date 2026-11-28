@@ -202,9 +202,9 @@
         (%dc-escaped (match ((null? title) "") (#t title)))
         "</title>\n</head>\n<body>\n" (Markdown html blocks) "</body>\n</html>\n"))))
 (def %dc-write-pdf
-  (fn (_ blocks title)
+  (fn (_ blocks title files)
     (import x/codec/pdf-write)
-    (match ((null? title) (PdfWrite bytes blocks)) (#t (PdfWrite bytes blocks title)))))
+    (PdfWrite bytes blocks title files)))
 (def %dc-write-text
   (fn (_ blocks width)
     (import x/tui/page)
@@ -215,11 +215,11 @@
                      (List range 0 (Page count page))))))
      (Page markdown blocks width))))
 (def %dc-write
-  (fn (_ format blocks title width)
+  (fn (_ format blocks title width files)
     (match
       ((str=? format "markdown") (%dc-write-markdown blocks))
       ((str=? format "html") (%dc-write-html blocks title))
-      ((str=? format "pdf") (%dc-write-pdf blocks title))
+      ((str=? format "pdf") (%dc-write-pdf blocks title files))
       ((str=? format "text") (%dc-write-text blocks width))
       (#t (%dc-unknown format)))))
 
@@ -275,16 +275,17 @@
       (%dc-read format s (match ((null? length) (str-byte-len s)) (#t (first length)))))
     (method write (self (param format STRING "A format's name, from (Document formats)")
                         (param blocks LIST "A document's blocks")
-                        . (param more ANY "Optionally the title, then the columns of text; nil and 80 unless given"))
-      (doc "A document written in a format: the file as (BUF START LENGTH), a string for every format but one that holds bytes past text. Markdown is written by x/codec/markdown-write and a PDF by x/codec/pdf-write; HTML is a page of what (Markdown html) writes under the title; text is the document laid out as x/tui/page lays it, a line no wider than the columns. A title of nil is the document's first heading. Raises a label 'value for a format not among (Document formats)."
+                        . (param more ANY "Optionally the title, then the columns of text, then the image files, each (DEST . FILE) as (PdfWrite bytes) takes them; nil, 80 and nil unless given"))
+      (doc "A document written in a format: the file as (BUF START LENGTH), a string for every format but one that holds bytes past text. Markdown is written by x/codec/markdown-write and a PDF by x/codec/pdf-write, with the pictures of the image files given; HTML is a page of what (Markdown html) writes under the title; text is the document laid out as x/tui/page lays it, a line no wider than the columns. A title of nil is the document's first heading. Raises a label 'value for a format not among (Document formats)."
         (returns LIST "(BUF START LENGTH)")
         (example "(first (Document write \"markdown\" (list (list 'heading 1 (list \"Hi\")))))" "\"# Hi\\n\"")
         (example "(first (Document write \"text\" (list (list 'paragraph (list \"one two three\"))) () 10))" "\"one two\\nthree\\n\"")
         (example "(first (Document write \"html\" (list (list 'paragraph (list \"p\"))) \"A & B\"))" "\"<!DOCTYPE html>\\n<html>\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>A &amp; B</title>\\n</head>\\n<body>\\n<p>p</p>\\n</body>\\n</html>\\n\""))
-      ((fn (_ title width)
-         (%dc-write format blocks (match ((null? title) (%dc-title blocks)) (#t title)) width))
+      ((fn (_ title width files)
+         (%dc-write format blocks (match ((null? title) (%dc-title blocks)) (#t title)) width files))
        (match ((null? more) ()) (#t (first more)))
-       (match ((null? more) 80) ((null? (rest more)) 80) (#t (first (rest more))))))))
+       (match ((null? more) 80) ((null? (rest more)) 80) ((null? (first (rest more))) 80) (#t (first (rest more))))
+       (match ((null? more) ()) ((null? (rest more)) ()) ((null? (rest (rest more))) ()) (#t (first (rest (rest more)))))))))
 
 (doc (provide x/codec/document Document)
   (example "(null? (Document check (list (list 'thematic-break))))" "#t")

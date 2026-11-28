@@ -16,22 +16,26 @@
 ; Text is written in WinAnsiEncoding, so a character outside it -- outside
 ; Latin-1 and the quotes, dashes and few letters Windows adds -- is written
 ; as a question mark.  A link is its text with an annotation over it that
-; goes where the link goes, one rectangle a line; an image is its
-; alternative text,
-; a form's field its value, and raw HTML is left out.  Lengths are integers
-; in thousandths of a point: a width in the tables times a size is one.
+; goes where the link goes, one rectangle a line.  An image is a picture
+; when the writer is given its file's bytes and they are a JPEG, PNG or
+; GIF it sets, standing on lines of its own with its alternative text as
+; the picture's /Alt; else it is that text.  A form's field is its value,
+; and raw HTML is left out.  Lengths are integers in thousandths of a
+; point: a width in the tables times a size is one.
 ;
-; The file is plain: its content streams are not compressed, and the only
-; bytes past ASCII are text's.  Not yet here: a link's title, images,
-; other page sizes and fonts, and justified text.
+; The file is plain but for its pictures: its content streams are not
+; compressed, and the only bytes past ASCII are text's and pictures'.  Not
+; yet here: a link's title, an image's title, a picture inside a line or a
+; table, other page sizes and fonts, and justified text.
 
 (module x/codec/pdf-write)
 (import x/type/class)
 (import x/core/list)
 (import x/type/vector)
 (import x/codec/pdf-glyphs pdf-encoding)
+(import x/codec/bytes)
 
-(import x/core/doors int% int& int* int+ int- int/ int< int<< int= int| obj-make obj-ref obj-set! ptr-ref ptr-set! str->ptr str-byte-len str-make type-of)
+(import x/core/doors int% int& int* int+ int- int->ptr int/ int< int<< int= int| obj-make obj-ref obj-set! ptr->int ptr-ref ptr-set! str->ptr str-byte-len str-make type-of)
 
 ; --- the page ---------------------------------------------------------------
 (def %pw-width 612000)
@@ -229,19 +233,24 @@
 ; --- pages ------------------------------------------------------------------
 ; The state a document is set in: a vector of where the next line's top is,
 ; the page being set as content strings most recent first, the pages
-; done, each (CONTENT . ANNOTATIONS), the page being set's link
-; annotations most recent first, and the bars of the quotes open, each
-; (X . TOP), the innermost first.
+; done, each (CONTENT ANNOTATIONS PICTURES), the page being set's link
+; annotations most recent first, the bars of the quotes open, each
+; (X . TOP), the innermost first, the image files given, each (DEST .
+; FILE), the pictures made from them, each (DEST . ENTRY) most recent
+; first, and the numbers of the pictures the page being set shows.
 (def %pw-vector (type-of (Vector make 0 ())))
 (def %pw-state
-  (fn (_)
-    (def s (obj-make %pw-vector 6))
+  (fn (_ files)
+    (def s (obj-make %pw-vector 9))
     (obj-set! s 0 3)
     (obj-set! s 1 (int- %pw-height %pw-margin))
     (obj-set! s 2 ())
     (obj-set! s 3 ())
     (obj-set! s 4 ())
     (obj-set! s 5 ())
+    (obj-set! s 6 files)
+    (obj-set! s 7 ())
+    (obj-set! s 8 ())
     s))
 (def %pw-y (fn (_ s) (obj-ref s 1)))
 (def %pw-put! (fn (_ s text) (obj-set! s 2 (pair text (obj-ref s 2)))))
@@ -255,8 +264,10 @@
 (def %pw-page!
   (fn (_ s)
     (List for-each (fn (_ bar) (%pw-bar! s (first bar) (rest bar))) (obj-ref s 5))
-    (obj-set! s 3 (pair (pair (%str-concat (List reverse (obj-ref s 2))) (%str-concat (List reverse (obj-ref s 4)))) (obj-ref s 3)))
+    (obj-set! s 3 (pair (list (%str-concat (List reverse (obj-ref s 2))) (%str-concat (List reverse (obj-ref s 4))) (List reverse (obj-ref s 8)))
+                        (obj-ref s 3)))
     (obj-set! s 4 ())
+    (obj-set! s 8 ())
     (obj-set! s 2 ())
     (obj-set! s 1 (int- %pw-height %pw-margin))
     (obj-set! s 5 (List map (fn (_ bar) (pair (first bar) (%pw-y s))) (obj-ref s 5)))))
@@ -468,6 +479,179 @@
          (%pw-row! s (first l) widths edges aligns (match (head? (int= k 0)) (#t #f)))
          (self (rest l) (int+ k 1))))
      rows 0)))
+
+; --- pictures ---------------------------------------------------------------
+; An image is a picture when the writer was given its file's bytes: a JPEG
+; as its bytes are, which DCTDecode reads; a PNG's compressed rows as they
+; are when FlateDecode with the PNG predictors reads them so; any other
+; PNG, and a GIF, decoded, their colours compressed and their alphas a soft
+; mask of their own.  A picture is (W H STREAMS), each stream (DICTIONARY
+; REGION), the first the image and the second, when there is one, its
+; mask.  A pixel is a CSS pixel, 1/96 inch (CSS Values and Units 4,
+; section 6.2), 750 thousandths of a point.
+(def %pw-px 750)
+(def %pw-step (fn (_ p k) (int->ptr (int+ (ptr->int p) k))))
+; Whether the region R begins with the bytes BS.
+(def %pw-led?
+  (fn (_ r bs)
+    (match ((int< (List ref 2 r) (List length bs)) #f)
+           (#t ((fn (self i l) (match ((null? l) #t) ((int= (Bytes ref r i) (first l)) (self (int+ i 1) (rest l))) (#t #f))) 0 bs)))))
+; An image XObject's dictionary, but for its length.
+(def %pw-image
+  (fn (_ w h space bits more)
+    (Str8 append "/Type/XObject/Subtype/Image/Width " (Str8 str w) "/Height " (Str8 str h)
+                 "/ColorSpace" space "/BitsPerComponent " (Str8 str bits) more)))
+; A JPEG as its bytes: a Huffman-coded frame, baseline, extended or
+; progressive, of 8-bit samples, grey or colour.  Any other is nil.
+(def %pw-jpeg
+  (fn (_ r)
+    (import x/codec/jpeg)
+    (def fr (Jpeg frame (first r) (List ref 1 r) (List ref 2 r)))
+    (def n (List ref 2 fr))
+    (match ((not (List includes? (List ref 4 fr) (list 192 193 194))) ())
+           ((not (int= (List ref 3 fr) 8)) ())
+           ((not (List includes? n (list 1 3))) ())
+           (#t (list (first fr) (List ref 1 fr)
+                     (list (list (%pw-image (first fr) (List ref 1 fr) (match ((int= n 1) "/DeviceGray") (#t "/DeviceRGB")) 8 "/Filter/DCTDecode")
+                                 r)))))))
+; Decoded pixels, (W H RGBA): their colours, and their alphas when any is
+; not opaque, each compressed.
+(def %pw-pixels
+  (fn (_ d)
+    (import x/codec/deflate)
+    (def w (first d))
+    (def h (List ref 1 d))
+    (def n (int* w h))
+    (def rgb (str-make (int* 3 n)))
+    (def alpha (str-make n))
+    (def opaque?
+      ((fn (self i p q a all?)
+         (match ((int< i n)
+                  (do (ptr-set! q 0 (ptr-ref p 0 1) 1)
+                      (ptr-set! q 1 (ptr-ref p 1 1) 1)
+                      (ptr-set! q 2 (ptr-ref p 2 1) 1)
+                      (ptr-set! a 0 (ptr-ref p 3 1) 1)
+                      (self (int+ i 1) (%pw-step p 4) (%pw-step q 3) (%pw-step a 1) (match (all? (int= (%pw-u8 p 3) 255)) (#t #f)))))
+                (#t all?)))
+       0 (str->ptr (List ref 2 d)) (str->ptr rgb) (str->ptr alpha) #t))
+    (def zipped (fn (_ s len) ((fn (_ z) (list (first z) 0 (first (rest z)))) (Deflate zlib s 0 len))))
+    (list w h
+          (pair (list (%pw-image w h "/DeviceRGB" 8 "/Filter/FlateDecode") (zipped rgb (int* 3 n)))
+                (match (opaque? ()) (#t (list (list (%pw-image w h "/DeviceGray" 8 "/Filter/FlateDecode") (zipped alpha n)))))))))
+; A PNG's compressed rows as they are: not interlaced, grey or colour of 8
+; bits a sample or fewer, or a palette, with no alpha and no tRNS.  Any
+; other PNG is decoded.
+(def %pw-png
+  (fn (_ r)
+    (import x/codec/png)
+    (def parts (Png parts (first r) (List ref 1 r) (List ref 2 r)))
+    (def hd (first parts))
+    (def w (first hd))
+    (def depth (List ref 2 hd))
+    (def ct (List ref 3 hd))
+    (def plte (List ref 1 parts))
+    (def entries (int/ (match ((null? plte) 0) (#t (List ref 2 plte))) 3))
+    (match ((match ((int= (List ref 4 hd) 1) #t) ((not (null? (List ref 2 parts))) #t) ((int< 8 depth) #t) (#t (List includes? ct (list 4 6))))
+             (%pw-pixels (Png decode (first r) (List ref 1 r) (List ref 2 r))))
+           (#t (list w (List ref 1 hd)
+                     (list (list (%pw-image w (List ref 1 hd)
+                                   (match ((int= ct 0) "/DeviceGray") ((int= ct 2) "/DeviceRGB")
+                                          (#t (Str8 append "[/Indexed/DeviceRGB " (Str8 str (int- entries 1)) "<" (Bytes hex (Bytes sub plte 0 (int* 3 entries))) ">]")))
+                                   depth
+                                   (Str8 append "/Filter/FlateDecode/DecodeParms<</Predictor 15/Colors " (match ((int= ct 2) "3") (#t "1"))
+                                                "/BitsPerComponent " (Str8 str depth) "/Columns " (Str8 str w) ">>"))
+                                 (List ref 3 parts))))))))
+(def %pw-gif
+  (fn (_ r)
+    (import x/codec/gif)
+    (%pw-pixels (Gif decode (first r) (List ref 1 r) (List ref 2 r)))))
+; The picture of an image file's bytes R, or nil when they are no image
+; this sets or a malformed one.
+(def %pw-picture
+  (fn (_ r)
+    (guard (e (match ((eq? (Err label e) (lit value)) ()) (#t (error e))))
+      (match ((%pw-led? r (list 255 216)) (%pw-jpeg r))
+             ((%pw-led? r (list 137 80 78 71 13 10 26 10)) (%pw-png r))
+             ((%pw-led? r (list 71 73 70 56)) (%pw-gif r))
+             (#t ())))))
+; The picture the inline X stands for, as (NUMBER W H STREAMS), or nil:
+; one when X is an image whose destination's file was given and is a
+; picture.  A destination's picture is made once, numbered from 1 in the
+; order made.
+(def %pw-entry
+  (fn (_ s x)
+    (match ((str? x) ())
+           ((not (eq? (first x) (lit image))) ())
+           ((null? (obj-ref s 6)) ())
+           (#t ((fn (_ dest)
+                  ((fn (_ made)
+                     (match ((null? made)
+                              ((fn (_ pic)
+                                 (def entry (match ((null? pic) ()) (#t (pair (int+ 1 (List length (List filter (fn (_ e) (not (null? (rest e)))) (obj-ref s 7)))) pic))))
+                                 (obj-set! s 7 (pair (pair dest entry) (obj-ref s 7)))
+                                 entry)
+                               ((fn (_ file) (match ((null? file) ()) (#t (%pw-picture (rest file)))))
+                                (List find (fn (_ e) (equal? (first e) dest)) (obj-ref s 6)))))
+                            (#t (rest made))))
+                   (List find (fn (_ e) (equal? (first e) dest)) (obj-ref s 7))))
+                (List ref 1 x))))))
+; The text of INLINES, their styles left out.
+(def %pw-plain
+  (fn (self inlines)
+    (%str-concat
+      (List map
+        (fn (_ x)
+          (match ((str? x) x)
+                 ((List includes? (first x) (list (lit emph) (lit strong))) (self (List ref 1 x)))
+                 ((eq? (first x) (lit code)) (List ref 1 x))
+                 ((List includes? (first x) (list (lit link) (lit image))) (self (List ref 3 x)))
+                 ((List includes? (first x) (list (lit softbreak) (lit hardbreak))) " ")
+                 (#t "")))
+        inlines))))
+; A paragraph's INLINES as what is set one after another: (text . INLINES)
+; for a run of inlines, (picture ENTRY ALT) for an image that is a picture.
+(def %pw-parts
+  (fn (_ s inlines)
+    ((fn (self l run acc)
+       (def close (fn (_) (match ((null? run) acc) (#t (pair (pair (lit text) (List reverse run)) acc)))))
+       (match ((null? l) (List reverse (close)))
+              (#t ((fn (_ e)
+                     (match ((null? e) (self (rest l) (pair (first l) run) acc))
+                            (#t (self (rest l) () (pair (list (lit picture) e (%pw-plain (List ref 3 (first l)))) (close))))))
+                   (%pw-entry s (first l))))))
+     inlines () ())))
+; Set the picture ENTRY from the left edge X, a CSS pixel a pixel, made
+; smaller to fit the width right of X and a page's height, on the next page
+; when this one has no room.  It is a marked-content sequence whose /Alt
+; is ALT.
+(def %pw-picture!
+  (fn (_ s entry alt x)
+    (def room (int- (int- %pw-width %pw-margin) x))
+    (def tall (int- %pw-height (int* 2 %pw-margin)))
+    (def across (List ref 1 entry))
+    (def down (List ref 2 entry))
+    ; LENGTH times NUM over DEN, to a hundredth of a point, so a product
+    ; stays inside a 32-bit word.
+    (def side (fn (_ length num den) (int* (int/ (int* (int/ length 10) num) den) 10)))
+    (def w1 (match ((int< room (int* across %pw-px)) room) (#t (int* across %pw-px))))
+    (def h1 (match ((int< room (int* across %pw-px)) (side room down across)) (#t (int* down %pw-px))))
+    (def w (match ((int< tall h1) (side tall across down)) (#t w1)))
+    (def h (match ((int< tall h1) tall) (#t h1)))
+    (%pw-need! s h)
+    (%pw-put! s (Str8 append "/Span<</Alt(" (%pw-title alt) ")>>BDC q " (%pw-number w) " 0 0 " (%pw-number h) " "
+                             (%pw-number x) " " (%pw-number (int- (%pw-y s) h)) " cm /Im" (Str8 str (first entry)) " Do Q EMC\n"))
+    (unless (List includes? (first entry) (obj-ref s 8)) (obj-set! s 8 (pair (first entry) (obj-ref s 8))))
+    (obj-set! s 1 (int- (%pw-y s) h))))
+; Set a paragraph's INLINES from the left edge X: its runs of text as lines,
+; its pictures between them.
+(def %pw-paragraph!
+  (fn (_ s inlines x)
+    (List for-each
+      (fn (_ part)
+        (match ((eq? (first part) (lit picture)) (%pw-picture! s (List ref 1 part) (List ref 2 part) x))
+               (#t (%pw-set! s (%pw-chunks (rest part) 0) x %pw-body 14000))))
+      (%pw-parts s inlines))))
+
 ; Set BLOCKS from the left edge X.  TIGHT? leaves less after a paragraph.
 (def %pw-blocks!
   (fn (blocks! s blocks x tight?)
@@ -476,7 +660,7 @@
         ((fn (_ kind)
            (match
              ((eq? kind (lit paragraph))
-               (do (%pw-set! s (%pw-chunks (List ref 1 b) 0) x %pw-body 14000)
+               (do (%pw-paragraph! s (List ref 1 b) x)
                    (%pw-down! s (match (tight? 2000) (#t 7000)))))
              ((eq? kind (lit heading))
                ((fn (_ size)
@@ -534,14 +718,60 @@
          (match ((int< i n) ((fn (_ at) (self (rest at) (pair (%pw-code (first at)) acc))) (%pw-cp p i n)))
                 (#t (List reverse acc))))
        0 ()))))
-; The file of PAGES, each (CONTENT . ANNOTATIONS), in order, with TITLE or
-; nil.
+; A stream's body, (HEAD REGION TAIL): its dictionary DICT with the length
+; of the bytes R, then R.
+(def %pw-stream
+  (fn (_ dict r)
+    (list (Str8 append "<<" dict "/Length " (Str8 str (List ref 2 r)) ">>\nstream\n") r "\nendstream")))
+; The bodies of PAGES, each (CONTENT ANNOTATIONS PICTURES): a page, the
+; object 14 + 2K for the page K from 0, and its content after it.  A page's
+; resources name the pictures it shows, NUMBERS each picture's object.
+(def %pw-page-bodies
+  (fn (_ pages numbers)
+    (def xobjects
+      (fn (_ shown)
+        (match ((null? shown) "")
+               (#t (Str8 append "/XObject<<"
+                                (%str-concat (List map (fn (_ i) (Str8 append "/Im" (Str8 str i) " " (Str8 str (List ref (int- i 1) numbers)) " 0 R")) shown))
+                                ">>")))))
+    ((fn (self l k)
+       (match ((null? l) ())
+              (#t (pair (Str8 append "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]"
+                                     (match ((str=? (List ref 1 (first l)) "") "") (#t (Str8 append "/Annots[" (List ref 1 (first l)) "]")))
+                                     "/Contents " (Str8 str (int+ 15 (int* 2 k)))
+                                     " 0 R/Resources<</Font<</F0 3 0 R/F1 5 0 R/F2 7 0 R/F3 9 0 R/F4 11 0 R>>"
+                                     (xobjects (List ref 2 (first l)))
+                                     ">>>>")
+                        (pair (Str8 append "<</Length " (Str8 str (Str8 length (first (first l)))) ">>\nstream\n" (first (first l)) "endstream")
+                              (self (rest l) (int+ k 1)))))))
+     pages 0)))
+; The bodies of PICTURES, NUMBERS each one's first object: its image, and
+; its mask, the object after it, when it has one.
+(def %pw-picture-bodies
+  (fn (_ pictures numbers)
+    ((fn (self ps ns)
+       (match ((null? ps) ())
+              (#t ((fn (_ streams)
+                     (List append
+                       (pair (%pw-stream (match ((null? (rest streams)) (first (first streams)))
+                                               (#t (Str8 append (first (first streams)) "/SMask " (Str8 str (int+ (first ns) 1)) " 0 R")))
+                                        (List ref 1 (first streams)))
+                             (List map (fn (_ m) (%pw-stream (first m) (List ref 1 m))) (rest streams)))
+                       (self (rest ps) (rest ns))))
+                   (List ref 2 (first ps))))))
+     pictures numbers)))
+; The file of PAGES, each (CONTENT ANNOTATIONS PICTURES), in order, with
+; TITLE or nil and PICTURES, each (W H STREAMS), in the order numbered.
 (def %pw-file
-  (fn (_ pages title)
+  (fn (_ pages title pictures)
     (def count (List length pages))
     ; The objects, numbered from 1: the catalogue, the page tree, five fonts
-    ; and their descriptors, the information, then a page and its content
-    ; for each page.
+    ; and their descriptors, the information, a page and its content for
+    ; each page, then each picture's streams, its mask after it.  A body is
+    ; its text, or a stream's (HEAD REGION TAIL).
+    (def numbers
+      ((fn (self l n) (match ((null? l) ()) (#t (pair n (self (rest l) (int+ n (List length (List ref 2 (first l)))))))))
+       pictures (int+ 14 (int* 2 count))))
     (def bodies
       (List append
         (list "<</Type/Catalog/Pages 2 0 R>>"
@@ -557,29 +787,28 @@
              (List ref f %pw-fonts)))
           (List range 0 5))
         (list (match ((null? title) "<<>>") (#t (Str8 append "<</Title(" (%pw-title title) ")>>"))))
-        (List flat-map
-          (fn (_ page)
-            (list (Str8 append "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]"
-                               (match ((str=? (rest page) "") "") (#t (Str8 append "/Annots[" (rest page) "]")))
-                               "/Contents "
-                               "0 0 R/Resources<</Font<</F0 3 0 R/F1 5 0 R/F2 7 0 R/F3 9 0 R/F4 11 0 R>>>>>>")
-                  (Str8 append "<</Length " (Str8 str (Str8 length (first page))) ">>\nstream\n" (first page) "endstream")))
-          pages)))
-    ; A page names its content, the object after it; the number is known
-    ; only here.
-    ((fn (self l n text rows)
-       (match
-         ((null? l)
-           ((fn (_ out) (list out 0 (Str8 length out)))
-            (Str8 append text "xref\n0 " (Str8 str n) "\n0000000000 65535 f \n" rows
-                         "trailer\n<</Size " (Str8 str n) "/Root 1 0 R/Info 13 0 R>>\nstartxref\n"
-                         (Str8 str (Str8 length text)) "\n%%EOF\n")))
-         (#t (self (rest l) (int+ n 1)
-                   (Str8 append text (Str8 str n) " 0 obj\n"
-                                (Str8 replace "/Contents 0 0 R" (Str8 append "/Contents " (Str8 str (int+ n 1)) " 0 R") (first l))
-                                "\nendobj\n")
-                   (Str8 append rows (Str8 pad-left 10 #\0 (Str8 str (Str8 length text))) " 00000 n \n")))))
-     bodies 1 "%PDF-1.4\n" "")))
+        (%pw-page-bodies pages numbers)
+        (%pw-picture-bodies pictures numbers)))
+    (def w (Bytes writer))
+    (Bytes put w "%PDF-1.4\n")
+    ; Each object where it starts in the file, in order.
+    (def starts
+      ((fn (self l k acc)
+         (match ((null? l) (List reverse acc))
+                (#t ((fn (_ at)
+                       (Bytes put w (Str8 append (Str8 str k) " 0 obj\n"))
+                       (match ((str? (first l)) (Bytes put w (first l)))
+                              (#t (List for-each (fn (_ part) (Bytes put w part)) (first l))))
+                       (Bytes put w "\nendobj\n")
+                       (self (rest l) (int+ k 1) (pair at acc)))
+                     (Bytes size w)))))
+       bodies 1 ()))
+    (def xref (Bytes size w))
+    (def objects (int+ 1 (List length starts)))
+    (Bytes put w (Str8 append "xref\n0 " (Str8 str objects) "\n0000000000 65535 f \n"))
+    (List for-each (fn (_ at) (Bytes put w (Str8 append (Str8 pad-left 10 #\0 (Str8 str at)) " 00000 n \n"))) starts)
+    (Bytes put w (Str8 append "trailer\n<</Size " (Str8 str objects) "/Root 1 0 R/Info 13 0 R>>\nstartxref\n" (Str8 str xref) "\n%%EOF\n"))
+    (Bytes written w)))
 
 (def-class PdfWrite ()
   (doc "A document as a PDF file: (PdfWrite bytes blocks) sets the document tree (x/codec/document) on US Letter pages in Helvetica and Courier, standard fonts a file need not carry, and answers the file's bytes."
@@ -587,17 +816,19 @@
     (see bytes))
   (static
     (method bytes (self (param blocks LIST "A document's blocks")
-                        . (param title STRING "Optionally the document's title, for the file's /Info"))
-      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination; an image is its alternative text, a field its value; raw HTML is left out."
+                        . (param more ANY "Optionally the document's title for the file's /Info, or nil; then the image files, each (DEST . FILE): the bytes of the file an image's destination DEST names, a region (BUF START LEN)"))
+      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination. An image whose file is given and is a JPEG, PNG or GIF is a picture on lines of its own, a CSS pixel a pixel, made smaller to fit the width and a page, its alternative text its /Alt; any other image is its alternative text. A field is its value; raw HTML is left out."
         (returns LIST "(BUF START LENGTH): the file")
         (example "(do (import x/codec/pdf-text) (def r (PdfWrite bytes (list (list 'heading 1 (list \"Hi\")) (list 'paragraph (list \"a \" (list 'strong (list \"b\")) \" c\"))) \"T\")) (list (PdfText title (first r) (List ref 2 r)) (PdfText parse (first r) (List ref 2 r))))" "(\"T\" (('heading 1 (\"Hi\")) ('paragraph (\"a \" ('strong (\"b\")) \" c\"))))"))
-      (def s (%pw-state))
+      (def s (%pw-state (match ((null? more) ()) ((null? (rest more)) ()) (#t (first (rest more))))))
       (%pw-blocks! s blocks %pw-margin #f)
       (%pw-page! s)
-      (%pw-file (List reverse (obj-ref s 3)) (match ((null? title) ()) (#t (first title)))))))
+      (%pw-file (List reverse (obj-ref s 3))
+                (match ((null? more) ()) (#t (first more)))
+                (List reverse (List map (fn (_ made) (List drop 1 (rest made))) (List filter (fn (_ made) (not (null? (rest made)))) (obj-ref s 7))))))))
 
 (doc (provide x/codec/pdf-write PdfWrite)
   (example "(do (import x/codec/pdf) (def r (PdfWrite bytes (list (list 'paragraph (list \"one\"))))) (List length (Pdf pages (Pdf open (first r) (List ref 2 r)))))" "1")
-  (note "The file is text but for the bytes of characters past ASCII, and holds no NUL, so its buffer is also a string.")
+  (note "With no pictures the file is text but for the bytes of characters past ASCII, and holds no NUL, so its buffer is also a string. A picture's bytes may hold NULs: read the file by its length.")
   (see PdfText)
   "A document tree written as a PDF file in the standard fonts, homed on the PdfWrite class.")

@@ -439,26 +439,37 @@
              %pure))
          %entry))))
 
-(def %decode
+; The image as its chunks keep it, checked: (HEADER PLTE tRNS DATA),
+; HEADER IHDR's fields, PLTE and tRNS each a region of S or nil, DATA the
+; IDAT chunks' data together, a region.
+(def %parts
   (fn (_ s start len)
     (def p (%at (str->ptr s) start))
     (unless (match ((int< len 8) #f) (#t (%signed? p 0 %signature))) (%fail "not a PNG: the signature does not match"))
-    (def cs (%chunks s (str->ptr s) (int+ start 8) (int+ start len) ()))
     (def base (str->ptr s))
+    (def cs (%chunks s base (int+ start 8) (int+ start len) ()))
     (def hd (%header base cs))
     (%check-critical base cs)
+    (def region (fn (_ c) (match ((eq? c ()) ()) (#t (list s (List ref 1 c) (List ref 2 c))))))
+    (when (match ((int= (List ref 3 hd) 3) (eq? (%find %PLTE cs) ())) (#t #f)) (%fail "a palette image with no PLTE"))
+    (list hd (region (%find %PLTE cs)) (region (%find %tRNS cs)) (%idat s base cs))))
+
+(def %decode
+  (fn (_ s start len)
+    (def parts (%parts s start len))
+    (def base (str->ptr s))
+    (def hd (first parts))
     (def w (first hd))
     (def h (List ref 1 hd))
     (def depth (List ref 2 hd))
     (def ct (List ref 3 hd))
-    (def plte (%find %PLTE cs))
-    (def trns (%find %tRNS cs))
-    (when (match ((int= ct 3) (eq? plte ())) (#t #f)) (%fail "a palette image with no PLTE"))
+    (def plte (List ref 1 parts))
+    (def trns (List ref 2 parts))
     (def bits (int* depth (%channels ct)))
     (def bpp (match ((int< bits 8) 1) (#t (int>> bits 3))))
     (def passes (match ((int= (List ref 4 hd) 1) %adam7) (#t %whole)))
     (def need (%need passes w h bits 0))
-    (def zr (%idat s base cs))
+    (def zr (List ref 3 parts))
     (def got (Inflate zlib (first zr) (List ref 1 zr) (List ref 2 zr)))
     (when (int< (List ref 1 got) need) (%fail "the image data is short"))
     (def z (str->ptr (first got)))
@@ -503,6 +514,13 @@
         (example "(do (import x/codec/bytes) (def r (Bytes of-hex \"89504e470d0a1a0a0000000d49484452000000020000000108020000007b40e8dd0000000f4944415408d763f8cfc0c0f09f010007ff01ff09a29f170000000049454e44ae426082\")) (def d (Png decode (first r) 0 (List ref 2 r))) (Bytes hex (list (List ref 2 d) 0 8)))" "\"ff0000ff00ff00ff\""))
       (def sp (%span s span))
       (%decode s (first sp) (first (rest sp))))
+    (method parts (self (param s STRING "Bytes holding a PNG")
+                        . (param span INTEGER "START, then LENGTH, as for size"))
+      (doc "The image as its chunks keep it, checked as decode checks it but not inflated: IHDR's fields, PLTE's and tRNS's data, and the IDAT chunks' data together, the one zlib stream of the filtered rows. What a writer that carries the compressed rows as they are needs: a PDF's FlateDecode with the PNG predictors reads DATA as it stands. Raises a label 'value naming what is wrong with a malformed image."
+        (returns LIST "((WIDTH HEIGHT DEPTH COLOUR-TYPE INTERLACE) PALETTE TRANSPARENCY DATA): PALETTE and TRANSPARENCY each a region (BUF START LEN) or nil, DATA a region")
+        (example "(do (import x/codec/bytes) (def r (Bytes of-hex \"89504e470d0a1a0a0000000d49484452000000020000000108020000007b40e8dd0000000f4944415408d763f8cfc0c0f09f010007ff01ff09a29f170000000049454e44ae426082\")) (def p (Png parts (first r) 0 (List ref 2 r))) (list (first p) (List ref 1 p) (List ref 2 p) (Bytes length (List ref 3 p))))" "((2 1 8 2 0) () () 15)"))
+      (def sp (%span s span))
+      (%parts s (first sp) (first (rest sp))))
     (method unfilter (self (param s STRING "Bytes holding rows, each a filter byte and then STRIDE bytes")
                            (param start INTEGER "Where the first row's filter byte is")
                            (param rows INTEGER "How many rows")
@@ -520,4 +538,4 @@
 
 (doc (provide x/codec/png Png)
   (example "(do (import x/codec/bytes) (let ((r (Bytes of-hex \"89504e470d0a1a0a0000000d49484452000000020000000108020000007b40e8dd0000000f4944415408d763f8cfc0c0f09f010007ff01ff09a29f170000000049454e44ae426082\"))) (Png size (first r) 0 (List ref 2 r))))" "(2 1)")
-  "PNG images decoded to RGBA in pure x-lang, with a differentially-verified compiled engine for the row loops: (Png decode s) answers (WIDTH HEIGHT RGBA), (Png size s) the size alone.")
+  "PNG images decoded to RGBA in pure x-lang, with a differentially-verified compiled engine for the row loops: (Png decode s) answers (WIDTH HEIGHT RGBA), (Png size s) the size alone, (Png parts s) its chunks as they are kept.")

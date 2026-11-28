@@ -184,3 +184,14 @@ NODE), or nil.  What the Markdown and HTML readers answer is sound.
 ```
 ---
     ("pdf" ("The title" ('heading 1 ("Head")) ('paragraph ("A " ('strong ("bold")) " word."))) (#t #t #t #t))
+
+### a PDF written with an image's file holds its picture, read back as an image of its alternative text
+
+```x
+(do (import x/codec/document) (import x/codec/bytes)
+  (def %dcs-png (Bytes of-hex "89504e470d0a1a0a0000000d49484452000000020000000108020000007b40e8dd0000000f4944415408d763f8cfc0c0f09f010007ff01ff09a29f170000000049454e44ae426082"))
+  (def %dcs-out (Document write "pdf" (list (list (lit paragraph) (list (list (lit image) "p.png" () (list "dot"))))) () () (list (pair "p.png" %dcs-png))))
+  (rest (Document read "pdf" (first %dcs-out) (List ref 2 %dcs-out))))
+```
+---
+    (('paragraph (('image "" () ("dot")))))

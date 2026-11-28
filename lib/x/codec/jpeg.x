@@ -611,7 +611,9 @@
      2 ())))
 
 ; The frame header's size, without decoding.
-(def %size
+; The first frame header's fields: (WIDTH HEIGHT COMPONENTS PRECISION
+; MARKER), the SOF segment being FF MARKER, its length, P, Y, X and Nf.
+(def %frame
   (fn (_ s start len)
     (def p (%at (str->ptr s) start))
     (unless (%signed? p len) (%fail "not a JPEG: no SOI marker"))
@@ -623,7 +625,7 @@
          ((int= m 255) (self (int+ i 1)))
          ((match ((int< 207 m) (int< m 219)) (#t #f)) (%fail "no frame header"))
          ((match ((int= m 196) #f) ((int= m 200) #f) ((int= m 204) #f) ((int< 191 m) (int< m 208)) (#t #f))
-           (do (%need i 9 len) (list (%u16 p (int+ i 7)) (%u16 p (int+ i 5)))))
+           (do (%need i 10 len) (list (%u16 p (int+ i 7)) (%u16 p (int+ i 5)) (%u8 p (int+ i 9)) (%u8 p (int+ i 4)) m)))
          (#t (self (int+ (int+ i 2) (%u16 p (int+ i 2)))))))
      2)))
 
@@ -638,7 +640,14 @@
         (returns LIST "(WIDTH HEIGHT)")
         (example "(do (import x/codec/bytes) (def r (Bytes of-hex \"ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080008000801011100ffc40014000100000000000000000000000000000005ffc40014100100000000000000000000000000000000ffda0008010100003f003dffd9\")) (Jpeg size (first r) 0 (List ref 2 r)))" "(8 8)"))
       (def sp (%span s span))
-      (%size s (first sp) (first (rest sp))))
+      (List take 2 (%frame s (first sp) (first (rest sp)))))
+    (method frame (self (param s STRING "Bytes holding a JPEG")
+                        . (param span INTEGER "START, then LENGTH, as for size"))
+      (doc "The first frame header's fields, without decoding: the width and height, how many components (1 grey, 3 colour, 4 CMYK), the bits a sample, and the code of the SOF marker, which names how the image is coded (ITU T.81 Table B.1): 192 baseline, 193 extended sequential, 194 progressive and 195 lossless, all Huffman-coded; 197 to 199 the same differential; 201 to 203 and 205 to 207 arithmetic-coded. What a writer that carries a JPEG as it is, as a PDF does, needs to know of it. Raises a label 'value when the bytes are not a JPEG."
+        (returns LIST "(WIDTH HEIGHT COMPONENTS PRECISION MARKER)")
+        (example "(do (import x/codec/bytes) (def r (Bytes of-hex \"ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080008000801011100ffc40014000100000000000000000000000000000005ffc40014100100000000000000000000000000000000ffda0008010100003f003dffd9\")) (Jpeg frame (first r) 0 (List ref 2 r)))" "(8 8 1 8 192)"))
+      (def sp (%span s span))
+      (%frame s (first sp) (first (rest sp))))
     (method decode (self (param s STRING "Bytes holding a JPEG")
                          . (param span INTEGER "START, then LENGTH, as for size"))
       (doc "Decode a baseline or extended sequential JPEG of 8-bit samples, one component or three, to RGBA at 8 bits a sample, alpha 255. Raises a label 'value naming what is wrong with a malformed image, or which kind of JPEG this does not decode."
@@ -649,4 +658,4 @@
 
 (doc (provide x/codec/jpeg Jpeg)
   (example "(do (import x/codec/bytes) (let ((r (Bytes of-hex \"ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080008000801011100ffc40014000100000000000000000000000000000005ffc40014100100000000000000000000000000000000ffda0008010100003f003dffd9\"))) (Jpeg size (first r) 0 (List ref 2 r))))" "(8 8)")
-  "Baseline JPEG images decoded to RGBA in pure x-lang: (Jpeg decode s) answers (WIDTH HEIGHT RGBA), (Jpeg size s) the size alone.")
+  "Baseline JPEG images decoded to RGBA in pure x-lang: (Jpeg decode s) answers (WIDTH HEIGHT RGBA), (Jpeg size s) the size alone, (Jpeg frame s) the frame header's fields.")
