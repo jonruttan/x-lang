@@ -22,6 +22,14 @@
 ;            hyphen or a number where a marker began the block -- is
 ;            an item, and the items side by side are a list.
 ;
+; Rules are read too: a path's level and plumb lines, stroked or filled
+; thin, are a page's rules.  Rules across and down that meet are a
+; table's grid, the runs in each of its cells that cell's text, a first
+; row all bold its header, and a column whose cells are set flush right or
+; centred aligned so.  A table a page breaks is read as one.  A rule two
+; inches long or more that is in no grid and under no text is a thematic
+; break.
+;
 ; A link annotation that goes to a URI makes the runs its rectangle is
 ; over a (link DEST nil INLINES): a run is the link's when its middle is
 ; inside, so a run that is part link and part not is all one or the
@@ -34,10 +42,10 @@
 ;
 ; Not yet here: a composite font with no /ToUnicode, vertical writing, a
 ; rotated page, text set out of reading order or in columns the producer
-; interleaved, tables, a list inside a list (its items join the outer
-; one), quotes, a link that goes to a place in the file and not to a
-; URI, and inline images' bytes, which are
-; passed over as they lex.
+; interleaved, a table with no rules, a cell that spans columns, a list
+; inside a list (its items join the outer one), quotes, a link that goes
+; to a place in the file and not to a URI, and inline images' bytes,
+; which are passed over as they lex.
 
 (module x/codec/pdf-text)
 (import x/type/class)
@@ -336,9 +344,15 @@
 (def %S-STACK 10)
 (def %S-RUNS 11)
 (def %S-FONTS 12)
+; The path being built, its parts most recent first, each (seg X1 Y1 X2 Y2)
+; or (rect X1 Y1 X2 Y2) on the page; the current point and the subpath's
+; start, (X Y SX SY); and the rules painted, each (h Y X1 X2) or (v X Y1 Y2).
+(def %S-PATH 13)
+(def %S-POINT 14)
+(def %S-RULES 15)
 (def %pt-state
   (fn (_)
-    (def s (%pt-node 13))
+    (def s (%pt-node 16))
     (%pt-put! s %S-CTM %pt-identity)
     (%pt-put! s %S-TM %pt-identity)
     (%pt-put! s %S-TLM %pt-identity)
@@ -414,6 +428,81 @@
               (#t (rest held))))
      (match ((%pt-tagged? ref (lit ref)) (List find (fn (_ e) (int= (first e) (first (rest ref)))) (%pt-get s %S-FONTS)))
             (#t ())))))
+; --- rules ------------------------------------------------------------------
+; The point X Y of user space on the page, through the matrix M.
+(def %pt-point
+  (fn (_ m x y)
+    (list (int+ (int+ (%pt-mul x (%pt-nth m 0)) (%pt-mul y (%pt-nth m 2))) (%pt-nth m 4))
+          (int+ (int+ (%pt-mul x (%pt-nth m 1)) (%pt-mul y (%pt-nth m 3))) (%pt-nth m 5)))))
+(def %pt-path-ops (list "m" "l" "re" "h" "c" "v" "y" "S" "s" "f" "F" "f*" "B" "B*" "b" "b*" "n"))
+; The rule from (X1, Y1) to (X2, Y2) onto RULES: across when it is level,
+; down when it is plumb, and nothing when it is neither or under a point
+; long.
+(def %pt-rule
+  (fn (_ x1 y1 x2 y2 rules)
+    (match ((match ((int< (%pt-abs (int- y1 y2)) 501) (int< 999 (%pt-abs (int- x1 x2)))) (#t #f))
+             (pair (list (lit h) (int/ (int+ y1 y2) 2) (%pt-min x1 x2) (%pt-max x1 x2)) rules))
+           ((match ((int< (%pt-abs (int- x1 x2)) 501) (int< 999 (%pt-abs (int- y1 y2)))) (#t #f))
+             (pair (list (lit v) (int/ (int+ x1 x2) 2) (%pt-min y1 y2) (%pt-max y1 y2)) rules))
+           (#t rules))))
+; The rules a painted path's part leaves: a stroked segment its line; a
+; rectangle filled or stroked no more than three points across, the line
+; down its middle; a wider one stroked, its four sides; a wider one only
+; filled, nothing.
+(def %pt-part-rules
+  (fn (_ part stroke? rules)
+    (def x1 (%pt-nth part 1))
+    (def y1 (%pt-nth part 2))
+    (def x2 (%pt-nth part 3))
+    (def y2 (%pt-nth part 4))
+    (match
+      ((eq? (first part) (lit seg)) (match (stroke? (%pt-rule x1 y1 x2 y2 rules)) (#t rules)))
+      ((int< (%pt-abs (int- y1 y2)) 3001) (%pt-rule x1 (int/ (int+ y1 y2) 2) x2 (int/ (int+ y1 y2) 2) rules))
+      ((int< (%pt-abs (int- x1 x2)) 3001) (%pt-rule (int/ (int+ x1 x2) 2) y1 (int/ (int+ x1 x2) 2) y2 rules))
+      (stroke? (%pt-rule x1 y1 x2 y1 (%pt-rule x1 y2 x2 y2 (%pt-rule x1 y1 x1 y2 (%pt-rule x2 y1 x2 y2 rules)))))
+      (#t rules))))
+; Follow the path operator OP with its operands ARGS, most recent first.
+(def %pt-path!
+  (fn (_ ps op args)
+    (def arg (fn (_ k) (%pt-milli (%pt-nth args k))))
+    (def m (%pt-get ps %S-CTM))
+    (def at (%pt-get ps %S-POINT))
+    (def add! (fn (_ part) (%pt-put! ps %S-PATH (pair part (%pt-get ps %S-PATH)))))
+    (def to!
+      (fn (_ p)
+        (unless (null? at) (add! (list (lit seg) (%pt-nth at 0) (%pt-nth at 1) (first p) (first (rest p)))))
+        (%pt-put! ps %S-POINT (list (first p) (first (rest p)) (%pt-nth at 2) (%pt-nth at 3)))))
+    (def close!
+      (fn (_)
+        (unless (null? at)
+          (add! (list (lit seg) (%pt-nth at 0) (%pt-nth at 1) (%pt-nth at 2) (%pt-nth at 3)))
+          (%pt-put! ps %S-POINT (list (%pt-nth at 2) (%pt-nth at 3) (%pt-nth at 2) (%pt-nth at 3))))))
+    (def paint!
+      (fn (_ stroke?)
+        (def before (%pt-get ps %S-RULES))
+        (%pt-put! ps %S-RULES (List fold (fn (_ rules part) (%pt-part-rules part stroke? rules)) before (%pt-get ps %S-PATH)))
+        (%pt-put! ps %S-PATH ())
+        (%pt-put! ps %S-POINT ())))
+    (match
+      ((str=? op "m") ((fn (_ p) (%pt-put! ps %S-POINT (list (first p) (first (rest p)) (first p) (first (rest p))))) (%pt-point m (arg 1) (arg 0))))
+      ((str=? op "l") (to! (%pt-point m (arg 1) (arg 0))))
+      ((str=? op "re")
+        ((fn (_ a b)
+           (add! (list (lit rect) (first a) (first (rest a)) (first b) (first (rest b))))
+           (%pt-put! ps %S-POINT (list (first a) (first (rest a)) (first a) (first (rest a)))))
+         (%pt-point m (arg 3) (arg 2)) (%pt-point m (int+ (arg 3) (arg 1)) (int+ (arg 2) (arg 0)))))
+      ((str=? op "h") (close!))
+      ((str=? op "c") (%pt-put! ps %S-POINT (match ((null? at) ()) (#t (List append (%pt-point m (arg 1) (arg 0)) (List drop 2 at))))))
+      ((str=? op "v") (%pt-put! ps %S-POINT (match ((null? at) ()) (#t (List append (%pt-point m (arg 1) (arg 0)) (List drop 2 at))))))
+      ((str=? op "y") (%pt-put! ps %S-POINT (match ((null? at) ()) (#t (List append (%pt-point m (arg 1) (arg 0)) (List drop 2 at))))))
+      ((str=? op "s") (do (close!) (paint! #t)))
+      ((str=? op "b") (do (close!) (paint! #t)))
+      ((str=? op "b*") (do (close!) (paint! #t)))
+      ((str=? op "S") (paint! #t))
+      ((str=? op "B") (paint! #t))
+      ((str=? op "B*") (paint! #t))
+      ((str=? op "n") (do (%pt-put! ps %S-PATH ()) (%pt-put! ps %S-POINT ())))
+      (#t (paint! #f)))))
 ; Follow the objects VALUES of a content stream with the resources RES,
 ; adding runs to the state S.  DEPTH bounds forms inside forms.
 (def %pt-run!
@@ -455,6 +544,7 @@
                      ((str=? op "TL") (%pt-put! s %S-TL (%pt-milli (arg args 0))))
                      ((str=? op "Ts") (%pt-put! s %S-RISE (%pt-milli (arg args 0))))
                      ((str=? op "cm") (%pt-put! s %S-CTM (%pt-concat (%pt-matrix args) (%pt-get s %S-CTM))))
+                     ((List includes? op %pt-path-ops) (%pt-path! s op args))
                      ((str=? op "q")
                        (%pt-put! s %S-STACK
                          (pair (List map (fn (_ k) (%pt-get s k)) (list %S-CTM %S-FONT %S-SIZE %S-TC %S-TW %S-TH %S-TL %S-RISE))
@@ -481,7 +571,9 @@
           (first l))))
      values () 0)))
 ; A page's runs, in the order shown.
-(def %pt-runs
+(def %pt-runs (fn (_ f page) (List reverse (%pt-get (%pt-read f page) %S-RUNS))))
+; A page followed: the state its content streams leave.
+(def %pt-read
   (fn (_ f page)
     (def s (%pt-state))
     (def contents (Pdf lookup f page "Contents"))
@@ -495,7 +587,194 @@
            (Pdf resolve f c)))
         (match ((%pt-tagged? contents (lit array)) (rest contents)) ((null? contents) ()) (#t (list contents)))))
     (%pt-run! f s (Pdf lookup f page "Resources") values 8)
-    (List reverse (%pt-get s %S-RUNS))))
+    s))
+
+; --- tables -----------------------------------------------------------------
+; A table is a grid of rules: rules across and down that meet, two or more
+; of each, the runs inside its cells.  A grid is (TOP BOTTOM ACROSS DOWN),
+; ACROSS the heights its rules across are at, highest first, and DOWN where
+; its rules down are, leftmost first.  Rules a point apart are one.
+(def %pt-near? (fn (_ a b tolerance) (int< (%pt-abs (int- a b)) (int+ tolerance 1))))
+; Whether the rule across H and the rule down V meet.
+(def %pt-meet?
+  (fn (_ h v)
+    (match ((int< (%pt-nth v 1) (int- (%pt-nth h 2) 1500)) #f)
+           ((int< (int+ (%pt-nth h 3) 1500) (%pt-nth v 1)) #f)
+           ((int< (%pt-nth h 1) (int- (%pt-nth v 2) 1500)) #f)
+           ((int< (int+ (%pt-nth v 3) 1500) (%pt-nth h 1)) #f)
+           (#t #t))))
+; VALUES sorted by BEFORE?, with those a point from the one
+; before left out.
+(def %pt-distinct
+  (fn (_ values before?)
+    ((fn (self l acc)
+       (match ((null? l) (List reverse acc))
+              ((match ((null? acc) #f) (#t (%pt-near? (first l) (first acc) 1000))) (self (rest l) acc))
+              (#t (self (rest l) (pair (first l) acc)))))
+     (List sort before? values) ())))
+; The grids RULES make: each set of rules that meet one another, kept when
+; it holds two rules across and two down.
+(def %pt-grids
+  (fn (_ rules)
+    (def across (List filter (fn (_ r) (eq? (first r) (lit h))) rules))
+    (def down (List filter (fn (_ r) (eq? (first r) (lit v))) rules))
+    ; The rules that meet any of SEEN, met through others too.
+    (def grow
+      (fn (self hs vs hl vl)
+        ((fn (_ more-h more-v)
+           (match ((match ((null? more-h) (null? more-v)) (#t #f)) (pair hs vs))
+                  (#t (self (List append more-h hs) (List append more-v vs)
+                            (List filter (fn (_ h) (not (List includes? h more-h))) hl)
+                            (List filter (fn (_ v) (not (List includes? v more-v))) vl)))))
+         (List filter (fn (_ h) (List any? (fn (_ v) (%pt-meet? h v)) vs)) hl)
+         (List filter (fn (_ v) (List any? (fn (_ h) (%pt-meet? h v)) hs)) vl))))
+    ((fn (self hl vl acc)
+       (match
+         ((null? hl) (List reverse acc))
+         (#t ((fn (_ set)
+                (self (List filter (fn (_ h) (not (List includes? h (first set)))) hl)
+                      (List filter (fn (_ v) (not (List includes? v (rest set)))) vl)
+                      ((fn (_ ys xs)
+                         (match ((match ((int< 1 (List length ys)) (int< 1 (List length xs))) (#t #f))
+                                  (pair (list (first ys) (List last ys) ys xs) acc))
+                                (#t acc)))
+                       (%pt-distinct (List map (fn (_ h) (%pt-nth h 1)) (first set)) (fn (_ a b) (int< b a)))
+                       (%pt-distinct (List map (fn (_ v) (%pt-nth v 1)) (rest set)) (fn (_ a b) (int< a b))))))
+              (grow (list (first hl)) () (rest hl) vl)))))
+     across down ())))
+; Whether the run R is inside GRID: its middle across, its baseline down.
+(def %pt-inside?
+  (fn (_ grid r)
+    ((fn (_ mx y)
+       (match ((int< y (%pt-nth grid 1)) #f) ((int< (%pt-nth grid 0) y) #f)
+              ((int< mx (first (%pt-nth grid 3))) #f) ((int< (List last (%pt-nth grid 3)) mx) #f)
+              (#t #t)))
+     (int+ (%pt-nth r 0) (int/ (%pt-nth r 3) 2)) (%pt-nth r 1))))
+; Where among the bounds BOUNDS, in order, X falls: the place of the
+; last bound it is past by BEFORE?, from 0.
+(def %pt-slot
+  (fn (_ x bounds past?)
+    ((fn (self l k) (match ((null? (rest l)) (int- k 1)) ((past? x (first (rest l))) (self (rest l) (int+ k 1))) (#t k)))
+     bounds 0)))
+; The cells of GRID from RUNS: rows highest first, each its cells' runs
+; leftmost first.
+(def %pt-cells
+  (fn (_ grid runs)
+    (def ys (%pt-nth grid 2))
+    (def xs (%pt-nth grid 3))
+    (List map
+      (fn (_ r)
+        (List map
+          (fn (_ c)
+            (List filter
+              (fn (_ run)
+                (match ((int= r (%pt-slot (%pt-nth run 1) ys (fn (_ y b) (int< y b)))) (int= c (%pt-slot (int+ (%pt-nth run 0) (int/ (%pt-nth run 3) 2)) xs (fn (_ x b) (int< b x)))))
+                       (#t #f)))
+              runs))
+          (List range 0 (int- (List length xs) 1))))
+      (List range 0 (int- (List length ys) 1)))))
+; How a column's cells sit in it, from each cell's first line and the
+; column's edges LEFT and RIGHT: by which varies least from cell to cell
+; -- the gap on the left, the gap on the right, or the difference of the
+; two -- nil, right or center.  Nil too for cells set no one way, a point
+; and a half off or more, or too few cells to tell; nil is flush left, as
+; text is set.
+(def %pt-align
+  (fn (_ firsts left right)
+    (def lgs (List map (fn (_ line) (int- (%pt-nth line 0) left)) firsts))
+    (def rgs (List map (fn (_ line) (int- right (%pt-nth line 3))) firsts))
+    (def spread (fn (_ xs) (int- (List fold %pt-max (first xs) xs) (List fold %pt-min (first xs) xs))))
+    (def l (spread lgs))
+    (def r (spread rgs))
+    (def c (List fold (fn (_ m k) (%pt-max m (%pt-abs (int- (List ref k lgs) (List ref k rgs))))) 0 (List range 0 (List length lgs))))
+    (match ((int< (List length firsts) 2) ())
+           ((int< 1500 (%pt-min l (%pt-min r c))) ())
+           ((match ((int< r l) #f) ((int< c l) #f) (#t #t)) ())
+           ((int< c r) (lit center))
+           (#t (lit right)))))
+; The table the grid GRID makes of RUNS, as a block that waits for the
+; links' destinations: (pt-table HEAD? ALIGNS ROWS), a row its cells'
+; lines.  Rows and columns with nothing in them are left out; a first row
+; all bold, of two or more, is the header, its bold taken off.
+(def %pt-grid-table
+  (fn (_ grid runs)
+    (def all (%pt-cells grid runs))
+    (def rows (List filter (fn (_ row) (List any? (fn (_ c) (not (null? c))) row)) all))
+    (def used (List filter (fn (_ c) (List any? (fn (_ row) (not (null? (List ref c row)))) rows)) (List range 0 (List length (first all)))))
+    (def kept (List map (fn (_ row) (List map (fn (_ c) (List ref c row)) used)) rows))
+    (def bold? (fn (_ r) (match ((str=? (%pt-trim (%pt-nth r 4)) "") #t) (#t (int= (int& (%pt-nth r 5) 1) 1)))))
+    (def head?
+      (match ((int< (List length kept) 2) #f)
+             (#t (List all? (fn (_ c) (List all? bold? c)) (first kept)))))
+    (def plain (fn (_ r) (List append (List take 5 r) (list (int- (%pt-nth r 5) (int& (%pt-nth r 5) 1))))))
+    (def lined
+      ((fn (_ rs) (List map (fn (_ row) (List map (fn (_ c) (%pt-lines c)) row)) rs))
+       (match (head? (pair (List map (fn (_ c) (List map plain c)) (first kept)) (rest kept))) (#t kept))))
+    (def xs (%pt-nth grid 3))
+    (list (lit pt-table) head?
+          (List map
+            (fn (_ c)
+              (%pt-align (List flat-map (fn (_ row) ((fn (_ ls) (match ((null? ls) ()) (#t (list (first ls))))) (List ref c row)))
+                                        lined)
+                         (List ref c xs) (List ref (int+ c 1) xs)))
+            (List range 0 (List length used)))
+          lined)))
+; A cell's lines as inlines, DESTS the links' destinations: its lines
+; joined by spaces, as a cell is one line of a table.
+(def %pt-cell
+  (fn (_ lines dests)
+    (match ((null? lines) ())
+           (#t (%pt-unbroken (%pt-inlines (%pt-joined lines) dests))))))
+; INLINES with each softbreak a space, inside links and styles too.
+(def %pt-unbroken
+  (fn (self inlines)
+    (%pt-merged
+      (List map
+        (fn (_ x)
+          (match ((str? x) x)
+                 ((%pt-tagged? x (lit softbreak)) " ")
+                 ((%pt-tagged? x (lit link)) (list (lit link) (%pt-nth x 1) (%pt-nth x 2) (self (%pt-nth x 3))))
+                 ((%pt-tagged? x (lit strong)) (list (lit strong) (self (%pt-nth x 1))))
+                 ((%pt-tagged? x (lit emph)) (list (lit emph) (self (%pt-nth x 1))))
+                 (#t x)))
+        inlines))))
+; A line that stands for a block found apart from the text: (X Y 0 X
+; pt-block BLOCK), Y its top.
+(def %pt-block? (fn (_ line) (eq? (%pt-nth line 4) (lit pt-block))))
+; Whether the rule across H is a thematic break: two inches long or more
+; and not under a run, as an underline is.
+(def %pt-break-rule?
+  (fn (_ h runs)
+    (match ((int< (int- (%pt-nth h 3) (%pt-nth h 2)) 144000) #f)
+           (#t (not (List any? (fn (_ r) (match ((int< (%pt-nth r 1) (%pt-nth h 1)) #f)
+                                                ((int< (int* (%pt-nth r 2) 4) (int* 10 (int- (%pt-nth r 1) (%pt-nth h 1)))) #f)
+                                                ((int< (int+ (%pt-nth r 0) (%pt-nth r 3)) (%pt-nth h 2)) #f)
+                                                ((int< (%pt-nth h 3) (%pt-nth r 0)) #f)
+                                                (#t #t)))
+                               runs))))))
+; A page's lines from the state PAGE it left, its runs RUNS: the runs a grid
+; holds read as a table, each table and each thematic break a line that
+; stands for it, set among the text's lines by its height.
+(def %pt-page-lines
+  (fn (_ page runs)
+    (def rules (%pt-get page %S-RULES))
+    (def grids (%pt-grids rules))
+    (def gridded? (fn (_ h) (List any? (fn (_ g) (match ((int< (%pt-nth h 1) (int- (%pt-nth g 1) 1000)) #f) ((int< (int+ (%pt-nth g 0) 1000) (%pt-nth h 1)) #f) (#t #t))) grids)))
+    (def blocks
+      (List append
+        (List map (fn (_ g) (list (first (%pt-nth g 3)) (%pt-nth g 0) 0 (List last (%pt-nth g 3)) (lit pt-block)
+                                  (%pt-grid-table g (List filter (fn (_ r) (%pt-inside? g r)) runs))))
+                  grids)
+        (List map (fn (_ h) (list (%pt-nth h 2) (%pt-nth h 1) 0 (%pt-nth h 3) (lit pt-block) (list (lit thematic-break))))
+                  (List filter (fn (_ h) (match ((eq? (first h) (lit h)) (match ((gridded? h) #f) (#t (%pt-break-rule? h runs)))) (#t #f)))
+                               rules))))
+    ; Each standing line goes before the first text line below it.
+    (List fold
+      (fn (_ lines b)
+        ((fn (self l) (match ((null? l) (list b)) ((int< (%pt-nth (first l) 1) (%pt-nth b 1)) (pair b l)) (#t (pair (first l) (self (rest l))))))
+         lines))
+      (%pt-lines (List filter (fn (_ r) (not (List any? (fn (_ g) (%pt-inside? g r)) grids))) runs))
+      (List sort (fn (_ a b) (int< (%pt-nth b 1) (%pt-nth a 1))) blocks))))
 
 ; --- lines ------------------------------------------------------------------
 ; A line is (X Y SIZE END PIECES): where it starts, its baseline, its
@@ -711,10 +990,11 @@
 ; The lines of one page as groups, each the lines of a block in order.
 (def %pt-groups
   (fn (_ lines body)
-    (def right (List fold (fn (_ m line) (%pt-max m (%pt-nth line 3))) 0 lines))
+    (def right (List fold (fn (_ m line) (match ((%pt-block? line) m) (#t (%pt-max m (%pt-nth line 3))))) 0 lines))
     ((fn (self l group count acc)
        (match
          ((null? l) (List reverse (match ((null? group) acc) (#t (pair (List reverse group) acc)))))
+         ((%pt-block? (first l)) (self (rest l) () 0 (pair (list (first l)) (match ((null? group) acc) (#t (pair (List reverse group) acc))))))
          ((null? group) (self (rest l) (list (first l)) 1 acc))
          ((match ((%pt-item-break? (List last group) (first l) body) #t) (#t (%pt-break? (first group) (first l) count right body)))
            (self (rest l) (list (first l)) 1 (pair (List reverse group) acc)))
@@ -908,19 +1188,27 @@
 ; lines' pieces are numbered into.
 (def %pt-blocks
   (fn (_ pages dests)
-    (def all (List flat-map (fn (_ lines) lines) pages))
+    (def all (List filter (fn (_ line) (not (%pt-block? line))) (List flat-map (fn (_ lines) lines) pages)))
     (def body (%pt-body all))
     (def sizes (%pt-heading-sizes all body))
     (def level
       (fn (_ line)
         ((fn (_ at) (match ((null? at) 6) ((int< 5 at) 6) (#t (int+ at 1))))
          (List index-of (int/ (int+ (%pt-nth line 2) 250) 500) sizes))))
-    (List flat-map
+    (%pt-tables-joined
+     (List flat-map
       (fn (_ lines)
         (%pt-listed
           (List flat-map
             (fn (_ group)
               (match
+                ((%pt-block? (first group))
+                  ((fn (_ b)
+                     (match ((eq? (first b) (lit pt-table))
+                              (list (list (lit table) (%pt-nth b 1) (%pt-nth b 2)
+                                          (List map (fn (_ row) (List map (fn (_ c) (%pt-cell c dests)) row)) (%pt-nth b 3)))))
+                            (#t (list b))))
+                   (%pt-nth (first group) 5)))
                 ((%pt-heading? (first group) body)
                   ((fn (_ text)
                      (match ((str=? text "") ()) (#t (list (list (lit heading) (level (first group)) (list text))))))
@@ -931,7 +1219,29 @@
                                    (%pt-item inlines group)))))
                      (%pt-merged (%pt-inlines (%pt-joined group) dests))))))
             (%pt-groups lines body))))
-      pages)))
+      pages))))
+; BLOCKS with a table that goes on from the one before it -- as many
+; columns, no header of its own, nothing between -- made one with it: a
+; table a page breaks is one table.
+(def %pt-tables-joined
+  (fn (self blocks)
+    (match
+      ((null? blocks) ())
+      ((null? (rest blocks)) blocks)
+      ((match ((eq? (first (first blocks)) (lit table))
+                (match ((eq? (first (first (rest blocks))) (lit table))
+                         (match ((%pt-nth (first (rest blocks)) 1) #f)
+                                (#t (int= (List length (%pt-nth (first blocks) 2)) (List length (%pt-nth (first (rest blocks)) 2))))))
+                       (#t #f)))
+              (#t #f))
+        ((fn (_ a b)
+           (self (pair (list (lit table) (%pt-nth a 1)
+                             (List map (fn (_ k) ((fn (_ x y) (match ((null? x) y) (#t x))) (List ref k (%pt-nth a 2)) (List ref k (%pt-nth b 2))))
+                                       (List range 0 (List length (%pt-nth a 2))))
+                             (List append (%pt-nth a 3) (%pt-nth b 3)))
+                       (rest (rest blocks)))))
+         (first blocks) (first (rest blocks))))
+      (#t (pair (first blocks) (self (rest blocks)))))))
 
 ; A text string object in UTF-8: UTF-16 after a byte order mark, else a byte
 ; a character.
@@ -974,13 +1284,14 @@
               ((fn (_ lines)
                  (heap-collect)
                  (pair (pair lines (first acc)) (List append (rest acc) (List map (fn (_ a) (%pt-nth a 4)) annotations))))
-               (%pt-lines (%pt-linked (%pt-runs f page) annotations (List length (rest acc))))))
+               ((fn (_ followed) (%pt-page-lines followed (%pt-linked (List reverse (%pt-get followed %S-RUNS)) annotations (List length (rest acc)))))
+                (%pt-read f page))))
             (%pt-annotations f page)))
          (pair () ())
          (Pdf pages f))))
     (method parse (self (param s STRING "Bytes holding a PDF file")
                         . (param length INTEGER "How many bytes; default s's length to its first NUL"))
-      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST nil INLINES). Raises a label 'value for a file (Pdf open) refuses."
+      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST nil INLINES). A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Raises a label 'value for a file (Pdf open) refuses."
         (returns LIST "A document's blocks")
         (sample "(PdfText parse bytes size)" "(('heading 1 (\"1 Hello\")) ('paragraph (\"This is a small paragraph\" ('softbreak) \"of text.\")))"))
       (PdfText blocks (Pdf open s (match ((null? length) (str-byte-len s)) (#t (first length))))))

@@ -214,6 +214,66 @@ extent can be counted.
 ---
     (1 ('name "Link") ('array ('real "82.395") ('real "706.8") ('real "98.895") ('real "717.8")) "https://x.test/" #t)
 
+## tables
+
+### a table written is read back: its header, its columns' alignment, a cell's styles, a long cell's lines and a link in it; a thematic break
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %ptt-back (fn (_ blocks) ((fn (_ r) (PdfText parse (first r) (List ref 2 r))) (PdfWrite bytes blocks))))
+  (def %ptt-long (list "A cell long enough to be broken over the lines of its column, " (list (lit link) "https://example.com/" () (list "a link in it")) " and more words after the link to end it."))
+  (def %ptt-doc
+    (list (list (lit paragraph) (list "Before."))
+          (list (lit table) #t (list () (lit center) (lit right))
+                (list (list (list "Left") (list "Centre") (list "Right"))
+                      (list (list "a") (list "b") (list "c"))
+                      (list (list (list (lit emph) (list "d"))) (list (list (lit code) "e")) (list "10"))
+                      (list %ptt-long (list "f") (list "200"))))
+          (list (lit thematic-break))
+          (list (lit paragraph) (list "After."))))
+  (list (equal? (%ptt-back %ptt-doc) %ptt-doc) (%ptt-back %ptt-doc)))
+```
+---
+    (#t (('paragraph ("Before.")) ('table #t (() 'center 'right) ((("Left") ("Centre") ("Right")) (("a") ("b") ("c")) ((('emph ("d"))) (('code "e")) ("10")) (("A cell long enough to be broken over the lines of its column, " ('link "https://example.com/" () ("a link in it")) " and more words after the link to end it.") ("f") ("200")))) ('thematic-break) ('paragraph ("After."))))
+
+### a column's alignment from cells of near one width: centred cells half a point apart, numbers of one width set right under a wider header
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %ptt-close
+    (list (list (lit table) #t (list () (lit center) (lit right))
+                (list (list (list "Name") (list "Centre") (list "Total"))
+                      (list (list "a") (list "b") (list "10"))
+                      (list (list "c") (list (list (lit code) "e")) (list "20"))))))
+  (equal? (%ptt-back %ptt-close) %ptt-close))
+```
+---
+    #t
+
+### a table a page breaks is one table
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text) (import x/codec/document)
+  (def %ptt-tall (list (list (lit table) #t (list ()) (pair (list (list "n")) (List map (fn (_ k) (list (list (Str8 str k)))) (List range 0 49))))))
+  ((fn (_ back) (list (equal? back %ptt-tall) (List length (List ref 3 (first back))) (Document check back))) (%ptt-back %ptt-tall)))
+```
+---
+    (#t 50 ())
+
+### a grid of filled rules is a table, a first row not bold no header; a rule under text is not a break, a rule alone is
+
+```x
+(do (import x/codec/pdf-text)
+  (def %ptt-grid
+    (%pts-page (Str8 append "100 600 200 0.5 re 100 620 200 0.5 re 100 640 200 0.5 re f 100 600 0.5 40.5 re 200 600 0.5 40.5 re 300 600 0.5 40.5 re f "
+                            "BT /F1 10 Tf 105 625 Td (a) Tj 100 0 Td (b) Tj -100 -20 Td (c) Tj 100 0 Td (d) Tj ET "
+                            "BT /F1 10 Tf 72 500 Td (under) Tj ET 0.5 w 72 498 m 300 498 l S 72 400 m 400 400 l S")
+               %pts-plain ()))
+  (PdfText parse %ptt-grid (Str8 length %ptt-grid)))
+```
+---
+    (('table #f (() ()) ((("a") ("b")) (("c") ("d")))) ('paragraph ("under")) ('thematic-break))
+
 ## title
 
 ### the /Info dictionary's /Title, trimmed
