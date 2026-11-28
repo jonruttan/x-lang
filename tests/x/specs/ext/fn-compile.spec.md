@@ -428,6 +428,30 @@ through the same compiled closure.
 ---
     (('compiled 'compiled) #t 3)
 
+
+### a call of a local whose first operand is a bound name is decided by what the local holds
+
+```x
+(import x/type/gen)
+(def-class FcTray ()
+  (first 4)
+  (fc-depth 6))
+(def %fc-le (fn (_ g) (g first)))
+(def %fc-ll (fn (_ g fc-depth) (g fc-depth)))
+(def %fc-le-all
+  (fn (_)
+    (list (%fc-le (Gen range 5 9)) (%fc-le (FcTray new)) (eq? (%fc-le (fn (_ x) x)) first)
+          (%fc-le (fn (_ f) (f (list 7 8))))
+          (%fc-ll (FcTray new) 0) (%fc-ll (fn (_ x) (int+ x 1)) 0) (%fc-ll first (list 9))
+          (guard (e (Err text e)) (%fc-le "abc")))))
+(def %fc-le-before (%fc-le-all))
+(def %fc-e1 (compile-fn! (lit %fc-le) %fc-le))
+(def %fc-e2 (compile-fn! (lit %fc-ll) %fc-ll))
+(write (list (list (%fc-e1 state) (%fc-e2 state)) (equal? %fc-le-before (%fc-le-all)) (%fc-le-all)))
+```
+---
+    (('compiled 'compiled) #t (5 4 #t 7 6 1 9 "object: no such method first"))
+
 ### a guard runs its body and its handler as the interpreter does
 
 ```x
