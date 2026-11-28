@@ -24,7 +24,10 @@
 ; compiler has its addresses back before the entry compiles, and an entry
 ; that reads an earlier one's compiled version finds the one just made.  An
 ; entry made on demand adds no hook: it stays interpreted after a load
-; until its owner compiles it.
+; until its owner compiles it.  An entry made on call has its hook arm it:
+; what is installed compiles it at its first call, so a load whose image
+; holds hundreds of compiled closures compiles only those the process
+; calls.
 ;
 ; (Compiled into-name) and (Compiled into-cell) make install functions for
 ; a binding and for a cell.  (Compiled into-object) installs into the
@@ -83,7 +86,7 @@
     (example "(eq? (((new Compiled name 'f interpreted first compile (fn (_) rest)) compile)) rest)" "#t"))
   (doc install "(fn (_ version)) installing a version where the function is called from"
     (example "(do (def cell (pair first ())) (def c (new Compiled name 'f interpreted first compile (fn (_) rest) install (Compiled into-cell cell))) (c compile!) (eq? (first cell) rest))" "#t"))
-  (doc (state (lit interpreted)) "compiled, interpreted or failed"
+  (doc (state (lit interpreted)) "compiled, interpreted or failed, or pending while arm! has it wait for its first call"
     (example "((new Compiled name 'f interpreted first) state)" "'interpreted"))
   (doc (reason "") "The text of the raise that failed the compile, or the empty string"
     (example "(do (def c (new Compiled name 'f interpreted first compile (fn (_) (Err raise 'value \"no compiler here\" ())) install (fn (_ v) v))) (c compile!) (c reason))" "\"value: no compiler here\""))
@@ -123,6 +126,16 @@
       (returns SYMBOL "interpreted")
       (example "(do (def c (new Compiled name 'f interpreted first compile (fn (_) rest) install (fn (_ v) v))) (c compile!) (list (c interpret!) (c compiled)))" "('interpreted ())"))
     (self %install! (self interpreted) (lit interpreted) ""))
+
+  (method arm! (self)
+    (doc "Install a version that compiles the function at its first call, as compile! does, and makes that call with the version compile! left installed. The entry is pending until then."
+      (returns SYMBOL "pending")
+      (example "(do (def cell (pair first ())) (def c (new Compiled name 'f interpreted first compile (fn (_) rest) install (Compiled into-cell cell))) (def armed (c arm!)) (list armed ((first cell) '(1 2)) (c state)))" "('pending (2) 'compiled)"))
+    (self %install!
+          (fn (_ . args)
+            (if (eq? (self state) (lit pending)) (self compile!) ())
+            (apply (if (null? (self compiled)) (self interpreted) (self compiled)) args))
+          (lit pending) ""))
 
   (static
     ; A failed compile is quiet by default: on a host with no assembler
@@ -175,6 +188,22 @@
        (new Compiled name name interpreted interpreted
                      compile compile install install)))
 
+    (method make-on-call (self (param name SYMBOL "What the list calls the function")
+                               (param interpreted ANY "The interpreted version, installed already")
+                               (param compile CALLABLE "(fn (_)) answering the compiled version; a raise fails, and answering the interpreted version declines")
+                               (param install CALLABLE "(fn (_ version)) installing a version; see into-name and into-cell"))
+      (doc "Add a function to the list and compile it, as make does. After a state image is loaded the entry is armed (arm!), not compiled: it compiles at its first call, so a load compiles only what the process calls."
+        (returns Compiled "The entry")
+        (see make) (see arm!)
+        (sample "(Compiled make-on-call 'fib fib fib-compile (Compiled into-name 'fib env))" "as make, but after an image loads fib compiles at its first call"))
+      ((fn (_ c)
+         (c compile!)
+         (Compiled all (pair c (Compiled all)))
+         (image-recache-hook! (fn (_) (c arm!)))
+         c)
+       (new Compiled name name interpreted interpreted
+                     compile compile install install)))
+
     (method into-name (self (param name SYMBOL "The name to set")
                             (param env ANY "The environment the name is bound in"))
       (doc "An install function for a name's binding: installing a version sets the name in that environment."
@@ -203,6 +232,16 @@
         (see make) (see into-object)
         (sample "(Compiled in-place 'obj-ref obj-ref obj-ref-compile)" "with obj-ref-compile answering the compiled version: every holder of obj-ref now calls the compiled version"))
       (Compiled make name (%compiled-words! (fn (_ . a) a) target) compile
+                (Compiled into-object target)))
+
+    (method in-place-on-call (self (param name SYMBOL "What the list calls the function")
+                                   (param target CALLABLE "The function to compile where it stands")
+                                   (param compile CALLABLE "(fn (_)) answering the compiled version; a raise fails, and answering the interpreted version declines"))
+      (doc "Add a function to the list as in-place does, armed after a state image is loaded as make-on-call's entry is: TARGET compiles at its first call."
+        (returns Compiled "The entry")
+        (see in-place) (see make-on-call)
+        (sample "(Compiled in-place-on-call 'fib fib fib-compile)" "as in-place, but after an image loads fib compiles at its first call"))
+      (Compiled make-on-call name (%compiled-words! (fn (_ . a) a) target) compile
                 (Compiled into-object target)))
 
     (method named (self (param name SYMBOL "An entry's name"))

@@ -545,6 +545,24 @@ kept.
 ---
     (('interpreted (2 1)) 'compiled (2 1) (('y) 'x))
 
+### after a load an entry is armed, and compiles at its first call
+
+A state image load arms an entry of compile-fn! instead of compiling it:
+the entry is pending, and its first call compiles it and answers as the
+compiled version does.  A call by its own name inside it finds it compiled.
+
+```x
+(def %fc-arm (fn (_ n acc) (if (int< n 1) acc (%fc-arm (int- n 1) (int+ acc n)))))
+(def %fc-arm-e (compile-fn! (lit %fc-arm) %fc-arm))
+(%fc-arm-e interpret!)
+(def %fc-armed (%fc-arm-e arm!))
+(def %fc-mid (list %fc-armed (%fc-arm-e state) (Fn label %fc-arm)))
+(def %fc-first (%fc-arm 100 0))
+(write (list %fc-mid %fc-first (%fc-arm-e state) (Fn label %fc-arm) (%fc-arm 1000 0)))
+```
+---
+    (('pending 'pending 'fn) 5050 'compiled 'prim 500500)
+
 ### a primitive and a closure are applied as before
 
 ```x

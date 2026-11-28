@@ -3,8 +3,9 @@
 ;
 ; (compile-fn! NAME F) rewrites the closure F into the function world of
 ; compile-asm (lib/x/tool/asm-compile.x) and installs the compiled version
-; into F itself through (Compiled in-place ...): every holder of F calls it,
-; and the interpreted version stays on the list as the reference.  A body
+; into F itself through (Compiled in-place-on-call ...): every holder of F
+; calls it, and the interpreted version stays on the list as the reference.
+; After a state image is loaded F compiles again at its first call.  A body
 ; the rewrite cannot carry is refused with its reason, and F stays
 ; interpreted.
 ;
@@ -1465,11 +1466,11 @@
     (def outlined (if (first made) %fc-outlined ()))
     (set! %fc-outlined ())
     (set! %fc-compiled (pair f %fc-compiled))
-    ; What the first compile found, for the compiles after it: an entry is
-    ; compiled again after every state image load.
+    ; What the first compile found, for the compiles after it: after every
+    ; state image load an entry compiles again, at its first call.
     (def kept (pair () ()))
     (def entry
-      (Compiled in-place name f
+      (Compiled in-place-on-call name f
         (fn (_)
           (if (first made)
             (do (%fc-arm-apply!)
