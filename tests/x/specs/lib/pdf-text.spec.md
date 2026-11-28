@@ -325,6 +325,38 @@ extent can be counted.
 ---
     (('table #f (() ()) ((("a") ("b")) (("c") ("d")))) ('paragraph ("under")) ('thematic-break))
 
+## pictures
+
+### a picture written is read back as an image of its /Alt, its destination not in the file: in a paragraph, an item of a tight list, a quote
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text) (import x/codec/bytes)
+  (def %ptp-jpeg (Bytes of-hex "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080008000801011100ffc40014000100000000000000000000000000000005ffc40014100100000000000000000000000000000000ffda0008010100003f003dffd9"))
+  (def %ptp-p (fn (_ t) (list (lit paragraph) (list t))))
+  (def %ptp-img (fn (_ alt) (list (lit paragraph) (list (list (lit image) "a.jpg" () alt)))))
+  (def %ptp-r (PdfWrite bytes (list (%ptp-p "before") (%ptp-img (list "a " (list (lit emph) (list "cat")))) (%ptp-p "after")
+                                    (list (lit list) #f () #t (list (list (%ptp-p "one")) (list (%ptp-img (list "pic"))) (list (%ptp-p "three"))))
+                                    (list (lit block-quote) (list (%ptp-img (list "quoted")))))
+                              () (list (pair "a.jpg" %ptp-jpeg))))
+  (PdfText parse (first %ptp-r) (List ref 2 %ptp-r)))
+```
+---
+    (('paragraph ("before")) ('paragraph (('image "" () ("a cat")))) ('paragraph ("after")) ('list #f () #t ((('paragraph ("one"))) (('paragraph (('image "" () ("pic"))))) (('paragraph ("three"))))) ('block-quote (('paragraph (('image "" () ("quoted")))))))
+
+### an image XObject painted is a picture where it stands, with the /Alt of the marked content around it, inline or named in /Properties
+
+```x
+(do (import x/codec/pdf-text)
+  (def %ptp-page
+    (%pts-page (Str8 append "BT /F1 10 Tf 72 700 Td (above) Tj ET q 100 0 0 50 72 620 cm /Im1 Do Q "
+                            "/Span/P1 BDC q 20 0 0 20 72 560 cm /Im1 Do Q EMC BT /F1 10 Tf 72 500 Td (below) Tj ET")
+               (Str8 append %pts-plain ">>/XObject<</Im1 5 0 R>>/Properties<</P1<</Alt(named)>>")
+               (list (%pts-stream "/Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8" "x"))))
+  (PdfText parse %ptp-page (Str8 length %ptp-page)))
+```
+---
+    (('paragraph ("above")) ('paragraph (('image "" () ()))) ('paragraph (('image "" () ("named")))) ('paragraph ("below")))
+
 ## title
 
 ### the /Info dictionary's /Title, trimmed
