@@ -3,8 +3,9 @@
 ; (PdfWrite bytes BLOCKS) answers the bytes of a PDF that sets a document
 ; tree (x/codec/document) on US Letter pages: headings in bold at six sizes,
 ; paragraphs broken at spaces to the page's width and set ragged right,
-; code in Courier, quotes and list items indented, a rule for a thematic
-; break, a table as a ruled grid, and a new page when one is full.
+; code in Courier, list items indented, quotes indented with a grey bar
+; down their side, a rule for a thematic break, a table as a ruled grid,
+; and a new page when one is full.
 ;
 ; The fonts are five of the standard fourteen, which a reader of PDF has
 ; and a file need not carry: Helvetica, its bold, its oblique and its bold
@@ -41,6 +42,8 @@
 (def %pw-sizes (list 20 16 14 12 11 11))
 ; How far a quote or a list item is set in.
 (def %pw-indent 18000)
+; How far right of a quote's edge its bar stands.
+(def %pw-bar 5000)
 
 ; --- widths -----------------------------------------------------------------
 ; The widths of the codes 32 to 255 of WinAnsiEncoding, in thousandths of
@@ -226,26 +229,37 @@
 ; --- pages ------------------------------------------------------------------
 ; The state a document is set in: a vector of where the next line's top is,
 ; the page being set as content strings most recent first, the pages
-; done, each (CONTENT . ANNOTATIONS), and the page being set's link
-; annotations most recent first.
+; done, each (CONTENT . ANNOTATIONS), the page being set's link
+; annotations most recent first, and the bars of the quotes open, each
+; (X . TOP), the innermost first.
 (def %pw-vector (type-of (Vector make 0 ())))
 (def %pw-state
   (fn (_)
-    (def s (obj-make %pw-vector 5))
+    (def s (obj-make %pw-vector 6))
     (obj-set! s 0 3)
     (obj-set! s 1 (int- %pw-height %pw-margin))
     (obj-set! s 2 ())
     (obj-set! s 3 ())
     (obj-set! s 4 ())
+    (obj-set! s 5 ())
     s))
 (def %pw-y (fn (_ s) (obj-ref s 1)))
 (def %pw-put! (fn (_ s text) (obj-set! s 2 (pair text (obj-ref s 2)))))
+; A quote's bar at X from TOP down to the cursor, in grey.
+(def %pw-bar!
+  (fn (_ s x top)
+    (when (int< (%pw-y s) top)
+      (%pw-put! s (Str8 append "0.6 G " (%pw-rule "2" x top x (%pw-y s)) "0 G\n")))))
+; The page done, each open quote's bar drawn down to where it ends, and
+; a new one begun, the bars going on from its top.
 (def %pw-page!
   (fn (_ s)
+    (List for-each (fn (_ bar) (%pw-bar! s (first bar) (rest bar))) (obj-ref s 5))
     (obj-set! s 3 (pair (pair (%str-concat (List reverse (obj-ref s 2))) (%str-concat (List reverse (obj-ref s 4)))) (obj-ref s 3)))
     (obj-set! s 4 ())
     (obj-set! s 2 ())
-    (obj-set! s 1 (int- %pw-height %pw-margin))))
+    (obj-set! s 1 (int- %pw-height %pw-margin))
+    (obj-set! s 5 (List map (fn (_ bar) (pair (first bar) (%pw-y s))) (obj-ref s 5)))))
 ; Make room for HIGH below the cursor, on a new page when this one has none.
 (def %pw-need! (fn (_ s high) (when (int< (int- (%pw-y s) high) %pw-margin) (%pw-page! s))))
 ; Move the cursor down HIGH; no further than the page's top when it is there.
@@ -479,7 +493,11 @@
                        (obj-set! s 1 (int- (%pw-y s) 11000)))
                      (%pw-code-lines (List ref 2 b) (int/ (int- (int- %pw-width %pw-margin) x) 5400)))
                    (%pw-down! s 7000)))
-             ((eq? kind (lit block-quote)) (blocks! s (List ref 1 b) (int+ x %pw-indent) tight?))
+             ((eq? kind (lit block-quote))
+               (do (obj-set! s 5 (pair (pair (int+ x %pw-bar) (%pw-y s)) (obj-ref s 5)))
+                   (blocks! s (List ref 1 b) (int+ x %pw-indent) tight?)
+                   (%pw-bar! s (first (first (obj-ref s 5))) (rest (first (obj-ref s 5))))
+                   (obj-set! s 5 (rest (obj-ref s 5)))))
              ((eq? kind (lit table)) (do (%pw-table! s b x) (%pw-down! s 9000)))
              ((eq? kind (lit list))
                (do ((fn (self items n)
@@ -570,7 +588,7 @@
   (static
     (method bytes (self (param blocks LIST "A document's blocks")
                         . (param title STRING "Optionally the document's title, for the file's /Info"))
-      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, quotes and list items indented, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination; an image is its alternative text, a field its value; raw HTML is left out."
+      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination; an image is its alternative text, a field its value; raw HTML is left out."
         (returns LIST "(BUF START LENGTH): the file")
         (example "(do (import x/codec/pdf-text) (def r (PdfWrite bytes (list (list 'heading 1 (list \"Hi\")) (list 'paragraph (list \"a \" (list 'strong (list \"b\")) \" c\"))) \"T\")) (list (PdfText title (first r) (List ref 2 r)) (PdfText parse (first r) (List ref 2 r))))" "(\"T\" (('heading 1 (\"Hi\")) ('paragraph (\"a \" ('strong (\"b\")) \" c\"))))"))
       (def s (%pw-state))

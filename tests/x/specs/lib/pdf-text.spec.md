@@ -151,7 +151,7 @@ extent can be counted.
 ---
     ('paragraph 'paragraph 'paragraph 'paragraph 'heading 'list)
 
-### a list inside an item is read as items of the one list
+### a list inside an item is read inside it: the item's blocks are the ones right of its marker
 
 ```x
 (do (import x/codec/pdf-write) (import x/codec/pdf-text)
@@ -160,7 +160,58 @@ extent can be counted.
                            (%ptl-item "next"))))))
 ```
 ---
-    (('list #f () #f ((('paragraph ("outer"))) (('paragraph ("inner"))) (('paragraph ("next"))))))
+    (('list #f () #t ((('paragraph ("outer")) ('list #f () #t ((('paragraph ("inner")))))) (('paragraph ("next"))))))
+
+## quotes, code and nesting
+
+### written and read back: a list in an item, a quote beside its bar, code with its indents and blank lines, and each inside the others
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %ptq-back (fn (_ blocks) ((fn (_ r) (PdfText parse (first r) (List ref 2 r))) (PdfWrite bytes blocks))))
+  (def %ptq-p (fn (_ t) (list (lit paragraph) (list t))))
+  (def %ptq-docs
+    (list
+      (list (%ptq-p "Before.")
+            (list (lit list) #f () #t (list (list (%ptq-p "one")) (list (%ptq-p "two") (list (lit list) #f () #t (list (list (%ptq-p "nested"))))) (list (%ptq-p "three"))))
+            (list (lit block-quote) (list (%ptq-p "A quote right after a list.") (%ptq-p "Its second paragraph.")))
+            (list (lit code-block) "" "(def f\n  (fn (_ x)\n    x))\n\n(f 1)\n")
+            (%ptq-p "After."))
+      (list (list (lit list) #f () #f (list (list (%ptq-p "item") (list (lit block-quote) (list (%ptq-p "quoted in an item")))) (list (%ptq-p "next")))))
+      (list (list (lit block-quote) (list (%ptq-p "a list in a quote:") (list (lit list) #t 1 #t (list (list (%ptq-p "first")) (list (%ptq-p "second")))))))
+      (list (list (lit block-quote) (list (list (lit list) #f () #t (list (list (%ptq-p "a quote that is a list")))))))
+      (list (list (lit block-quote) (list (%ptq-p "outer") (list (lit block-quote) (list (%ptq-p "inner"))) (%ptq-p "outer again"))))
+      (list (list (lit block-quote) (list (list (lit code-block) "" "x = 1\n") (list (lit thematic-break)))))
+      (list (list (lit list) #f () #f (list (list (%ptq-p "code:") (list (lit code-block) "" "a\n  b\n")) (list (%ptq-p "after")))))
+      (list (list (lit block-quote) (list (list (lit table) #t (list () ()) (list (list (list "h") (list "k")) (list (list "1") (list "2")))))))
+      (list (list (lit list) #f () #f (list (list (%ptq-p "loose")) (list (%ptq-p "with") (list (lit list) #f () #t (list (list (%ptq-p "tight one")) (list (%ptq-p "tight two")))))))
+            (%ptq-p "Done."))))
+  (List map (fn (_ d) ((fn (_ got) (match ((equal? got d) #t) (#t got))) (%ptq-back d))) %ptq-docs))
+```
+---
+    (#t #t #t #t #t #t #t #t #t)
+
+### a quote a page breaks is one quote
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %ptq-long (list (list (lit block-quote) (List map (fn (_ k) (list (lit paragraph) (list (Str8 append "Paragraph " (Str8 str k) ".")))) (List range 0 40)))))
+  ((fn (_ got) (list (equal? got %ptq-long) (List length got) (List length (List ref 1 (first got))))) (%ptq-back %ptq-long)))
+```
+---
+    (#t 1 40)
+
+### code is lines all in a fixed-width font, each indented by where it starts and a blank line for each line's step it lies apart; text beside a plumb rule is a quote
+
+```x
+(do (import x/codec/pdf) (import x/codec/pdf-text)
+  (def %ptq-fonts "/F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>/F3<</Type/Font/Subtype/Type1/BaseFont/Courier/Encoding/WinAnsiEncoding>>")
+  (def %ptq-code (%pts-page "BT /F3 10 Tf 72 700 Td (a) Tj 12 -12 Td (b) Tj -12 -24 Td (c) Tj ET" %ptq-fonts ()))
+  (def %ptq-bar (%pts-page "1 w 74 720 m 74 680 l S BT /F1 10 Tf 90 700 Td (quoted) Tj ET BT /F1 10 Tf 72 650 Td (plain) Tj ET" %ptq-fonts ()))
+  (list (PdfText parse %ptq-code (Str8 length %ptq-code)) (PdfText parse %ptq-bar (Str8 length %ptq-bar))))
+```
+---
+    ((('code-block "" "a\n  b\n\nc\n")) (('block-quote (('paragraph ("quoted")))) ('paragraph ("plain"))))
 
 ## links
 

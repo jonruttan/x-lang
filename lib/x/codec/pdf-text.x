@@ -20,7 +20,13 @@
 ;            level 1.  A word hyphenated at a line's end is joined.
 ;            A paragraph that leads with a marker -- a bullet, or a
 ;            hyphen or a number where a marker began the block -- is
-;            an item, and the items side by side are a list.
+;            an item, and the items side by side are a list.  Lines all
+;            in a fixed-width font are code, each indented by where it
+;            starts, and code a whole number of its lines below other
+;            code goes on from it, a blank line for each line between.
+;   nesting  blocks are nested by where they start: the blocks right of
+;            an item's marker are the item's, a list inside it among
+;            them, and the blocks beside a quote's bar are the quote's.
 ;
 ; Rules are read too: a path's level and plumb lines, stroked or filled
 ; thin, are a page's rules.  Rules across and down that meet are a
@@ -28,7 +34,9 @@
 ; row all bold its header, and a column whose cells are set flush right or
 ; centred aligned so.  A table a page breaks is read as one.  A rule two
 ; inches long or more that is in no grid and under no text is a thematic
-; break.
+; break.  A plumb rule in no grid is a quote's bar, the text right of it
+; and between its ends quoted; a quote a page breaks, its bar on each page
+; in one place, is read as one.
 ;
 ; A link annotation that goes to a URI makes the runs its rectangle is
 ; over a (link DEST nil INLINES): a run is the link's when its middle is
@@ -42,10 +50,11 @@
 ;
 ; Not yet here: a composite font with no /ToUnicode, vertical writing, a
 ; rotated page, text set out of reading order or in columns the producer
-; interleaved, a table with no rules, a cell that spans columns, a list
-; inside a list (its items join the outer one), quotes, a link that goes
-; to a place in the file and not to a URI, and inline images' bytes,
-; which are passed over as they lex.
+; interleaved, a table with no rules, a cell that spans columns, a quote
+; set in with no bar (it is read as paragraphs), code a page breaks (it
+; is read as two), a code block's language, a link that goes to a place
+; in the file and not to a URI, and inline images' bytes, which are
+; passed over as they lex.
 
 (module x/codec/pdf-text)
 (import x/type/class)
@@ -754,7 +763,8 @@
                                runs))))))
 ; A page's lines from the state PAGE it left, its runs RUNS: the runs a grid
 ; holds read as a table, each table and each thematic break a line that
-; stands for it, set among the text's lines by its height.
+; stands for it, set among the text's lines by its height; and each line
+; given the places of the quote bars beside it, leftmost first.
 (def %pt-page-lines
   (fn (_ page runs)
     (def rules (%pt-get page %S-RULES))
@@ -768,18 +778,41 @@
         (List map (fn (_ h) (list (%pt-nth h 2) (%pt-nth h 1) 0 (%pt-nth h 3) (lit pt-block) (list (lit thematic-break))))
                   (List filter (fn (_ h) (match ((eq? (first h) (lit h)) (match ((gridded? h) #f) (#t (%pt-break-rule? h runs)))) (#t #f)))
                                rules))))
+    ; A plumb rule in no grid is a quote's bar, beside the lines right of it
+    ; and between its ends.
+    (def bars
+      (List filter
+        (fn (_ v)
+          (match ((not (eq? (first v) (lit v))) #f)
+                 (#t (not (List any? (fn (_ g) (match ((int< (%pt-nth v 3) (int- (%pt-nth g 1) 1000)) #f)
+                                                      ((int< (int+ (%pt-nth g 0) 1000) (%pt-nth v 2)) #f)
+                                                      ((int< (%pt-nth v 1) (int- (first (%pt-nth g 3)) 1000)) #f)
+                                                      ((int< (int+ (List last (%pt-nth g 3)) 1000) (%pt-nth v 1)) #f)
+                                                      (#t #t)))
+                                   grids)))))
+        rules))
+    (def barred
+      (fn (_ line)
+        (List append line
+          (list (List sort int<
+                  (List map (fn (_ v) (%pt-nth v 1))
+                    (List filter (fn (_ v) (match ((not (int< (%pt-nth v 1) (%pt-nth line 0))) #f)
+                                                  ((int< (%pt-nth line 1) (%pt-nth v 2)) #f)
+                                                  (#t (not (int< (%pt-nth v 3) (%pt-nth line 1))))))
+                                 bars)))))))
     ; Each standing line goes before the first text line below it.
-    (List fold
-      (fn (_ lines b)
-        ((fn (self l) (match ((null? l) (list b)) ((int< (%pt-nth (first l) 1) (%pt-nth b 1)) (pair b l)) (#t (pair (first l) (self (rest l))))))
-         lines))
-      (%pt-lines (List filter (fn (_ r) (not (List any? (fn (_ g) (%pt-inside? g r)) grids))) runs))
-      (List sort (fn (_ a b) (int< (%pt-nth b 1) (%pt-nth a 1))) blocks))))
+    (List map barred
+      (List fold
+        (fn (_ lines b)
+          ((fn (self l) (match ((null? l) (list b)) ((int< (%pt-nth (first l) 1) (%pt-nth b 1)) (pair b l)) (#t (pair (first l) (self (rest l))))))
+           lines))
+        (%pt-lines (List filter (fn (_ r) (not (List any? (fn (_ g) (%pt-inside? g r)) grids))) runs))
+        (List sort (fn (_ a b) (int< (%pt-nth b 1) (%pt-nth a 1))) blocks)))))
 
 ; --- lines ------------------------------------------------------------------
-; A line is (X Y SIZE END PIECES): where it starts, its baseline, its
-; largest font size, where its last run ends, and its pieces in order, each
-; (TEXT . STYLE).
+; A line is (X Y SIZE END PIECES SECOND): where it starts, its baseline,
+; its largest font size, where its last run ends, its pieces in order, each
+; (TEXT . STYLE), and where its second run starts, or nil with one run.
 (def %pt-last-byte (fn (_ t) ((fn (_ n) (match ((int= n 0) 0) (#t (char->int (str-byte-ref t (int- n 1)))))) (str-byte-len t))))
 (def %pt-first-byte (fn (_ t) (match ((int= (str-byte-len t) 0) 0) (#t (char->int (str-byte-ref t 0))))))
 ; How many spaces TEXT starts with, or ends with when END? is true.
@@ -794,7 +827,7 @@
 ; last pieces and off its extent, by its mean byte width.  A line of spaces
 ; alone is dropped.
 (def %pt-closed
-  (fn (_ x y size end pieces acc)
+  (fn (_ x y size end pieces second acc)
     (def t (%str-concat (List map first pieces)))
     (def n (str-byte-len t))
     (def lead (%pt-spaces t #f))
@@ -811,12 +844,14 @@
                                        (match ((null? (rest l)) (%pt-max a (int- (str-byte-len text) (%pt-spaces text #t)))) (#t (str-byte-len text)))))
                                     (match (first? (%pt-spaces text #f)) (#t 0))))
                                  (first (first l))))))
-                   pieces #t))
+                   pieces #t)
+                  second)
             acc)))))
 (def %pt-lines
   (fn (_ runs)
-    ; LINE is (X Y SIZE END PIECES-REVERSED), or nil before the first run.
-    (def close (fn (_ line acc) (match ((null? line) acc) (#t (%pt-closed (%pt-nth line 0) (%pt-nth line 1) (%pt-nth line 2) (%pt-nth line 3) (List reverse (%pt-nth line 4)) acc)))))
+    ; LINE is (X Y SIZE END PIECES-REVERSED SECOND), or nil before the
+    ; first run.
+    (def close (fn (_ line acc) (match ((null? line) acc) (#t (%pt-closed (%pt-nth line 0) (%pt-nth line 1) (%pt-nth line 2) (%pt-nth line 3) (List reverse (%pt-nth line 4)) (%pt-nth line 5) acc)))))
     ((fn (self l line acc)
        (match
          ((null? l) (List reverse (close line acc)))
@@ -834,10 +869,11 @@
                                                           (match ((int= (%pt-last-byte (first (first pieces))) 32) #f) ((int= (%pt-first-byte text) 32) #f) (#t #t)))
                                                          (#t #f))
                                                   (pair (pair " " (rest (first pieces))) pieces))
-                                                (#t pieces))))
+                                                (#t pieces)))
+                                   (match ((null? (%pt-nth line 5)) x) (#t (%pt-nth line 5))))
                              acc))
                      (int- x (%pt-nth line 3)) (%pt-nth line 4)))
-                  (#t (self (rest l) (list x y size (int+ x width) (list (pair text style))) (close line acc)))))
+                  (#t (self (rest l) (list x y size (int+ x width) (list (pair text style)) ()) (close line acc)))))
               (%pt-nth (first l) 0) (%pt-nth (first l) 1) (%pt-nth (first l) 2) (%pt-nth (first l) 3) (%pt-nth (first l) 4) (%pt-nth (first l) 5)))))
      runs () ())))
 ; A line's text, its pieces joined.
@@ -875,6 +911,8 @@
     (def n (str-byte-len t))
     (def w ((fn (_ at) (match ((null? at) n) (#t at))) (Str8 index-of " " t)))
     (match ((int= n 0) 0) (#t (int/ (int* (int- (%pt-nth line 3) (%pt-nth line 0)) w) n)))))
+; Whether every piece of LINE is set in a fixed-width font.
+(def %pt-fixed? (fn (_ line) (List all? (fn (_ p) (int= (int& (rest p) 4) 4)) (%pt-nth line 4))))
 ; Whether B starts a new block after A, the last of COUNT lines so far.
 ; RIGHT is the page's right edge, BODY the body's size.
 (def %pt-break?
@@ -886,7 +924,10 @@
       ((int< (int* size 10) (int* (%pt-abs (int- size (%pt-nth b 2))) 100)) #t)
       ((int< dy 1) #t)
       ((int< (int* size 16) (int* dy 10)) #t)
+      ((not (equal? (%pt-nth a 6) (%pt-nth b 6))) #t)
       ((%pt-heading? a body) #f)
+      ; Code's lines go on however far each is indented or ends short.
+      ((match ((%pt-fixed? a) (%pt-fixed? b)) (#t #f)) #f)
       ((match ((int< 1 count) (int< (int+ (%pt-nth a 0) (int/ size 2)) (%pt-nth b 0))) (#t #f)) #t)
       ((int< (int+ (int+ (%pt-nth a 3) (int/ size 3)) (%pt-first-word b)) right) #t)
       (#t #f))))
@@ -945,8 +986,8 @@
                          (#t (not (null? (%pt-marker (%pt-line-text head)))))))
                 (%pt-marker (%pt-line-text line)))))))
 ; INLINES as an item when they lead with a marker in plain text:
-; (pt-item ORDERED? NUMBER INLINES TOP BOTTOM SIZE), the marker taken off
-; and the item's first and last baselines kept, or nil.
+; (pt-item ORDERED? NUMBER INLINES EDGE), the marker taken off and EDGE
+; where the item's own text starts, or nil.
 (def %pt-item
   (fn (_ inlines group)
     ((fn (_ m)
@@ -954,38 +995,26 @@
               (#t (list (lit pt-item) (eq? (first m) (lit number)) (first (rest m))
                         (match ((str=? (first (rest (rest m))) "") (rest inlines))
                                (#t (pair (first (rest (rest m))) (rest inlines))))
-                        (%pt-nth (first group) 1) (%pt-nth (List last group) 1) (%pt-nth (first group) 2)))))
+                        (%pt-edge group)))))
      (match ((null? inlines) ()) ((str? (first inlines)) (%pt-marker (first inlines))) (#t ())))))
 (def %pt-item? (fn (_ b) (eq? (first b) (lit pt-item))))
-; The items that lead L and are ordered as ORDERED? says, and what follows.
-(def %pt-run
-  (fn (self l ordered? acc)
-    (match ((null? l) (pair (List reverse acc) ()))
-           ((match ((%pt-item? (first l)) (eq? (%pt-nth (first l) 1) ordered?)) (#t #f))
-             (self (rest l) ordered? (pair (first l) acc)))
-           (#t (pair (List reverse acc) l)))))
-; Whether each of ITEMS follows the one before at a line's distance.
-(def %pt-tight?
-  (fn (self items)
-    (match ((null? items) #t)
-           ((null? (rest items)) #t)
-           ((int< (int* (%pt-nth (first items) 6) 16) (int* (int- (%pt-nth (first items) 5) (%pt-nth (first (rest items)) 4)) 10)) #f)
-           (#t (self (rest items))))))
-; BLOCKS with each run of items made a list.
-(def %pt-listed
-  (fn (self blocks)
-    (match ((null? blocks) ())
-           ((%pt-item? (first blocks))
-             ((fn (_ run)
-                (pair (list (lit list) (%pt-nth (first blocks) 1)
-                            (match ((%pt-nth (first blocks) 1) (%pt-nth (first blocks) 2)) (#t ()))
-                            (%pt-tight? (first run))
-                            (List map
-                              (fn (_ item) (match ((null? (%pt-nth item 3)) ()) (#t (list (list (lit paragraph) (%pt-nth item 3))))))
-                              (first run)))
-                      (self (rest run))))
-              (%pt-run blocks (%pt-nth (first blocks) 1) ())))
-           (#t (pair (first blocks) (self (rest blocks)))))))
+; Where the text of the item GROUP starts after its marker: where the run
+; after the marker does when the marker is a run of its own, else where
+; the second line starts, else past the marker and its spaces by the
+; line's mean byte width.
+(def %pt-edge
+  (fn (_ group)
+    (def line (first group))
+    (def lead (%pt-marker (first (first (%pt-nth line 4)))))
+    (def t (%pt-trim (%pt-line-text line)))
+    (def m (%pt-marker t))
+    (match
+      ((match ((null? lead) #f) ((str=? (%pt-nth lead 2) "") (not (null? (%pt-nth line 5)))) (#t #f)) (%pt-nth line 5))
+      ((not (null? (rest group))) (%pt-nth (first (rest group)) 0))
+      ((null? m) (%pt-nth line 0))
+      (#t (int+ (%pt-nth line 0)
+                (int/ (int* (int- (%pt-nth line 3) (%pt-nth line 0)) (int- (str-byte-len t) (str-byte-len (%pt-nth m 2))))
+                      (%pt-max 1 (str-byte-len t))))))))
 
 ; The lines of one page as groups, each the lines of a block in order.
 (def %pt-groups
@@ -1184,6 +1213,216 @@
       (fn (_ sorted k)
         ((fn (self l) (match ((null? l) (list k)) ((int< (first l) k) (pair k l)) (#t (pair (first l) (self (rest l)))))) sorted))
       () sizes)))
+; --- code -------------------------------------------------------------------
+; TEXT K times over.
+(def %pt-repeat (fn (self t k) (match ((int< k 1) "") (#t (%str-concat (list t (self t (int- k 1))))))))
+; The baseline steps between the lines of GROUP, the smallest, or nil for
+; one line.
+(def %pt-step
+  (fn (self group)
+    (match ((null? (rest group)) ())
+           (#t ((fn (_ dy more) (match ((null? more) dy) (#t (%pt-min dy more))))
+                (int- (%pt-nth (first group) 1) (%pt-nth (first (rest group)) 1))
+                (self (rest group)))))))
+; The fixed-width LINES as a code block's text, STEP the baseline step of
+; code: each line led by as many spaces as it starts right of the
+; leftmost, by the mean width of the lines' bytes; ended by a newline;
+; and followed by a blank line for each step past one to the next.
+(def %pt-code-text
+  (fn (_ lines step-of)
+    (def step (step-of (%pt-nth (first lines) 2)))
+    (def left (List fold (fn (_ m line) (%pt-min m (%pt-nth line 0))) (%pt-nth (first lines) 0) lines))
+    (def span (List fold (fn (_ n line) (int+ n (int- (%pt-nth line 3) (%pt-nth line 0)))) 0 lines))
+    (def bytes (List fold (fn (_ n line) (int+ n (str-byte-len (%pt-line-text line)))) 0 lines))
+    (def width (%pt-max 1 (int/ span (%pt-max 1 bytes))))
+    (def steps
+      (fn (_ a b)
+        (match ((null? step) 1)
+               (#t (int/ (int+ (int* 2 (int- (%pt-nth a 1) (%pt-nth b 1))) step) (int* 2 step))))))
+    ((fn (self l acc)
+       (match ((null? l) (%str-concat (List reverse acc)))
+              (#t (self (rest l)
+                        (pair (%str-concat (list (%pt-repeat " " (int/ (int+ (int* 2 (int- (%pt-nth (first l) 0) left)) width) (int* 2 width)))
+                                                 (%pt-line-text (first l))
+                                                 (%pt-repeat "\n" (match ((null? (rest l)) 1) (#t (steps (first l) (first (rest l))))))))
+                              acc)))))
+     lines ())))
+
+; --- nesting ----------------------------------------------------------------
+; A block where it stands: (pt-at LEFT EDGE TOP BOTTOM SIZE BARS BLOCK),
+; LEFT where its leftmost line starts, EDGE where an item's own text does
+; (LEFT for any other block), TOP and BOTTOM its first and last baselines,
+; SIZE its first line's, and BARS the places of the quote bars beside it,
+; leftmost first.
+(def %pt-at (fn (_ left edge top bottom size bars block) (list (lit pt-at) left edge top bottom size bars block)))
+(def %pt-at-left (fn (_ e) (%pt-nth e 1)))
+(def %pt-at-edge (fn (_ e) (%pt-nth e 2)))
+(def %pt-at-top (fn (_ e) (%pt-nth e 3)))
+(def %pt-at-bottom (fn (_ e) (%pt-nth e 4)))
+(def %pt-at-size (fn (_ e) (%pt-nth e 5)))
+(def %pt-at-bars (fn (_ e) (%pt-nth e 6)))
+(def %pt-at-block (fn (_ e) (%pt-nth e 7)))
+(def %pt-code-at? (fn (_ e) (eq? (first (%pt-at-block e)) (lit pt-code))))
+; Whether entry B is a line's distance or less below entry A on its page.
+(def %pt-follows?
+  (fn (_ a b)
+    ((fn (_ dy) (match ((int< dy 1) #f) (#t (not (int< (int* (%pt-at-size a) 16) (int* dy 10))))))
+     (int- (%pt-at-bottom a) (%pt-at-top b)))))
+; Whether the bars OUTER lead the bars INNER.
+(def %pt-within?
+  (fn (self outer inner)
+    (match ((null? outer) #t)
+           ((null? inner) #f)
+           ((int= (first outer) (first inner)) (self (rest outer) (rest inner)))
+           (#t #f))))
+; ENTRIES with code that goes on from the code before it -- in its size,
+; beside its bars, a whole number of steps below, STEP-OF a size's step or
+; nil -- made one
+; with it: a blank line parts a block's lines as a block does, and steps
+; tell them apart.
+(def %pt-code-joined
+  (fn (self l step-of)
+    (def whole?
+      (fn (_ a b)
+        ((fn (_ gap step)
+           (match ((null? step) #f)
+                  (#t ((fn (_ k) (match ((int< k 1) #f) (#t (not (int< step (int* 10 (%pt-abs (int- gap (int* k step)))))))))
+                       (int/ (int+ (int* 2 gap) step) (int* 2 step))))))
+         (int- (%pt-at-bottom a) (%pt-at-top b)) (step-of (%pt-at-size a)))))
+    (match
+      ((null? l) ())
+      ((null? (rest l)) l)
+      ((match ((%pt-code-at? (first l))
+                (match ((%pt-code-at? (first (rest l)))
+                         (match ((not (int= (%pt-at-size (first l)) (%pt-at-size (first (rest l))))) #f)
+                                ((not (equal? (%pt-at-bars (first l)) (%pt-at-bars (first (rest l))))) #f)
+                                (#t (whole? (first l) (first (rest l))))))
+                       (#t #f)))
+              (#t #f))
+        ((fn (_ a b)
+           ((fn (_ left)
+              (self (pair (%pt-at left left (%pt-at-top a) (%pt-at-bottom b) (%pt-at-size a) (%pt-at-bars a)
+                                  (list (lit pt-code) (List append (%pt-nth (%pt-at-block a) 1) (%pt-nth (%pt-at-block b) 1))))
+                          (rest (rest l)))
+                    step-of))
+            (%pt-min (%pt-at-left a) (%pt-at-left b))))
+         (first l) (first (rest l))))
+      (#t (pair (first l) (self (rest l) step-of))))))
+; The blocks of ENTRIES, a table a page broke made one.
+(def %pt-unwrapped (fn (_ entries) (%pt-tables-joined (List map %pt-at-block entries))))
+; The entry for BLOCK made of ENTRIES, where the first of them stands.
+(def %pt-around
+  (fn (_ entries block)
+    (%pt-at (%pt-at-left (first entries)) (%pt-at-left (first entries)) (%pt-at-top (first entries))
+            (%pt-at-bottom (List last entries)) (%pt-at-size (first entries)) (%pt-at-bars (first entries)) block)))
+; Entries L inside the quotes BARS and under an edge EDGE, TOL the play in
+; a left edge: a block at EDGE or right of it is one; a block beside a bar
+; of its own, and after it the blocks beside that bar too, a quote; and an
+; item, and after it the blocks right of its marker, a list.  Answers
+; (BUILT . REST), BUILT the entries made, REST the entries from the first
+; outside the quotes, left of EDGE, or beside a bar left of it.
+(def %pt-nest
+  (fn (self l edge tol bars)
+    (def n (List length bars))
+    (def opened (fn (_ e) (match ((int< n (List length (%pt-at-bars e))) (List ref n (%pt-at-bars e))) (#t ()))))
+    (match
+      ((null? l) (pair () ()))
+      ((not (%pt-within? bars (%pt-at-bars (first l)))) (pair () l))
+      ((int< (%pt-at-left (first l)) (int- edge tol)) (pair () l))
+      ((match ((null? (opened (first l))) #f) (#t (int< (opened (first l)) (int- edge tol)))) (pair () l))
+      (#t ((fn (_ made)
+             ((fn (_ more) (pair (pair (first made) (first more)) (rest more)))
+              (self (rest made) edge tol bars)))
+           (match
+             ((not (null? (opened (first l))))
+               ((fn (_ inner) (pair (%pt-around (first inner) (list (lit block-quote) (%pt-unwrapped (first inner)))) (rest inner)))
+                (%pt-nest l (opened (first l)) tol (List take (int+ n 1) (%pt-at-bars (first l))))))
+             ((%pt-item? (%pt-at-block (first l))) (%pt-list l tol bars))
+             (#t (pair (first l) (rest l)))))))))
+; The items of L's kind at its first's left and inside the quotes BARS,
+; each with the blocks right of its marker after it, as a list entry, and
+; what follows them.
+(def %pt-list
+  (fn (_ l tol bars)
+    (def head (first l))
+    (def ordered? (%pt-nth (%pt-at-block head) 1))
+    (def kin?
+      (fn (_ e)
+        (match ((not (%pt-item? (%pt-at-block e))) #f)
+               ((not (eq? (%pt-nth (%pt-at-block e) 1) ordered?)) #f)
+               ((not (equal? (%pt-at-bars e) bars)) #f)
+               (#t (not (int< tol (%pt-abs (int- (%pt-at-left e) (%pt-at-left head)))))))))
+    ; An item's blocks start right of its marker, past the play.
+    (def inside (fn (_ e) (%pt-max (%pt-at-edge e) (int+ (int+ (%pt-at-left e) tol) 1))))
+    ; ITEMS, each (ENTRY . BLOCK-ENTRIES), latest first.
+    ((fn (self more items)
+       (match
+         ((match ((null? more) #f) (#t (kin? (first more))))
+           ((fn (_ inner) (self (rest inner) (pair (pair (first more) (first inner)) items)))
+            (%pt-nest (rest more) (inside (first more)) tol bars)))
+         (#t ((fn (_ its)
+                (def seq (List flat-map (fn (_ it) it) its))
+                (pair (%pt-around seq
+                        (list (lit list) ordered? (match (ordered? (%pt-nth (%pt-at-block head) 2)) (#t ())) (%pt-tight? seq)
+                              (List map
+                                (fn (_ it)
+                                  ((fn (_ inlines)
+                                     (List append (match ((null? inlines) ()) (#t (list (list (lit paragraph) inlines))))
+                                                  (%pt-unwrapped (rest it))))
+                                   (%pt-nth (%pt-at-block (first it)) 3)))
+                                its)))
+                      more))
+              (List reverse items)))))
+     l ())))
+; Whether no paragraph in the entries SEQ of a list -- its items and their
+; blocks, in order -- is followed by the next at more than a line's
+; distance.  A gap after any other block is its producer's spacing and
+; not the list's.
+(def %pt-tight?
+  (fn (self seq)
+    (match ((null? seq) #t)
+           ((null? (rest seq)) #t)
+           ((match ((match ((%pt-item? (%pt-at-block (first seq))) #t) (#t (eq? (first (%pt-at-block (first seq))) (lit paragraph))))
+                     (not (%pt-follows? (first seq) (first (rest seq)))))
+                   (#t #f))
+             #f)
+           (#t (self (rest seq))))))
+; The blocks of ENTRIES nested under BASE, the leftmost line's start; an
+; entry left of it, or beside a bar left of it, begins again from there.
+(def %pt-tree
+  (fn (self l base tol)
+    (match ((null? l) ())
+           (#t ((fn (_ built) (List append (List map %pt-at-block (first built)) (self (rest built) base tol)))
+                (%pt-nest l (List fold %pt-min (%pt-min base (%pt-at-left (first l))) (%pt-at-bars (first l))) tol ()))))))
+
+; The entries of the lines GROUP, BODY the body's size, LEVEL a heading
+; line's level, CODE? whether a group is code, DESTS the destinations of
+; links: a table or a thematic break, a heading, code as its lines, an
+; item, or a paragraph; none for a heading or a paragraph with no text.
+(def %pt-entry
+  (fn (_ group body level code? dests)
+    (def left (List fold (fn (_ m line) (%pt-min m (%pt-nth line 0))) (%pt-nth (first group) 0) group))
+    (def at (fn (_ edge block) (list (%pt-at left edge (%pt-nth (first group) 1) (%pt-nth (List last group) 1) (%pt-nth (first group) 2) (%pt-nth (first group) 6) block))))
+    (match
+      ((%pt-block? (first group))
+        ((fn (_ b)
+           (at left
+               (match ((eq? (first b) (lit pt-table))
+                        (list (lit table) (%pt-nth b 1) (%pt-nth b 2)
+                              (List map (fn (_ row) (List map (fn (_ c) (%pt-cell c dests)) row)) (%pt-nth b 3))))
+                      (#t b))))
+         (%pt-nth (first group) 5)))
+      ((%pt-heading? (first group) body)
+        ((fn (_ text)
+           (match ((str=? text "") ()) (#t (at left (list (lit heading) (level (first group)) (list text))))))
+         (%pt-trim (Str8 join " " (List map (fn (_ line) (%pt-trim (%pt-line-text line))) group)))))
+      ((code? group) (at left (list (lit pt-code) group)))
+      (#t ((fn (_ inlines)
+             (match ((null? inlines) ())
+                    (#t ((fn (_ item) (match ((null? item) (at left (list (lit paragraph) inlines)))
+                                             (#t (at (%pt-nth item 4) item))))
+                         (%pt-item inlines group)))))
+           (%pt-merged (%pt-inlines (%pt-joined group) dests)))))))
 ; The blocks of the pages' lines, DESTS the destinations of the links the
 ; lines' pieces are numbered into.
 (def %pt-blocks
@@ -1195,31 +1434,27 @@
       (fn (_ line)
         ((fn (_ at) (match ((null? at) 6) ((int< 5 at) 6) (#t (int+ at 1))))
          (List index-of (int/ (int+ (%pt-nth line 2) 250) 500) sizes))))
+    (def tol (int/ body 2))
+    (def base (List fold (fn (_ m line) (%pt-min m (%pt-nth line 0))) (match ((null? all) 0) (#t (%pt-nth (first all) 0))) all))
+    (def groups (List flat-map (fn (_ lines) (%pt-groups lines body)) pages))
+    (def code? (fn (_ group) (match ((%pt-block? (first group)) #f) (#t (List all? %pt-fixed? group)))))
+    ; Code's step in each size it is set in, the smallest seen.
+    (def steps
+      (List fold (fn (_ acc group) ((fn (_ s) (match ((null? s) acc) (#t (pair (pair (%pt-nth (first group) 2) s) acc)))) (%pt-step group)))
+                 () (List filter code? groups)))
+    (def step-of
+      (fn (_ size)
+        (List fold (fn (_ m e) (match ((not (int= (first e) size)) m) ((null? m) (rest e)) (#t (%pt-min m (rest e))))) () steps)))
     (%pt-tables-joined
-     (List flat-map
-      (fn (_ lines)
-        (%pt-listed
-          (List flat-map
-            (fn (_ group)
-              (match
-                ((%pt-block? (first group))
-                  ((fn (_ b)
-                     (match ((eq? (first b) (lit pt-table))
-                              (list (list (lit table) (%pt-nth b 1) (%pt-nth b 2)
-                                          (List map (fn (_ row) (List map (fn (_ c) (%pt-cell c dests)) row)) (%pt-nth b 3)))))
-                            (#t (list b))))
-                   (%pt-nth (first group) 5)))
-                ((%pt-heading? (first group) body)
-                  ((fn (_ text)
-                     (match ((str=? text "") ()) (#t (list (list (lit heading) (level (first group)) (list text))))))
-                   (%pt-trim (Str8 join " " (List map (fn (_ line) (%pt-trim (%pt-line-text line))) group)))))
-                (#t ((fn (_ inlines)
-                       (match ((null? inlines) ())
-                              (#t ((fn (_ item) (list (match ((null? item) (list (lit paragraph) inlines)) (#t item))))
-                                   (%pt-item inlines group)))))
-                     (%pt-merged (%pt-inlines (%pt-joined group) dests))))))
-            (%pt-groups lines body))))
-      pages))))
+      (%pt-tree
+        (List map
+          (fn (_ e)
+            (match ((%pt-code-at? e)
+                     (%pt-at (%pt-at-left e) (%pt-at-edge e) (%pt-at-top e) (%pt-at-bottom e) (%pt-at-size e) (%pt-at-bars e)
+                             (list (lit code-block) "" (%pt-code-text (%pt-nth (%pt-at-block e) 1) step-of))))
+                   (#t e)))
+          (%pt-code-joined (List flat-map (fn (_ group) (%pt-entry group body level code? dests)) groups) step-of))
+        base tol))))
 ; BLOCKS with a table that goes on from the one before it -- as many
 ; columns, no header of its own, nothing between -- made one with it: a
 ; table a page breaks is one table.
@@ -1271,7 +1506,7 @@
         (sample "(PdfText runs f (first (Pdf pages f)))" "((72000 720000 12000 27336 \"Hello\" 0))"))
       (%pt-runs f page))
     (method blocks (self (param f OBJECT "An open file, from (Pdf open)"))
-      (doc "The file's text as blocks: each page's runs gathered into lines and the lines into headings and paragraphs. A paragraph ends with its page."
+      (doc "The file's text as blocks: each page's runs gathered into lines, the lines into headings, paragraphs, items and code, and those nested by where they start and the quote bars beside them. A paragraph ends with its page."
         (returns LIST "A document's blocks")
         (sample "(PdfText blocks (Pdf open bytes size))" "what (PdfText parse bytes size) answers"))
       ; Each page's lines, and the destinations of the links met so far: a
@@ -1291,7 +1526,7 @@
          (Pdf pages f))))
     (method parse (self (param s STRING "Bytes holding a PDF file")
                         . (param length INTEGER "How many bytes; default s's length to its first NUL"))
-      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST nil INLINES). A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Raises a label 'value for a file (Pdf open) refuses."
+      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST nil INLINES). A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Lines all in a fixed-width font are (code-block \"\" TEXT), each line indented by where it starts. The blocks right of an item's marker are the item's, a list inside it among them, and the blocks beside a plumb rule are a (block-quote BLOCKS). Raises a label 'value for a file (Pdf open) refuses."
         (returns LIST "A document's blocks")
         (sample "(PdfText parse bytes size)" "(('heading 1 (\"1 Hello\")) ('paragraph (\"This is a small paragraph\" ('softbreak) \"of text.\")))"))
       (PdfText blocks (Pdf open s (match ((null? length) (str-byte-len s)) (#t (first length))))))

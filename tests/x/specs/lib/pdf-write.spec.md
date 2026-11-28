@@ -54,6 +54,15 @@ objects, where its runs are placed, and the document its text spells.
 ---
     (((72000 709000 454157) (72000 695000 158312) (90000 674000 33638) (72000 653000 9174) (90000 653000 20779) (72000 632000 3850) (90000 632000 26290)) "0.5 w 72 713 m 540 713 l S\n")
 
+### a quote has a grey bar down its side from its top to below its last block, and a quote inside it a bar of its own
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf)
+  (%pws-content (list (list (lit block-quote) (list (list (lit paragraph) (list "q")) (list (lit block-quote) (list (list (lit paragraph) (list "r")))))))))
+```
+---
+    "BT 90 709 Td /F0 11 Tf (q) Tj ET\nBT 108 688 Td /F0 11 Tf (r) Tj ET\n0.6 G 2 w 95 699 m 95 678 l S\n0 G\n0.6 G 2 w 77 720 m 77 678 l S\n0 G\n"
+
 ### a hard break ends a line; a code block keeps its lines, in Courier, a long one cut; a heading's size is its level's
 
 ```x
