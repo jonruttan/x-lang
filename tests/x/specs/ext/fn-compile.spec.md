@@ -289,7 +289,10 @@ are integers and the result fits a word, and calls the operator otherwise.
 ---
     ('compiled #t ("tag" #t))
 
-### a fetched head the ISA labels spine, or one that is not the engine's prim-ref, is refused
+### a fetched head the ISA labels spine, or one that fetches nothing, is refused
+
+A parameter named prim-ref is a local as any other: its call is the head of
+a call, and compiles as one.
 
 ```x
 (def %fc-ph-spine (fn (_ x) ((prim-ref (lit base) (lit eval)) x)))
@@ -297,9 +300,10 @@ are integers and the result fits a word, and calls the operator otherwise.
 (def %fc-ph-none (fn (_ x) ((prim-ref (lit type) (lit %fc-no-such)) x)))
 (write (List map (fn (_ f) ((compile-fn! (lit f) f) state))
          (list %fc-ph-spine %fc-ph-local %fc-ph-none)))
+(write (%fc-ph-local (fn (_ group name) first) (list 4 5)))
 ```
 ---
-    ('failed 'failed 'failed)
+    ('failed 'compiled 'failed)4
 
 ### a call with values is made the same from a caller that binds lit
 
@@ -451,6 +455,35 @@ through the same compiled closure.
 ```
 ---
     (('compiled 'compiled) #t (5 4 #t 7 6 1 9 "object: no such method first"))
+
+
+### a call whose head is a form is a call of the form's value
+
+```x
+(def-class FcRack ()
+  (fc-slots 3)
+  (first 8)
+  (method fc-adder (self k) (fn (_ n) (int+ n k)))
+  (method fc-me (self) self))
+(def %fc-ch (fn (_ fs x) ((first fs) x)))
+(def %fc-cr (fn (_ fs x) (int+ 1 ((first fs) x))))
+(def %fc-cm (fn (_ r x) ((r fc-adder 10) x)))
+(def %fc-cs (fn (_ r) (list ((r fc-me) fc-slots) ((r fc-me) first) ((first (list r)) fc-slots))))
+(def %fc-ct (fn (_ p) ((first p))))
+(def %fc-ch-all
+  (fn (_)
+    (def r (FcRack new))
+    (list (%fc-ch (list (fn (_ y) (int+ y 1))) 2) (%fc-ch (list first) (list 5 6))
+          (%fc-cr (list (fn (_ y) (int* y 2))) 4) (%fc-cm r 5) (%fc-cs r)
+          (%fc-ct (list (fn (_) 9)))
+          (guard (e (Err text e)) (%fc-cs "abc")))))
+(def %fc-ch-before (%fc-ch-all))
+(def %fc-states
+  (List map (fn (_ f) ((compile-fn! (lit f) f) state)) (list %fc-ch %fc-cr %fc-cm %fc-cs %fc-ct)))
+(write (list %fc-states (equal? %fc-ch-before (%fc-ch-all)) (%fc-ch-all)))
+```
+---
+    (('compiled 'compiled 'compiled 'compiled 'compiled) #t (3 5 9 15 (3 8 3) 9 "object: no such method fc-me"))
 
 ### a guard runs its body and its handler as the interpreter does
 
@@ -848,13 +881,13 @@ theirs.
 ### a body the rewrite cannot carry stays interpreted, with the reason
 
 ```x
-(def %fc-computed (fn (_ fs x) ((first fs) x)))
-(def %fc-e (compile-fn! (lit %fc-computed) %fc-computed))
-(write (list (%fc-e state) (Fn label %fc-computed) (%fc-computed (list (fn (_ y) (int+ y 1))) 2)
-             (not (null? (Str index-of "head is not a name" (%fc-e reason))))))
+(def %fc-evals (fn (_ x e) (eval x e)))
+(def %fc-e (compile-fn! (lit %fc-evals) %fc-evals))
+(write (list (%fc-e state) (Fn label %fc-evals) (%fc-evals 2 (Env root))
+             (not (null? (Str index-of "the head eval" (%fc-e reason))))))
 ```
 ---
-    ('failed 'fn 3 #t)
+    ('failed 'fn 2 #t)
 
 ### a free name unbound when the closure is compiled is refused
 
