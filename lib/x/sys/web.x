@@ -35,9 +35,13 @@
 ; methods take no window and act on the one open.  Every call that touches
 ; the window first serves the sockets without waiting: a new connection gets
 ; the page, or becomes the page's WebSocket, which replaces any before it and
-; is sent the size, the title, the open streams and the last frame.  A page
-; that goes away is waited for again; it is not a close event.  A page served
-; over https, by a proxy in front, opens its socket as wss on the same host.
+; is sent the size, the title, the open streams and the last frame.  A
+; connection is read only when it has bytes, a little at each call, and is
+; answered once its request is whole, so one that sends nothing, as a
+; browser's spare preconnect does, holds up nothing; it is closed after ten
+; seconds.  A page that goes away is waited for again; it is not a close
+; event.  A page served over https, by a proxy in front, opens its socket as
+; wss on the same host.
 ;
 ; A browser enters fullscreen only within a few seconds of a key or a click,
 ; so fullscreen! asked for after a key works, and one asked for later waits
@@ -185,7 +189,9 @@ connect();requestAnimationFrame(padLoop);
     ; --- The window: a vector of the listening socket, the page's socket or
     ; nil, the picture's width and height, the title, the bytes read from the
     ; page and not yet whole messages, the events waiting for poll, the frame
-    ; drawn last, the scaling, whether fullscreen, and the open streams.
+    ; drawn last, the scaling, whether fullscreen, the open streams, the
+    ; page's density, the frame as the page has it, and the connections
+    ; whose requests are not yet whole.
     (method %ref (self (param win VECTOR "A window from open") (param field SYMBOL "A field name"))
       (doc "A field of the window."
         (returns ANY "Its value")
@@ -208,7 +214,7 @@ connect();requestAnimationFrame(padLoop);
         ((eq? field (lit w)) 2) ((eq? field (lit h)) 3) ((eq? field (lit title)) 4)
         ((eq? field (lit unread)) 5) ((eq? field (lit events)) 6) ((eq? field (lit frame)) 7)
         ((eq? field (lit scaling)) 8) ((eq? field (lit fullscreen)) 9) ((eq? field (lit streams)) 10)
-        ((eq? field (lit density)) 11) ((eq? field (lit sent)) 12)
+        ((eq? field (lit density)) 11) ((eq? field (lit sent)) 12) ((eq? field (lit pending)) 13)
         (#t (Err raise (lit value) "Web: no such field" field))))
 
     (method %window (self)
@@ -228,7 +234,7 @@ connect();requestAnimationFrame(padLoop);
         (Err raise (lit state) "Web open: a window is open already" ()))
       (def where (first (Web %listen-cell)))
       (def lfd (Socket tcp-listen-on (first where) (List ref 1 where)))
-      (def win (Vector make 13 ()))
+      (def win (Vector make 14 ()))
       (Vector set! 0 lfd win)
       (Web %set! win (lit w) w)
       (Web %set! win (lit h) h)
@@ -250,28 +256,102 @@ connect();requestAnimationFrame(padLoop);
                    (Str8 str (Socket local-port (Web %ref win (lit listener)))) "/"))
 
     ; --- Serving: each call that touches the window serves first.
+    ; A connection is pending until its request's head is whole: a vector of
+    ; its fd, the head read so far, and the second after which it is closed
+    ; unanswered.  Each serve reads a pending connection once, and only when
+    ; poll says it has bytes, so one that sends nothing -- a browser's spare
+    ; preconnect -- holds up nothing.
     (method %serve! (self (param win VECTOR "A window from open"))
-      (doc "Take any new connection and read whatever the page has sent, without waiting."
+      (doc "Take any new connection, read whatever the page and each pending connection have sent, and close the pending ones that have waited too long, without waiting."
         (returns ANY "nil")
         (sample "(Web %serve! win)" "nil"))
       (def lfd (Web %ref win (lit listener)))
       (def page (Web %ref win (lit page)))
-      (def ready (Sys poll (if (null? page)
-                             (list (pair lfd (list (lit in))))
-                             (list (pair lfd (list (lit in))) (pair page (list (lit in)))))
+      (def watch (List map (fn (_ c) (pair (Vector ref 0 c) (list (lit in)))) (Web %ref win (lit pending))))
+      (def ready (Sys poll (pair (pair lfd (list (lit in)))
+                                 (if (null? page) watch (pair (pair page (list (lit in))) watch)))
                            0))
+      ; The listener comes last: an upgrade closes the page it replaces, and
+      ; an fd accepted first could take that number while it is still listed.
       (List for-each (fn (_ r)
-                       (if (= (first r) lfd)
-                         (Web %connect! win (Socket accept lfd))
-                         (Web %read! win)))
+                       (def fd (first r))
+                       (unless (= fd lfd)
+                         (if (equal? fd (Web %ref win (lit page)))
+                           (Web %read! win)
+                           (let ((c (Web %pending-of win fd)))
+                             (unless (null? c) (Web %more! win c))))))
                      ready)
+      (when (List find (fn (_ r) (= (first r) lfd)) ready)
+        (Web %accept! win))
+      (Web %expire! win)
       ())
 
-    (method %connect! (self (param win VECTOR "A window from open") (param fd INTEGER "A connection just accepted"))
+    (method %accept! (self (param win VECTOR "A window from open"))
+      (doc "Accept a connection the listener has waiting and keep it pending, reading its request at once if it has sent some."
+        (returns ANY "nil")
+        (sample "(Web %accept! win)" "nil"))
+      (def fd (guard (_ ()) (Socket accept (Web %ref win (lit listener)))))
+      (unless (null? fd)
+        (let ((c (Vector make 3 "")))
+          (Vector set! 0 fd c)
+          (Vector set! 2 (+ (first (Web %now)) (Web %patience)) c)
+          (Web %set! win (lit pending) (List append (Web %ref win (lit pending)) (list c)))
+          (unless (null? (Sys poll (list (pair fd (list (lit in)))) 0))
+            (Web %more! win c))))
+      ())
+
+    (method %patience (self)
+      (doc "The seconds a connection may take to send its request's head before it is closed unanswered."
+        (returns INTEGER "Seconds")
+        (example "(Web %patience)" "10"))
+      10)
+
+    (method %pending-of (self (param win VECTOR "A window from open") (param fd INTEGER "A file descriptor"))
+      (doc "The pending connection on fd, or nil."
+        (returns ANY "The connection's vector, or nil")
+        (sample "(Web %pending-of win 7)" "the connection on fd 7"))
+      (List find (fn (_ c) (= (Vector ref 0 c) fd)) (Web %ref win (lit pending))))
+
+    (method %unpend! (self (param win VECTOR "A window from open") (param c VECTOR "A pending connection"))
+      (doc "Take a connection off the pending list, known by its fd: no two pending share one.  Its fd is left open."
+        (returns ANY "nil")
+        (sample "(Web %unpend! win c)" "nil"))
+      (def fd (Vector ref 0 c))
+      (Web %set! win (lit pending) (List filter (fn (_ t) (not (= (Vector ref 0 t) fd))) (Web %ref win (lit pending))))
+      ())
+
+    (method %more! (self (param win VECTOR "A window from open") (param c VECTOR "A pending connection with bytes to read"))
+      (doc "Read once from a pending connection that poll says is readable, and answer its request once the head is whole: its blank line, 16 KB, or the end of the stream."
+        (returns ANY "nil")
+        (sample "(Web %more! win c)" "nil"))
+      (def fd (Vector ref 0 c))
+      (def s (guard (_ ()) (Socket recv fd 4096)))
+      (def got (if (null? s) (Vector ref 1 c) (Str8 append (Vector ref 1 c) s)))
+      (Vector set! 1 got c)
+      (when (or (null? s) (not (null? (Str8 index-of "\r\n\r\n" got))) (> (Str8 length got) 16384))
+        (do (Web %unpend! win c)
+            (if (= (Str8 length got) 0)
+              (Socket close fd)
+              (Web %connect! win fd got))))
+      ())
+
+    (method %expire! (self (param win VECTOR "A window from open"))
+      (doc "Close each pending connection that has had its patience and sent no whole request."
+        (returns ANY "nil")
+        (sample "(Web %expire! win)" "nil"))
+      (def now (first (Web %now)))
+      (List for-each (fn (_ c)
+                       (when (> now (Vector ref 2 c))
+                         (do (Web %unpend! win c)
+                             (Socket close (Vector ref 0 c)))))
+                     (Web %ref win (lit pending)))
+      ())
+
+    (method %connect! (self (param win VECTOR "A window from open") (param fd INTEGER "A connection")
+                            (param request STRING "Its request head, whole"))
       (doc "Answer one HTTP request on fd: the page, the WebSocket the page opens, or not found."
         (returns ANY "nil")
-        (sample "(Web %connect! win fd)" "nil"))
-      (def request (guard (_ "") (Web %request fd)))
+        (sample "(Web %connect! win fd request)" "nil"))
       (def lower (Str8 downcase request))
       (match
         ((not (null? (Str8 index-of "upgrade: websocket" lower)))
@@ -283,16 +363,6 @@ connect();requestAnimationFrame(padLoop);
           (do (guard (_ ()) (Web %respond fd "404 Not Found" "text/plain" "not found\n"))
               (Socket close fd))))
       ())
-
-    (method %request (self (param fd INTEGER "A connection"))
-      (doc "An HTTP request's head, read until its blank line or 16 KB."
-        (returns STRING "The request head")
-        (sample "(Web %request fd)" "\"GET / HTTP/1.1\\r\\n...\""))
-      (let more ((got ""))
-        (if (or (not (null? (Str8 index-of "\r\n\r\n" got))) (> (Str8 length got) 16384))
-          got
-          (let ((s (Socket recv fd 4096)))
-            (if (null? s) got (more (Str8 append got s)))))))
 
     (method %respond (self (param fd INTEGER "A connection") (param status STRING "Status line's code and words")
                            (param type STRING "Content-Type") (param body STRING "The body, text"))
@@ -406,7 +476,7 @@ connect();requestAnimationFrame(padLoop);
       (Web %send! win 1 text (Str8 length text) () 0))
 
     (method %read! (self (param win VECTOR "A window from open"))
-      (doc "Read what the page has sent and queue its events; a page that has closed is dropped."
+      (doc "Read once from the page, which poll says has bytes, and queue the events of its whole frames; a frame that has come in part is kept in unread until the rest does.  A page that has closed is dropped."
         (returns ANY "nil")
         (sample "(Web %read! win)" "nil"))
       (def got (guard (_ ()) (Socket recv-bytes (Web %ref win (lit page)) 4096)))
@@ -663,6 +733,8 @@ connect();requestAnimationFrame(padLoop);
         (sample "(Web close win)" "nil"))
       (Web %send! win 8 "" 0 () 0)
       (Web %drop! win)
+      (List for-each (fn (_ c) (Socket close (Vector ref 0 c))) (Web %ref win (lit pending)))
+      (Web %set! win (lit pending) ())
       (Socket close (Web %ref win (lit listener)))
       (%set-first! (Web %window-cell) ())
       ())
