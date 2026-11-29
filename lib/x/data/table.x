@@ -453,9 +453,7 @@
   columns   ; the Columns, in the order of the names
   rows      ; the length of every column
   key       ; the name of the column the rows are found by, or ()
-  found     ; () until the first get; then (KEY-OF . DICT), a key to the
-            ; first row that has it, or (() . VALUES) where the values
-            ; have no key and are walked
+  found     ; () until the first get; then what %index answers
 
   (static
     (method from (self (param pairs LIST "A list for each column: its name, then its values as Column from takes them"))
@@ -618,7 +616,7 @@
       (known-as "index" "set_index" "primary key")
       (returns Table|SYMBOL "The table found by that column; or the column's name, nil where there is none")
       (example "(((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) keys 'name) keys)" "'name")
-      (example "((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) keys)" "()"))
+      (example "(null? ((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) keys))" "#t"))
     (if (null? name) (field (lit key))
       (let ((name (%name (first name))))
         (self column name)
@@ -629,7 +627,7 @@
       (known-as "loc" "lookup")
       (returns LIST "The row's values, or nil")
       (example "(((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) keys 'name) get \"Bo\")" "(\"Bo\" 45.0)")
-      (example "(((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) keys 'name) get \"Cy\")" "()"))
+      (example "(null? (((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) keys 'name) get \"Cy\"))" "#t"))
     (if (null? (field (lit key))) (Err raise (lit value) "Table get: the table has no keys" value) ())
     (let ((i (self %row-of value)))
       (if (null? i) () (self row i))))
@@ -641,36 +639,42 @@
       (if (null? (field (lit found))) (set-field! (lit found) (self %index column)) ())
       (let ((found (field (lit found))))
         (match
-          ; the test of a column of numbers takes only a number
-          ((guard (e #f) ((column %missing-test) value)) ())
+          ((null? value) ())
+          ((if (float? value) (not (f-eq value value)) #f) ())
           ((null? (first found))
-            (let go ((left (rest found)) (i 0))
+            (let go ((left (List ref 1 found)) (i 0))
               (match
                 ((null? left) ())
                 ((equal? (first left) value) i)
                 (#t (go (rest left) (+ i 1))))))
+          ; a value that would have no key of the column's kind is
+          ; equal to none of its values; a key may be another value's,
+          ; so the row found is compared
+          ((let ((kind (%category-key (list value))))
+             (if (null? kind) #t (not (eq? (float? value) (List ref 1 found)))))
+            ())
           (#t
-            ; a value of another type than the column's has no key or a
-            ; key that is another value's, so the row found is compared
-            (let ((i (guard (e ()) ((rest found) get ((first found) value)))))
+            (let ((i ((List ref 2 found) get ((first found) value))))
               (if (null? i) () (if (equal? (column ref i) value) i ()))))))))
 
-  ; What %row-of looks in, for COLUMN: (KEY-OF . DICT), each value's key
-  ; to the first row that has it, the missing ones left out; or
-  ; (() . VALUES) where %category-key answers no key for them.
+  ; What %row-of looks in, for COLUMN: (KEY-OF FLOATS? DICT), each
+  ; value's key to the first row that has it, the missing ones left out,
+  ; FLOATS? true where the values keyed are Floats; or (() VALUES) where
+  ; %category-key answers no key for them.
   (method %index (self column)
     (import x/type/dict)
     (let ((values (column ->list)) (gone? (column %missing-test)))
-      (let ((key-of (%category-key (List filter (fn (_ v) (not (gone? v))) values))))
-        (if (null? key-of) (pair () values)
+      (let ((present (List filter (fn (_ v) (not (gone? v))) values)))
+       (let ((key-of (%category-key present)))
+        (if (null? key-of) (list () values)
           (let ((rows (Dict make)))
             (let go ((left values) (i 0))
-              (if (null? left) (pair key-of rows)
+              (if (null? left) (list key-of (if (null? present) #f (float? (first present))) rows)
                 (do
                   (if (gone? (first left)) ()
                     (let ((k (key-of (first left))))
                       (if (null? (rows get k)) (rows set! k i) ())))
-                  (go (rest left) (+ i 1))))))))))
+                  (go (rest left) (+ i 1)))))))))))
 
   ; T, found by this table's keys' column where this table has one and T
   ; has that column.
