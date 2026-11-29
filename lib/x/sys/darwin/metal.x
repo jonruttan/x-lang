@@ -50,6 +50,32 @@
 (import x/tool/grid-form grid-form-plan grid-form-metal)
 (import x/core/doors ffi-dlopen ffi-dlsym image-transient! int+ int->ptr ptr->str ptr-call ptr-ref-word ptr-set-word! str->ptr str-make)
 
+; Each of STEPS encoded through ENCODER: its pipeline set, its buffers
+; bound in order, its grid dispatched.  MSG is objc_msgSend and PIPE, BIND
+; and DISPATCH the selectors.  A run of a model's position is a hundred
+; steps or more, so this loop is a closure of its own at the top level,
+; compiled below where the compiler is loaded.
+(def %mt-encode
+  (fn (self msg encoder pipe bind dispatch l)
+    (if (null? l) ()
+      (let ((step (first l)))
+        (ptr-call msg encoder pipe (first step))
+        ((fn (each bufs i)
+           (if (null? bufs) ()
+             (do (ptr-call msg encoder bind (first bufs) 0 i)
+                 (each (rest bufs) (int+ i 1)))))
+          (first (rest (rest step))) 0)
+        (ptr-call msg encoder dispatch
+          (str->ptr (first (rest (rest (rest step)))))
+          (str->ptr (first (rest (rest (rest (rest step)))))))
+        (self msg encoder pipe bind dispatch (rest l))))))
+
+; The tower dialects load x/tool/fn-compile at boot; on helium, or on an
+; engine with no JIT, the loop runs as written.
+(when (Module loaded? (lit x/tool/fn-compile))
+  ((eval (lit compile-fn!) (Module env (lit x/tool/fn-compile)))
+    (lit metal-encode) %mt-encode))
+
 ; The runtime's functions by name, ((NAME . POINTER) ...), and the
 ; selectors by name, ((NAME . SELECTOR) ...), each looked up the first time
 ; it is wanted; and the default device, nil until it is asked for and 0 on
@@ -310,20 +336,7 @@
           (fn (_)
             (def commands (%mt-send (List ref 1 (first steps)) "commandBuffer"))
             (def encoder (%mt-send commands "computeCommandEncoder"))
-            ((fn (go l)
-               (if (null? l) ()
-                 (let ((step (first l)))
-                   (ptr-call msg encoder pipe (first step))
-                   ((fn (each bufs i)
-                      (if (null? bufs) ()
-                        (do (ptr-call msg encoder bind (first bufs) 0 i)
-                            (each (rest bufs) (int+ i 1)))))
-                     (first (rest (rest step))) 0)
-                   (ptr-call msg encoder dispatch
-                     (str->ptr (first (rest (rest (rest step)))))
-                     (str->ptr (first (rest (rest (rest (rest step)))))))
-                   (go (rest l)))))
-              steps)
+            (%mt-encode msg encoder pipe bind dispatch steps)
             (%mt-send encoder "endEncoding")
             (%mt-send commands "commit")
             (%mt-send commands "waitUntilCompleted")
