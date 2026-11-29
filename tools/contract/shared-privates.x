@@ -128,6 +128,7 @@
 ; The two walker files are not boot files: a read of one of their other %
 ; names is counted against its reader's row, as any private read is.
 (shared "lib/x/core/list.x" %fold "folds a function over a list; the class door is (List fold)")
+(shared "lib/x/core/list.x" %fold-go "the loop %fold runs, which compile-root! compiles")
 (shared "lib/x/core/list.x" %map "maps a function over lists; the class door is (List map)")
 (shared "lib/x/core/list.x" %map1 "maps a function over one list")
 (shared "lib/x/core/list.x" %for-each "calls a function on each element; the class door is (List for-each)")
