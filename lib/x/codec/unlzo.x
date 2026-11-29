@@ -187,8 +187,9 @@
 ; The input held, its capacity and count, and how much of it is read; where
 ; the stream is; the header's flags, their low 24 bits; the extra field's
 ; bytes still to read, and its two sums so far; whether checksums are
-; verified; and the output this call has decoded, as (OUT . N) pieces,
-; latest first.
+; verified; the output this call has decoded, as (OUT . N) pieces, latest
+; first; and the extra field's 16 MB pieces still to read after those in
+; %XLEFT, which keeps a length past the word in parts that fit it.
 (def %IN 1)
 (def %INCAP 2)
 (def %INCNT 3)
@@ -200,7 +201,8 @@
 (def %XCRC 9)
 (def %CHECKS 10)
 (def %PIECES 11)
-(def %NSLOTS 11)
+(def %XHI 12)
+(def %NSLOTS 12)
 
 (def %F-ADLER32-D 1)
 (def %F-ADLER32-C 2)
@@ -309,7 +311,8 @@
 ; read a piece at a time.
 (def %extra-size!
   (fn (_ z)
-    (obj-set! z %XLEFT (%be z 0 4))
+    (obj-set! z %XHI (%b z 0))
+    (obj-set! z %XLEFT (%be z 1 3))
     (obj-set! z %XADLER (%adler-sums (obj-ref z %IN) 4 (obj-ref z %POS)))
     (obj-set! z %XCRC (Crc32 of (obj-ref z %IN) (obj-ref z %POS) 4))
     (%skip! z 4)
@@ -322,7 +325,10 @@
     (obj-set! z %XCRC (Crc32 update (obj-ref z %XCRC) (obj-ref z %IN) (obj-ref z %POS) n))
     (obj-set! z %XLEFT (- (obj-ref z %XLEFT) n))
     (%skip! z n)
-    (if (= 0 (obj-ref z %XLEFT)) (obj-set! z %PHASE (lit extra-sum)) ())))
+    (match
+      ((not (= 0 (obj-ref z %XLEFT))) ())
+      ((int= 0 (obj-ref z %XHI)) (obj-set! z %PHASE (lit extra-sum)))
+      (#t (do (obj-set! z %XHI (int- (obj-ref z %XHI) 1)) (obj-set! z %XLEFT 16777216))))))
 
 (def %extra-sum!
   (fn (_ z)
@@ -350,6 +356,16 @@
       (if (= (%be z k 4) (Crc32 of s start n)) () (%fail (lit checksum) "a block's CRC32 does not match"))
       ())))
 
+; A block's sizes are four bytes, whose number can be past a narrow word, so
+; these read them a byte and three at a time.  The split marker is
+; 0xffffffff; MAX_BLOCK_SIZE, 64 MiB, is 0x04000000: its top byte 4.
+(def %split? (fn (_ z) (if (int= 255 (%b z 0)) (int= 16777215 (%be z 1 3)) #f)))
+
+(def %past-max-block?
+  (fn (_ z i)
+    (def top (%b z i))
+    (if (int< 4 top) #t (if (int= 4 top) (not (int= 0 (%be z (int+ i 1) 3))) #f))))
+
 ; One step at a block: #f while what it needs is not held.
 (def %block!
   (fn (_ z final?)
@@ -358,10 +374,11 @@
     (match
       ((int< have 4) (wait "the stream ends before a block's size"))
       ((= 0 (%be z 0 4)) (do (%skip! z 4) (obj-set! z %PHASE (lit done)) #t))
-      ((= 4294967295 (%be z 0 4)) (%fail (lit split) "the stream is a split lzop file"))
-      ((< 67108864 (%be z 0 4)) (%fail (lit data) "a block is past 64MB"))
+      ((%split? z) (%fail (lit split) "the stream is a split lzop file"))
+      ((%past-max-block? z 0) (%fail (lit data) "a block is past 64MB"))
       ((int< have 8) (wait "the stream ends inside a block's sizes"))
-      ((if (= 0 (%be z 4 4)) #t (< (%be z 0 4) (%be z 4 4))) (%fail (lit data) "a block's data is longer than what it decodes to"))
+      ((if (= 0 (%be z 4 4)) #t (if (%past-max-block? z 4) #t (< (%be z 0 4) (%be z 4 4))))
+        (%fail (lit data) "a block's data is longer than what it decodes to"))
       (#t
         (do (def dst (%be z 0 4))
             (def src (%be z 4 4))
