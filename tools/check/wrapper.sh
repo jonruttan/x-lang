@@ -104,7 +104,9 @@ want "a raise in -c is reported bare" "Error: Unbound SYMBOL 'no-such-binding'" 
 # stdin (x-logo's batch reader, x-python's loop), so it is cat'd whole and
 # not wrapped in an include form: a raise in it carries no file and line,
 # which is the visible half of that.  seamprobe stands in for a lang.
-err=$(X_BUNDLE_DIR=tools/contract/bundles/ sh x.sh --no-pin -q -l seamprobe -f "$TMP/e.x" 2>&1 >/dev/null || true)
+# --no-image: this is the first seamprobe boot here, and on a cold cache the
+# notice that an image is being written would reach the captured stderr.
+err=$(X_BUNDLE_DIR=tools/contract/bundles/ sh x.sh --no-pin --no-image -q -l seamprobe -f "$TMP/e.x" 2>&1 >/dev/null || true)
 want "a lang's -f file is text for its reader, not an include form" "Error: Unbound SYMBOL 'no-such-binding'" "$err"
 
 # An interactive session is no program, so its lang's entry runs with no guard
