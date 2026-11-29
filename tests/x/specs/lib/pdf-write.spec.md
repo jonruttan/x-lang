@@ -20,7 +20,7 @@ objects, where its runs are placed, and the document its text spells.
         (List ref 2 (Pdf lookup %pws-f (Pdf lookup %pws-f (Pdf trailer %pws-f) "Info") "Title"))))
 ```
 ---
-    ("1.4" 1 ("Helvetica" "Helvetica-Bold" "Helvetica-Oblique" "Helvetica-BoldOblique" "Courier") (278 333 474 556) 13)
+    ("1.4" 1 ("Helvetica" "Helvetica-Bold" "Helvetica-Oblique" "Helvetica-BoldOblique" "Courier") (278 333 474 556) 28)
 
 ### a page's content: a line a text object, a font named when it changes, a space in the font before it
 

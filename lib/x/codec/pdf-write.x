@@ -15,8 +15,16 @@
 ;
 ; Text is written in WinAnsiEncoding, so a character outside it -- outside
 ; Latin-1 and the quotes, dashes and few letters Windows adds -- is written
-; as a question mark.  A link is its text with an annotation over it that
-; goes where the link goes, one rectangle a line.  An image is a picture
+; as a question mark.  The title, and the text the file's dictionaries
+; hold -- a picture's /Alt, a link's title, a code block's info string --
+; are text strings, UTF-16 when past ASCII, so they keep any character.
+; A link is its text with an annotation over it that
+; goes where the link goes, one rectangle a line, its title the
+; annotation's /Contents.  A code block's lines are each a marked-content
+; sequence /Code whose properties hold its info string as /Info, when it
+; has one; PDF names no key for a program's language, so the key is this
+; writer's, and a reader that does not know it shows the lines as they
+; are.  An image is a picture
 ; when the writer is given its file's bytes and they are a JPEG, PNG or
 ; GIF it sets, standing on lines of its own with its alternative text as
 ; the picture's /Alt; else it is that text.  A form's field is its value,
@@ -25,8 +33,8 @@
 ;
 ; The file is plain but for its pictures: its content streams are not
 ; compressed, and the only bytes past ASCII are text's and pictures'.  Not
-; yet here: a link's title, an image's title, a picture inside a line or a
-; table, other page sizes and fonts, and justified text.
+; yet here: an image's title, a picture inside a line or a table, other
+; page sizes and fonts, and justified text.
 
 (module x/codec/pdf-write)
 (import x/type/class)
@@ -35,7 +43,7 @@
 (import x/codec/pdf-glyphs pdf-encoding)
 (import x/codec/bytes)
 
-(import x/core/doors int% int& int* int+ int- int->ptr int/ int< int<< int= int| obj-make obj-ref obj-set! ptr->int ptr-ref ptr-set! str->ptr str-byte-len str-make type-of)
+(import x/core/doors int% int& int* int+ int- int->ptr int/ int< int<< int= int| obj-make obj-ref obj-set! ptr->int ptr-ref ptr-set! str->ptr str-byte-len str-byte-sub str-make type-of)
 
 ; --- the page ---------------------------------------------------------------
 (def %pw-width 612000)
@@ -142,8 +150,8 @@
 ; --- chunks -----------------------------------------------------------------
 ; Inlines become chunks, the runs of text between spaces: a chunk is a list
 ; of pieces, each (FONT CODES WIDTH LINK), its codes most recent first, its
-; width in thousandths of the size, and the destination of the link it is
-; in or nil.  A line may end after any chunk; the
+; width in thousandths of the size, and the link it is in, the (link DEST
+; TITLE INLINES) itself, or nil.  A line may end after any chunk; the
 ; symbol break among the chunks ends one.
 (def %pw-chunks
   (fn (_ inlines style)
@@ -189,7 +197,7 @@
               ((eq? (first x) (lit softbreak)) (end-chunk!))
               ((eq? (first x) (lit hardbreak)) (do (end-chunk!) (set! chunks (pair (lit break) chunks))))
               ((eq? (first x) (lit link))
-                (do (end-piece!) (set! link (List ref 1 x))
+                (do (end-piece!) (set! link x)
                     (walk (List ref 3 x) style)
                     (end-piece!) (set! link ())))
               ((eq? (first x) (lit image)) (walk (List ref 3 x) style))
@@ -200,6 +208,12 @@
      inlines style)
     (end-chunk!)
     (List reverse chunks)))
+; The operators SHOWN that set a line of a code block whose info string
+; is INFO: inside a /Code sequence that carries it, when it is not empty.
+(def %pw-coded
+  (fn (_ info shown)
+    (match ((match ((str? info) (not (str=? info ""))) (#t #f)) (Str8 append "/Code<</Info" (%pw-text-string info) ">>BDC " shown "EMC\n"))
+           (#t shown))))
 ; A line of code as one chunk of one Courier piece, its spaces kept.
 (def %pw-verbatim
   (fn (_ line)
@@ -281,18 +295,23 @@
 ; and B begins in one link, else none.
 (def %pw-between
   (fn (_ a b)
-    ((fn (_ x y) (match ((eq? x y) x) (#t ()))) (List ref 3 (List last a)) (List ref 3 (first b)))))
+    ((fn (_ x y) (match ((same? x y) x) (#t ()))) (List ref 3 (List last a)) (List ref 3 (first b)))))
 ; The bytes of S as a literal string's inside.
 (def %pw-bytes
   (fn (_ s)
     (def p (str->ptr s))
     (def n (str-byte-len s))
     (%pw-literal ((fn (self i acc) (match ((int< i n) (self (int+ i 1) (pair (%pw-u8 p i) acc))) (#t (List reverse acc)))) 0 ()))))
-; A link annotation over the baseline Y from X1 to X2 at SIZE, to DEST.
+; A link annotation over the baseline Y from X1 to X2 at SIZE, for LINK, a
+; (link DEST TITLE INLINES): to DEST, its TITLE the /Contents when it has
+; one, the text an annotation is described by (ISO 32000-1, Table 164).
 (def %pw-annotation
-  (fn (_ x1 x2 y size dest)
+  (fn (_ x1 x2 y size link)
+    (def title (List ref 2 link))
     (Str8 append "<</Type/Annot/Subtype/Link/Rect[" (%pw-number x1) " " (%pw-number (int- y (int* size 200))) " "
-                 (%pw-number x2) " " (%pw-number (int+ y (int* size 800))) "]/Border[0 0 0]/A<</S/URI/URI(" (%pw-bytes dest) ")>>>>")))
+                 (%pw-number x2) " " (%pw-number (int+ y (int* size 800))) "]/Border[0 0 0]"
+                 (match ((match ((str? title) (not (str=? title ""))) (#t #f)) (Str8 append "/Contents" (%pw-text-string title))) (#t ""))
+                 "/A<</S/URI/URI(" (%pw-bytes (List ref 1 link)) ")>>>>")))
 ; The annotations of a line's chunks set from X on the baseline Y at SIZE:
 ; one for each run of pieces in one link, the space between two chunks of
 ; the link inside it.
@@ -311,7 +330,7 @@
        (def close (fn (_ to) (match ((null? link) acc) (#t (pair (%pw-annotation from to y size link) acc)))))
        (match ((null? l) (List reverse (close at)))
               (#t ((fn (_ piece next)
-                     (match ((eq? (List ref 3 piece) link) (self (rest l) next link from acc))
+                     (match ((same? (List ref 3 piece) link) (self (rest l) next link from acc))
                             (#t (self (rest l) next (List ref 3 piece) at (close at)))))
                    (first l) (int+ at (int* (List ref 2 (first l)) size))))))
      pieces x () x ())))
@@ -332,7 +351,7 @@
     ; a string of its own and a reader can tell it from the text beside it.
     (def piece!
       (fn (_ f cs to)
-        (unless (eq? to link)
+        (unless (same? to link)
           (flush!)
           (set! link to))
         (unless (int= f font)
@@ -638,7 +657,7 @@
     (def w (match ((int< tall h1) (side tall across down)) (#t w1)))
     (def h (match ((int< tall h1) tall) (#t h1)))
     (%pw-need! s h)
-    (%pw-put! s (Str8 append "/Span<</Alt(" (%pw-title alt) ")>>BDC q " (%pw-number w) " 0 0 " (%pw-number h) " "
+    (%pw-put! s (Str8 append "/Span<</Alt" (%pw-text-string alt) ">>BDC q " (%pw-number w) " 0 0 " (%pw-number h) " "
                              (%pw-number x) " " (%pw-number (int- (%pw-y s) h)) " cm /Im" (Str8 str (first entry)) " Do Q EMC\n"))
     (unless (List includes? (first entry) (obj-ref s 8)) (obj-set! s 8 (pair (first entry) (obj-ref s 8))))
     (obj-set! s 1 (int- (%pw-y s) h))))
@@ -673,7 +692,7 @@
                (do (List for-each
                      (fn (_ line)
                        (%pw-need! s 11000)
-                       (unless (str=? line "") (%pw-put! s (%pw-show (%pw-verbatim line) x (int- (%pw-y s) 9000) 9)))
+                       (unless (str=? line "") (%pw-put! s (%pw-coded (List ref 1 b) (%pw-show (%pw-verbatim line) x (int- (%pw-y s) 9000) 9))))
                        (obj-set! s 1 (int- (%pw-y s) 11000)))
                      (%pw-code-lines (List ref 2 b) (int/ (int- (int- %pw-width %pw-margin) x) 5400)))
                    (%pw-down! s 7000)))
@@ -708,16 +727,24 @@
 (def %pw-widths
   (fn (_ font)
     (Str8 join " " (List map (fn (_ c) (Str8 str (%pw-wide font c))) (List range 32 256)))))
-; TITLE as a literal string's inside, in WinAnsi.
-(def %pw-title
-  (fn (_ title)
-    (def p (str->ptr title))
-    (def n (str-byte-len title))
-    (%pw-literal
-      ((fn (self i acc)
-         (match ((int< i n) ((fn (_ at) (self (rest at) (pair (%pw-code (first at)) acc))) (%pw-cp p i n)))
-                (#t (List reverse acc))))
-       0 ()))))
+; TEXT as a text string (ISO 32000-1, 7.9.2.2): a literal string when it
+; is all ASCII, else its UTF-16BE led by the byte order mark, in hex.  The
+; codes of text past ASCII are PDFDocEncoding's, not WinAnsi's, and UTF-16
+; holds every character.
+(def %pw-text-string
+  (fn (_ text)
+    (def p (str->ptr text))
+    (def n (str-byte-len text))
+    (def cps ((fn (self i acc) (match ((int< i n) ((fn (_ at) (self (rest at) (pair (first at) acc))) (%pw-cp p i n))) (#t (List reverse acc)))) 0 ()))
+    (match ((List all? (fn (_ c) (int< c 128)) cps) (Str8 append "(" (%pw-literal cps) ")"))
+           (#t (Str8 append "<FEFF" (%str-concat (List map %pw-utf16 cps)) ">")))))
+; The code point C as UTF-16BE in hex: one unit, or past U+FFFF a pair of
+; surrogates.
+(def %pw-utf16
+  (fn (_ c)
+    (def hex4 (fn (_ v) (%str-concat (List map (fn (_ d) (str-byte-sub "0123456789ABCDEF" (int% (int/ v d) 16) 1)) (list 4096 256 16 1)))))
+    (match ((int< c 65536) (hex4 c))
+           (#t ((fn (_ v) (Str8 append (hex4 (int+ 55296 (int/ v 1024))) (hex4 (int+ 56320 (int% v 1024))))) (int- c 65536))))))
 ; A stream's body, (HEAD REGION TAIL): its dictionary DICT with the length
 ; of the bytes R, then R.
 (def %pw-stream
@@ -786,7 +813,7 @@
                      (Str8 append "<</Type/FontDescriptor/FontName/" (first font) "/Flags " (List ref 1 font) ">>")))
              (List ref f %pw-fonts)))
           (List range 0 5))
-        (list (match ((null? title) "<<>>") (#t (Str8 append "<</Title(" (%pw-title title) ")>>"))))
+        (list (match ((null? title) "<<>>") (#t (Str8 append "<</Title" (%pw-text-string title) ">>"))))
         (%pw-page-bodies pages numbers)
         (%pw-picture-bodies pictures numbers)))
     (def w (Bytes writer))
@@ -817,7 +844,7 @@
   (static
     (method bytes (self (param blocks LIST "A document's blocks")
                         . (param more ANY "Optionally the document's title for the file's /Info, or nil; then the image files, each (DEST . FILE): the bytes of the file an image's destination DEST names, a region (BUF START LEN)"))
-      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination. An image whose file is given and is a JPEG, PNG or GIF is a picture on lines of its own, a CSS pixel a pixel, made smaller to fit the width and a page, its alternative text its /Alt; any other image is its alternative text. A field is its value; raw HTML is left out."
+      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination, its title the /Contents. A code block with an info string has each line in a /Code marked-content sequence holding it as /Info. An image whose file is given and is a JPEG, PNG or GIF is a picture on lines of its own, a CSS pixel a pixel, made smaller to fit the width and a page, its alternative text its /Alt; any other image is its alternative text. A field is its value; raw HTML is left out."
         (returns LIST "(BUF START LENGTH): the file")
         (example "(do (import x/codec/pdf-text) (def r (PdfWrite bytes (list (list 'heading 1 (list \"Hi\")) (list 'paragraph (list \"a \" (list 'strong (list \"b\")) \" c\"))) \"T\")) (list (PdfText title (first r) (List ref 2 r)) (PdfText parse (first r) (List ref 2 r))))" "(\"T\" (('heading 1 (\"Hi\")) ('paragraph (\"a \" ('strong (\"b\")) \" c\"))))"))
       (def s (%pw-state (match ((null? more) ()) ((null? (rest more)) ()) (#t (first (rest more))))))

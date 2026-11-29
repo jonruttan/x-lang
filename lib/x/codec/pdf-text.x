@@ -39,9 +39,14 @@
 ; in one place, is read as one.
 ;
 ; A link annotation that goes to a URI makes the runs its rectangle is
-; over a (link DEST nil INLINES): a run is the link's when its middle is
-; inside, so a run that is part link and part not is all one or the
-; other.  Rectangles side by side that go to one place are one link.
+; over a (link DEST TITLE INLINES), TITLE its /Contents or nil: a run is
+; the link's when its middle is inside, so a run that is part link and
+; part not is all one or the other.  Rectangles side by side that go to
+; one place are one link.
+;
+; Code's info string is the /Info of the marked content its lines are
+; shown in (a key of PdfWrite's), and "" without one; lines with
+; different info strings are not one block.
 ;
 ; An image XObject painted is a picture: a paragraph of one (image ""
 ; nil ALT), set among the lines by its top, ALT the /Alt of the marked
@@ -364,13 +369,16 @@
 (def %S-PATH 13)
 (def %S-POINT 14)
 (def %S-RULES 15)
-; The images painted, each (LEFT TOP RIGHT BOTTOM ALT), and the marked
-; content open, each sequence's /Alt or nil, the innermost first.
+; The images painted, each (LEFT TOP RIGHT BOTTOM ALT); the marked
+; content open, each sequence's (ALT . INFO), its /Alt and /Info or nil,
+; the innermost first; and the baselines of runs shown inside an /Info,
+; each (Y . INFO).
 (def %S-IMAGES 16)
 (def %S-MARKS 17)
+(def %S-INFOS 18)
 (def %pt-state
   (fn (_)
-    (def s (%pt-node 18))
+    (def s (%pt-node 19))
     (%pt-put! s %S-CTM %pt-identity)
     (%pt-put! s %S-TM %pt-identity)
     (%pt-put! s %S-TLM %pt-identity)
@@ -425,7 +433,11 @@
           (pair (list (int+ (%pt-nth m 4) (%pt-mul (%pt-get s %S-RISE) (%pt-nth m 2)))
                       (int+ (%pt-nth m 5) (%pt-mul (%pt-get s %S-RISE) (%pt-nth m 3)))
                       (%pt-mul size sy) (%pt-mul (rest got) sx) (first got) (%pt-nth font 4))
-                (%pt-get s %S-RUNS))))
+                (%pt-get s %S-RUNS)))
+        ((fn (_ info)
+           (unless (null? info)
+             (%pt-put! s %S-INFOS (pair (pair (int+ (%pt-nth m 5) (%pt-mul (%pt-get s %S-RISE) (%pt-nth m 3))) info) (%pt-get s %S-INFOS)))))
+         (%pt-marked s #t)))
       (%pt-advance! s (rest got)))))
 ; Start the next line: the line matrix moved by TX TY, the text matrix it.
 (def %pt-line!
@@ -572,7 +584,7 @@
                          ((fn (each ks vs) (unless (null? ks) (%pt-put! s (first ks) (first vs)) (each (rest ks) (rest vs))))
                           (list %S-CTM %S-FONT %S-SIZE %S-TC %S-TW %S-TH %S-TL %S-RISE) (first (%pt-get s %S-STACK)))
                          (%pt-put! s %S-STACK (rest (%pt-get s %S-STACK)))))
-                     ((str=? op "BMC") (%pt-put! s %S-MARKS (pair () (%pt-get s %S-MARKS))))
+                     ((str=? op "BMC") (%pt-put! s %S-MARKS (pair (pair () ()) (%pt-get s %S-MARKS))))
                      ((str=? op "BDC") (%pt-mark! f s res (arg args 0)))
                      ((str=? op "EMC") (unless (null? (%pt-get s %S-MARKS)) (%pt-put! s %S-MARKS (rest (%pt-get s %S-MARKS)))))
                      ((match ((str=? op "Do") (%pt-image? f (Pdf lookup f (Pdf lookup f res "XObject") (%pt-name (arg args 0))))) (#t #f))
@@ -593,21 +605,30 @@
                 (self (rest l) () (int+ ops 1))))))
           (first l))))
      values () 0)))
-; The /Alt of a marked-content sequence's properties PROPS, or nil.
-(def %pt-alt
-  (fn (_ f props)
-    ((fn (_ alt)
-       (match ((%pt-tagged? alt (lit string)) ((fn (_ text) (match ((str=? text "") ()) (#t text))) (%pt-trim (%pt-text alt))))
+; The text string at KEY in the dictionary D, its ends trimmed, or nil
+; for none or an empty one.
+(def %pt-entry-text
+  (fn (_ f d key)
+    ((fn (_ t)
+       (match ((%pt-tagged? t (lit string)) ((fn (_ text) (match ((str=? text "") ()) (#t text))) (%pt-trim (%pt-text t))))
               (#t ())))
-     (Pdf lookup f props "Alt"))))
+     (Pdf lookup f d key))))
 ; A marked-content sequence begun with the properties PROPS, inline or a
-; name in the resources RES's /Properties: its /Alt kept while it is open.
+; name in the resources RES's /Properties: its /Alt and /Info kept while
+; it is open, (ALT . INFO).
 (def %pt-mark!
   (fn (_ f s res props)
-    (%pt-put! s %S-MARKS
-      (pair (%pt-alt f (match ((%pt-tagged? props (lit name)) (Pdf lookup f (Pdf lookup f res "Properties") (%pt-name props)))
-                              (#t props)))
-            (%pt-get s %S-MARKS)))))
+    ((fn (_ d) (%pt-put! s %S-MARKS (pair (pair (%pt-entry-text f d "Alt") (%pt-entry-text f d "Info")) (%pt-get s %S-MARKS))))
+     (match ((%pt-tagged? props (lit name)) (Pdf lookup f (Pdf lookup f res "Properties") (%pt-name props)))
+            (#t props)))))
+; The innermost of the open marked content's /Alt, or of its /Info when
+; INFO? is true, or nil.
+(def %pt-marked
+  (fn (_ s info?)
+    ((fn (self l)
+       (match ((null? l) ())
+              (#t ((fn (_ v) (match ((null? v) (self (rest l))) (#t v))) (match (info? (rest (first l))) (#t (first (first l))))))))
+     (%pt-get s %S-MARKS))))
 ; Whether the XObject X is an image.
 (def %pt-image?
   (fn (_ f x)
@@ -621,7 +642,7 @@
     (%pt-put! s %S-IMAGES
       (pair (list (%pt-min (first a) (first b)) (%pt-max (%pt-nth a 1) (%pt-nth b 1))
                   (%pt-max (first a) (first b)) (%pt-min (%pt-nth a 1) (%pt-nth b 1))
-                  (List find (fn (_ alt) (not (null? alt))) (%pt-get s %S-MARKS)))
+                  (%pt-marked s #f))
             (%pt-get s %S-IMAGES)))))
 ; A page's runs, in the order shown.
 (def %pt-runs (fn (_ f page) (List reverse (%pt-get (%pt-read f page) %S-RUNS))))
@@ -814,6 +835,14 @@
     (List map (fn (_ im) (list (first im) (int- (%pt-nth im 1) body) 0 (%pt-nth im 2) (lit pt-block)
                                (list (lit pt-picture) (%pt-nth im 1) (%pt-nth im 3) (%pt-nth im 4))))
               images)))
+; The /Info a text LINE was shown inside: that of a run in INFOS, each
+; (Y . INFO), within a third of its size of its baseline; nil for none or
+; a line that stands for a block.
+(def %pt-info-of
+  (fn (_ infos line)
+    (match ((%pt-block? line) ())
+           (#t ((fn (_ e) (match ((null? e) ()) (#t (rest e))))
+                (List find (fn (_ e) (int< (int* 3 (%pt-abs (int- (first e) (%pt-nth line 1)))) (%pt-nth line 2))) infos))))))
 ; A line's top for the bars beside it: a picture's own, else its baseline.
 (def %pt-line-top
   (fn (_ line)
@@ -851,6 +880,7 @@
                                                       (#t #t)))
                                    grids)))))
         rules))
+    (def infos (%pt-get page %S-INFOS))
     (def barred
       (fn (_ line)
         (List append line
@@ -859,7 +889,8 @@
                     (List filter (fn (_ v) (match ((not (int< (%pt-nth v 1) (%pt-nth line 0))) #f)
                                                   ((int< (%pt-line-top line) (%pt-nth v 2)) #f)
                                                   (#t (not (int< (%pt-nth v 3) (%pt-line-top line))))))
-                                 bars)))))))
+                                 bars)))
+                (%pt-info-of infos line)))))
     ; Each standing line goes before the first text line below it.
     (List map barred
       (List fold
@@ -873,6 +904,8 @@
 ; A line is (X Y SIZE END PIECES SECOND): where it starts, its baseline,
 ; its largest font size, where its last run ends, its pieces in order, each
 ; (TEXT . STYLE), and where its second run starts, or nil with one run.
+; A page's lines then have two more: the places of the quote bars beside
+; each, and the /Info of the marked content it was shown in, or nil.
 (def %pt-last-byte (fn (_ t) ((fn (_ n) (match ((int= n 0) 0) (#t (char->int (str-byte-ref t (int- n 1)))))) (str-byte-len t))))
 (def %pt-first-byte (fn (_ t) (match ((int= (str-byte-len t) 0) 0) (#t (char->int (str-byte-ref t 0))))))
 ; How many spaces TEXT starts with, or ends with when END? is true.
@@ -985,6 +1018,7 @@
       ((int< dy 1) #t)
       ((int< (int* size 16) (int* dy 10)) #t)
       ((not (equal? (%pt-nth a 6) (%pt-nth b 6))) #t)
+      ((not (equal? (%pt-nth a 7) (%pt-nth b 7))) #t)
       ((%pt-heading? a body) #f)
       ; Code's lines go on however far each is indented or ends short.
       ((match ((%pt-fixed? a) (%pt-fixed? b)) (#t #f)) #f)
@@ -1149,8 +1183,9 @@
          (#t (self (rest l) (first (first l)) (rest (first l)) (flush)))))
      pieces () 0 ())))
 ; --- links ------------------------------------------------------------------
-; A page's link annotations that go to a URI, each (X1 Y1 X2 Y2 DEST) in
-; thousandths of a point, the rectangle's corners in order.
+; A page's link annotations that go to a URI, each (X1 Y1 X2 Y2 DEST
+; TITLE) in thousandths of a point, the rectangle's corners in order, and
+; TITLE the annotation's /Contents or nil.
 (def %pt-annotations
   (fn (_ f page)
     (List flat-map
@@ -1161,7 +1196,8 @@
                            (#t #f))
                     (list (list (%pt-min (%pt-nth rect 0) (%pt-nth rect 2)) (%pt-min (%pt-nth rect 1) (%pt-nth rect 3))
                                 (%pt-max (%pt-nth rect 0) (%pt-nth rect 2)) (%pt-max (%pt-nth rect 1) (%pt-nth rect 3))
-                                (str-byte-sub (first (rest uri)) 0 (first (rest (rest uri)))))))
+                                (str-byte-sub (first (rest uri)) 0 (first (rest (rest uri))))
+                                (%pt-entry-text f a "Contents"))))
                   (#t ())))
          (List map (fn (_ n) (%pt-milli n)) (%pt-items (Pdf lookup f a "Rect")))
          (Pdf lookup f (Pdf lookup f a "A") "URI")))
@@ -1217,9 +1253,10 @@
     (match ((null? l) (pair (List reverse acc) ()))
            ((int= (int/ (rest (first l)) 8) k) (self (rest l) k (pair (pair (first (first l)) (int% (rest (first l)) 8)) acc)))
            (#t (pair (List reverse acc) l)))))
-; INLINES as a link to DEST, a space at either end left outside it.
+; INLINES as a link to TARGET, its (DEST . TITLE), a space at either end
+; left outside it.
 (def %pt-link
-  (fn (_ dest inlines)
+  (fn (_ target inlines)
     (def lead? (match ((str? (first inlines)) (int= (%pt-first-byte (first inlines)) 32)) (#t #f)))
     (def tail? (match ((str? (List last inlines)) (int= (%pt-last-byte (List last inlines)) 32)) (#t #f)))
     (def cut
@@ -1232,11 +1269,11 @@
          (match (lead? (pair (cut (first inlines) #t) (rest inlines))) (#t inlines)))))
     (match ((null? inner) inlines)
            (#t (List append (match (lead? (list " ")) (#t ()))
-                            (list (list (lit link) dest () (%pt-merged inner)))
+                            (list (list (lit link) (first target) (rest target) (%pt-merged inner)))
                             (match (tail? (list " ")) (#t ())))))))
-; Pieces as inlines, the pieces a link is over inside a (link DEST nil
-; INLINES): DESTS holds the destinations in the order the links are
-; numbered.
+; Pieces as inlines, the pieces a link is over inside a (link DEST TITLE
+; INLINES): DESTS holds each link's (DEST . TITLE) in the order the links
+; are numbered.
 (def %pt-inlines
   (fn (_ pieces dests)
     ((fn (self l)
@@ -1335,9 +1372,13 @@
            ((null? inner) #f)
            ((int= (first outer) (first inner)) (self (rest outer) (rest inner)))
            (#t #f))))
+; The info string of the code entry E: the /Info its first line was shown
+; in, or "".
+(def %pt-code-info
+  (fn (_ e) ((fn (_ info) (match ((null? info) "") (#t info))) (%pt-nth (first (%pt-nth (%pt-at-block e) 1)) 7))))
 ; ENTRIES with code that goes on from the code before it -- in its size,
-; beside its bars, a whole number of steps below, STEP-OF a size's step or
-; nil -- made one
+; beside its bars, with its info string, a whole number of steps below,
+; STEP-OF a size's step or nil -- made one
 ; with it: a blank line parts a block's lines as a block does, and steps
 ; tell them apart.
 (def %pt-code-joined
@@ -1356,6 +1397,7 @@
                 (match ((%pt-code-at? (first (rest l)))
                          (match ((not (int= (%pt-at-size (first l)) (%pt-at-size (first (rest l))))) #f)
                                 ((not (equal? (%pt-at-bars (first l)) (%pt-at-bars (first (rest l))))) #f)
+                                ((not (equal? (%pt-code-info (first l)) (%pt-code-info (first (rest l))))) #f)
                                 (#t (whole? (first l) (first (rest l))))))
                        (#t #f)))
               (#t #f))
@@ -1524,7 +1566,7 @@
           (fn (_ e)
             (match ((%pt-code-at? e)
                      (%pt-at (%pt-at-left e) (%pt-at-edge e) (%pt-at-top e) (%pt-at-bottom e) (%pt-at-size e) (%pt-at-bars e)
-                             (list (lit code-block) "" (%pt-code-text (%pt-nth (%pt-at-block e) 1) step-of))))
+                             (list (lit code-block) (%pt-code-info e) (%pt-code-text (%pt-nth (%pt-at-block e) 1) step-of))))
                    (#t e)))
           (%pt-code-joined (List flat-map (fn (_ group) (%pt-entry group body level code? dests)) groups) step-of))
         base tol))))
@@ -1559,7 +1601,17 @@
     (def n (first (rest (rest s))))
     (match ((match ((int< 1 n) (match ((int= (%pt-u8 p 0) 254) (int= (%pt-u8 p 1) 255)) (#t #f))) (#t #f))
              ((fn (self i acc)
-                (match ((int< (int+ i 1) n) (self (int+ i 2) (pair (%pt-char (%pt-big p i 2)) acc)))
+                (match ((int< (int+ i 1) n)
+                         ((fn (_ u)
+                            ; A high surrogate and the low one after it are one
+                            ; character past U+FFFF.
+                            ((fn (_ low)
+                               (match ((null? low) (self (int+ i 2) (pair (%pt-char u) acc)))
+                                      (#t (self (int+ i 4) (pair (%pt-char (int+ 65536 (int+ (int* (int- u 55296) 1024) (int- low 56320)))) acc)))))
+                             (match ((match ((int< u 55296) #f) ((int< 56319 u) #f) ((int< (int+ i 3) n) #t) (#t #f))
+                                      ((fn (_ v) (match ((match ((int< v 56320) #f) ((int< 57343 v) #f) (#t #t)) v) (#t ()))) (%pt-big p (int+ i 2) 2)))
+                                    (#t ()))))
+                          (%pt-big p i 2)))
                        (#t (%str-concat (List reverse acc)))))
               2 ()))
            (#t ((fn (self i acc)
@@ -1591,7 +1643,7 @@
            ((fn (_ annotations)
               ((fn (_ lines)
                  (heap-collect)
-                 (pair (pair lines (first acc)) (List append (rest acc) (List map (fn (_ a) (%pt-nth a 4)) annotations))))
+                 (pair (pair lines (first acc)) (List append (rest acc) (List map (fn (_ a) (pair (%pt-nth a 4) (%pt-nth a 5))) annotations))))
                ((fn (_ followed) (%pt-page-lines followed (%pt-linked (List reverse (%pt-get followed %S-RUNS)) annotations (List length (rest acc)))))
                 (%pt-read f page))))
             (%pt-annotations f page)))
@@ -1599,7 +1651,7 @@
          (Pdf pages f))))
     (method parse (self (param s STRING "Bytes holding a PDF file")
                         . (param length INTEGER "How many bytes; default s's length to its first NUL"))
-      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST nil INLINES). A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Lines all in a fixed-width font are (code-block \"\" TEXT), each line indented by where it starts. The blocks right of an item's marker are the item's, a list inside it among them, and the blocks beside a plumb rule are a (block-quote BLOCKS). An image painted is a paragraph of (image \"\" nil ALT), ALT the /Alt of the marked content around it. Raises a label 'value for a file (Pdf open) refuses."
+      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST TITLE INLINES), TITLE its /Contents or nil. A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Lines all in a fixed-width font are (code-block INFO TEXT), each line indented by where it starts, INFO the /Info of the marked content they are shown in or \"\". The blocks right of an item's marker are the item's, a list inside it among them, and the blocks beside a plumb rule are a (block-quote BLOCKS). An image painted is a paragraph of (image \"\" nil ALT), ALT the /Alt of the marked content around it. Raises a label 'value for a file (Pdf open) refuses."
         (returns LIST "A document's blocks")
         (sample "(PdfText parse bytes size)" "(('heading 1 (\"1 Hello\")) ('paragraph (\"This is a small paragraph\" ('softbreak) \"of text.\")))"))
       (PdfText blocks (Pdf open s (match ((null? length) (str-byte-len s)) (#t (first length))))))

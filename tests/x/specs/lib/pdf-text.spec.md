@@ -213,6 +213,27 @@ extent can be counted.
 ---
     ((('code-block "" "a\n  b\n\nc\n")) (('block-quote (('paragraph ("quoted")))) ('paragraph ("plain"))))
 
+### a code block's info string is the /Info of the /Code marked content its lines are in, written and read back; lines of two info strings are two blocks
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %pti-doc
+    (list (list (lit paragraph) (list "Code in a language, a blank line inside it:"))
+          (list (lit code-block) "x" "(def x 1)\n(def y 2)\n\n(x)\n")
+          (list (lit paragraph) (list "Code in none:"))
+          (list (lit code-block) "" "plain\n")
+          (list (lit paragraph) (list "Code in a quote:"))
+          (list (lit block-quote) (list (list (lit code-block) "sh {.cmd}" "echo hi\n")))
+          (list (lit paragraph) (list "Done."))))
+  (def %pti-page
+    (%pts-page "/Code<</Info(a)>>BDC BT /F3 10 Tf 72 700 Td (x) Tj ET EMC /Code<</Info(a)>>BDC BT /F3 10 Tf 72 688 Td (y) Tj ET EMC /Code<</Info(b)>>BDC BT /F3 10 Tf 72 676 Td (z) Tj ET EMC BT /F3 10 Tf 72 664 Td (w) Tj ET"
+               "/F3<</Type/Font/Subtype/Type1/BaseFont/Courier/Encoding/WinAnsiEncoding>>" ()))
+  (list ((fn (_ got) (match ((equal? got %pti-doc) #t) (#t got))) (%ptq-back %pti-doc))
+        (PdfText parse %pti-page (Str8 length %pti-page))))
+```
+---
+    (#t (('code-block "a" "x\ny\n") ('code-block "b" "z\n") ('code-block "" "w\n")))
+
 ## links
 
 ### a link written is read back: its destination, its text, the styles in it, the spaces beside it outside
@@ -249,6 +270,27 @@ extent can be counted.
 ```
 ---
     ((("first" 5)) () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () (("second" 5)))
+
+### a link's title is its annotation's /Contents and is read back, over a line's end too; a link with no title has no /Contents
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text) (import x/codec/pdf)
+  (def %ptt-words "word word word word word word word word word word word word word word word word word")
+  (def %ptt-doc
+    (list (list (lit paragraph) (list "A " (list (lit link) "https://x.test/" "The site" (list "titled")) " and " (list (lit link) "/u" () (list "plain")) "."))
+          (list (lit paragraph) (list "Then " (list (lit link) "/long" "Caf\xc3\xa9 \xe2\x80\x93 long" (list %ptt-words " " %ptt-words)) " end."))))
+  (def %ptt-r (PdfWrite bytes %ptt-doc))
+  (def %ptt-f (Pdf open (first %ptt-r) (List ref 2 %ptt-r)))
+  (def %ptt-links
+    (fn (_ blocks)
+      (List flat-map (fn (_ b) (List map (fn (_ x) (list (List ref 1 x) (List ref 2 x))) (List filter (fn (_ x) (match ((str? x) #f) (#t (eq? (first x) (lit link))))) (List ref 1 b))))
+                     blocks)))
+  (list (%ptt-links (PdfText parse (first %ptt-r) (List ref 2 %ptt-r)))
+        (List map (fn (_ a) ((fn (_ c) (match ((null? c) ()) (#t (Str8 sub 0 (List ref 2 c) (List ref 1 c))))) (Pdf lookup %ptt-f a "Contents")))
+                  (List take 2 (rest (Pdf lookup %ptt-f (first (Pdf pages %ptt-f)) "Annots"))))))
+```
+---
+    ((("https://x.test/" "The site") ("/u" ()) ("/long" "Café – long")) ("The site" ()))
 
 ### the file: a page's /Annots, each a Link with its rectangle over the text and its URI; a page with no link has none
 
@@ -367,6 +409,16 @@ extent can be counted.
 ```
 ---
     "A  title"
+
+### a title written past ASCII is UTF-16 and is read back, a character WinAnsi lacks too
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %pti-titles (list "A (title)" "Caf\xc3\xa9 \xe2\x80\x93 \xe2\x80\x9cq\xe2\x80\x9d \xe2\x82\xac" "\xce\xb1\xce\xb2 \xf0\x9f\xa6\x89"))
+  (List map (fn (_ t) ((fn (_ r) (str=? (PdfText title (first r) (List ref 2 r)) t)) (PdfWrite bytes () t))) %pti-titles))
+```
+---
+    (#t #t #t)
 
 ## the tree
 
