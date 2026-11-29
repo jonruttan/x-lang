@@ -657,6 +657,85 @@ digits as at 34, and the suite is not the place to pay for 34.
 ---
     'raised
 
+## angles
+
+### pi is Machin's, to the last digit
+
+```x
+(Decimal pi)
+```
+---
+    3.141592653589793238462643383279503d
+
+### and to fifty
+
+```x
+(do (Decimal precision! 50)
+    (let ((v (Decimal pi))) (do (Decimal precision! 34) v)))
+```
+---
+    3.1415926535897932384626433832795028841971693993751d
+
+### sine and cosine agree with the true values to the last digit
+
+```x
+(list (Decimal sin 1d) (Decimal cos 2.5d) (Decimal sin -0.5d))
+```
+---
+    (0.841470984807896506652502321630299d -0.8011436155469337148335027904673517d -0.4794255386042030002732879352155714d)
+
+### a large angle is reduced against pi worked to more digits
+
+```x
+(Decimal sin 1e10d)
+```
+---
+    -0.487506025087510691527794294348106d
+
+### tangent, and the inverse functions
+
+```x
+(list (Decimal tan 0.3d) (Decimal asin 0.25d) (Decimal acos -0.75d) (Decimal atan 3d))
+```
+---
+    (0.3093362496096232330353036796982947d 0.252680255142078653485657436993711d 2.41885840577637762728426603063817d 1.24904577239825442582991707728109d)
+
+### atan2 is the angle of a point, in every quadrant
+
+```x
+(do (Decimal precision! 10)
+    (let ((v (list (Decimal atan2 1d 1d) (Decimal atan2 1d -1d) (Decimal atan2 -1d -1d) (Decimal atan2 -1d 1d)
+                   (Decimal atan2 1d 0d) (Decimal atan2 0d -1d) (Decimal atan2 0d 0d) (Decimal atan2 2d -7d))))
+      (do (Decimal precision! 34) v)))
+```
+---
+    (0.7853981634d 2.35619449d -2.35619449d -0.7853981634d 1.570796327d 3.141592654d 0d 2.863292995d)
+
+### near a pole the tangent keeps its digits
+
+```x
+(do (Decimal precision! 10)
+    (let ((v (Decimal tan 1.5707963d))) (do (Decimal precision! 34) v)))
+```
+---
+    37320539.59d
+
+### the exact points come out exact
+
+```x
+(list (Decimal sin 0d) (Decimal cos 0d) (Decimal tan 0d) (Decimal asin 0d) (Decimal acos 1d) (Decimal atan 0d))
+```
+---
+    (0d 1d 0d 0d 0d 0d)
+
+### asin and acos past one are a raise
+
+```x
+(list (guard (e 'raised) (Decimal asin 1.5d)) (guard (e 'raised) (Decimal acos -2d)))
+```
+---
+    ('raised 'raised)
+
 ## predicates
 
 ### decimals are numbers

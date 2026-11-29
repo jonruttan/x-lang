@@ -612,6 +612,159 @@
           (%sq (%make-dec (%go one 1 one) (int- 0 w)) k)
           %dec-prec)))))
 
+(note "Angles")
+
+; --- Angles ---
+;
+; The same pattern as the logarithms: reduce, run a series in fixed point at
+; the working precision W, undo the reduction, round once.  A value at scale
+; W is an integer v standing for v * 10^-W.  Nothing here reads a float.
+;
+; pi is Machin's, 16 atan(1/5) - 4 atan(1/239), each a series in fixed
+; point, run five digits past W and cut back.  atan is a series on an
+; argument first folded under one (atan x = pi/2 - atan(1/x)) and then
+; halved twice by atan x = 2 atan(x / (1 + sqrt(1 + x^2))), which leaves it
+; under tan(pi/16), about 0.2, where each term is 25 times the last.  sin
+; and cos reduce by the nearest multiple of pi/2, with pi worked to as many
+; more digits as the argument has before its point, and run their Taylor
+; series on what is left, at most pi/4.  The others are built from these:
+; tan is sin over cos, asin and acos are angles of the point (x, sqrt(1 -
+; x^2)), and atan2 is the angle of a point, in -pi to pi.
+
+; v times u, both at scale W, back at scale W (truncating toward zero).
+(def %fx* (fn (_ v u w) (%dec-drop (* v u) w)))
+; v over u, both at scale W, at scale W; u not zero.
+(def %fx/ (fn (_ v u w) (int/ (* v (%dec-pow10 w)) u)))
+
+; atan of the value at scale W, by its series: z - z^3/3 + z^5/5 - ...
+(def %dec-atan-series
+  (fn (_ zf w)
+    (def z2 (%fx* zf zf w))
+    (def %go
+      (fn (self term n acc neg)
+        (let ((t2 (%fx* term z2 w)))
+          (let ((add (int/ t2 n)))
+            (if (int= add 0) acc
+              (self t2 (int+ n 2) (if neg (- acc add) (+ acc add)) (not neg)))))))
+    (%go zf 3 zf #t)))
+
+; pi at scale W, computed once per W.
+(def %dec-pi-cell (pair 0 ()))
+(def %dec-pi-fx
+  (fn (_ w)
+    (if (int= (first %dec-pi-cell) w) (rest %dec-pi-cell)
+      (let ((w5 (int+ w 5)))
+        (let ((one (%dec-pow10 w5)))
+          (let ((v (%dec-drop
+                     (- (* 16 (%dec-atan-series (int/ one 5) w5))
+                        (* 4 (%dec-atan-series (int/ one 239) w5)))
+                     5)))
+            (%set-first! %dec-pi-cell w)
+            (%set-rest! %dec-pi-cell v)
+            v))))))
+
+; atan of the value at scale W, |z| at most one: halved twice, then the series.
+(def %dec-atan-unit
+  (fn (_ zf w)
+    (def one (%dec-pow10 w))
+    (def half
+      (fn (_ z) (%fx/ z (+ one (%dec-isqrt (+ (* one one) (* z z)))) w)))
+    (* 4 (%dec-atan-series (half (half zf)) w))))
+
+; The angle of the point (YF, XF), both at scale W, in -pi to pi at scale W.
+(def %dec-atan2-fx
+  (fn (_ yf xf w)
+    (def pi (%dec-pi-fx w))
+    (def ay (%dec-abs yf))
+    (def ax (%dec-abs xf))
+    (match
+      ((if (int= xf 0) (int= yf 0) #f) 0)
+      ((not (int< ax ay))
+        ; |y/x| at most one
+        ((fn (_ a)
+           (match ((not (int< xf 0)) a)
+                  ((int< yf 0) (- a pi))
+                  (#t (+ a pi))))
+         (%dec-atan-unit (%fx/ yf xf w) w)))
+      (#t
+        ((fn (_ a) (if (int< yf 0) (- (- 0 (int/ pi 2)) a) (- (int/ pi 2) a)))
+         (%dec-atan-unit (%fx/ xf yf w) w))))))
+
+(def %dec-w (fn (_) (int+ %dec-prec %dec-guard)))
+(def %dec-of-fx (fn (_ v w) (%dec-round-to (%make-dec v (int- 0 w)) %dec-prec)))
+
+(def %dec-atan2
+  (fn (_ y x)
+    (let ((w (%dec-w)))
+      (%dec-of-fx (%dec-atan2-fx (%dec-to-fx y (int- 0 w)) (%dec-to-fx x (int- 0 w)) w) w))))
+
+(def %dec-atan (fn (_ x) (%dec-atan2 x (%make-dec 1 0))))
+
+; sqrt(1 - x^2) at scale W, for |x| at most one.
+(def %dec-cofx
+  (fn (_ xf w)
+    (def one (%dec-pow10 w))
+    (when (int< one (%dec-abs xf))
+      (Err raise 'value "Decimal asin/acos: no angle for a value past one" xf))
+    (%dec-isqrt (- (* one one) (* xf xf)))))
+
+(def %dec-asin
+  (fn (_ x)
+    (let ((w (%dec-w)))
+      (let ((xf (%dec-to-fx x (int- 0 w))))
+        (%dec-of-fx (%dec-atan2-fx xf (%dec-cofx xf w) w) w)))))
+
+(def %dec-acos
+  (fn (_ x)
+    (let ((w (%dec-w)))
+      (let ((xf (%dec-to-fx x (int- 0 w))))
+        (%dec-of-fx (%dec-atan2-fx (%dec-cofx xf w) xf w) w)))))
+
+; sin and cos of |x| at scale W: (SIN . COS).  x is reduced by the nearest
+; multiple Q of pi/2, worked at W plus the digits x has before its point,
+; and the series run on the rest; Q's last two bits pick the quadrant.
+(def %dec-sincos-fx
+  (fn (_ x w)
+    (def adj (if (int= (%dec-sig x) 0) 0 (%dec-adj x)))
+    (def wx (int+ w (if (int< adj 0) 0 (int+ adj 1))))
+    (def xf (%dec-to-fx (if (int< (%dec-sig x) 0) (%dec-neg x) x) (int- 0 wx)))
+    (def hp (int/ (%dec-pi-fx wx) 2))
+    (def q (int/ (+ (* 2 xf) hp) (* 2 hp)))
+    (def rf (%dec-drop (- xf (* q hp)) (int- wx w)))
+    (def r2 (%fx* rf rf w))
+    ; term(n) = term(n-2) * r^2 / ((n-1) n), signs alternating
+    (def %series
+      (fn (self term n acc neg)
+        (let ((t2 (int/ (%fx* term r2 w) (int* (int- n 1) n))))
+          (if (int= t2 0) acc
+            (self t2 (int+ n 2) (if neg (- acc t2) (+ acc t2)) (not neg))))))
+    (def s (%series rf 3 rf #t))
+    (def c (%series (%dec-pow10 w) 2 (%dec-pow10 w) #t))
+    (def n (int% q 4))
+    (match ((int= n 0) (pair s c))
+           ((int= n 1) (pair c (- 0 s)))
+           ((int= n 2) (pair (- 0 s) (- 0 c)))
+           (#t (pair (- 0 c) s)))))
+
+(def %dec-sin
+  (fn (_ x)
+    (let ((w (%dec-w)))
+      (let ((sc (%dec-sincos-fx x w)))
+        (%dec-of-fx (if (int< (%dec-sig x) 0) (- 0 (first sc)) (first sc)) w)))))
+
+(def %dec-cos
+  (fn (_ x)
+    (let ((w (%dec-w)))
+      (%dec-of-fx (rest (%dec-sincos-fx x w)) w))))
+
+(def %dec-tan
+  (fn (_ x)
+    (let ((w (%dec-w)))
+      (let ((sc (%dec-sincos-fx x w)))
+        (%dec-of-fx (%fx/ (if (int< (%dec-sig x) 0) (- 0 (first sc)) (first sc)) (rest sc) w) w)))))
+
+(def %dec-pi (fn (_) (let ((w (%dec-w))) (%dec-of-fx (%dec-pi-fx w) w))))
+
 (note "Conversion")
 
 ; --- Text ---
@@ -1082,7 +1235,50 @@
       (doc "The base-10 logarithm of a decimal, to the current precision. An exact power of ten answers its exponent exactly. Raises a label 'value for zero or a negative."
         (returns DECIMAL "log10(x)")
         (sample "(Decimal ->str (Decimal log10 1000d))" "\"3\""))
-      (%dec-log10 (ensure-dec x)))))
+      (%dec-log10 (ensure-dec x)))
+    ; --- Angles ---
+    ; Series in fixed point at the current precision plus guard digits,
+    ; rounded once, as the logarithms are.  Angles are in radians.
+    (method pi (self)
+      (doc "pi, to the current precision: Machin's formula, 16 atan(1/5) - 4 atan(1/239)."
+        (returns DECIMAL "pi")
+        (sample "(Decimal ->str (do (Decimal precision! 10) (Decimal pi)))" "\"3.141592654\""))
+      (%dec-pi))
+    (method sin (self (param x NUMBER "An angle in radians"))
+      (doc "The sine of an angle, to the current precision. The angle is reduced by the nearest multiple of pi/2, pi worked to as many more digits as the angle has before its point."
+        (returns DECIMAL "sin x")
+        (sample "(Decimal ->str (Decimal sin 0d))" "\"0\""))
+      (%dec-sin (ensure-dec x)))
+    (method cos (self (param x NUMBER "An angle in radians"))
+      (doc "The cosine of an angle, to the current precision."
+        (returns DECIMAL "cos x")
+        (sample "(Decimal ->str (Decimal cos 0d))" "\"1\""))
+      (%dec-cos (ensure-dec x)))
+    (method tan (self (param x NUMBER "An angle in radians"))
+      (doc "The tangent of an angle, to the current precision: sin over cos, divided once."
+        (returns DECIMAL "tan x")
+        (sample "(Decimal ->str (Decimal tan 0d))" "\"0\""))
+      (%dec-tan (ensure-dec x)))
+    (method asin (self (param x NUMBER "A value from -1 to 1"))
+      (doc "The angle whose sine is x, from -pi/2 to pi/2, to the current precision. Raises a label 'value past one."
+        (returns DECIMAL "asin x")
+        (sample "(Decimal ->str (Decimal asin 0d))" "\"0\""))
+      (%dec-asin (ensure-dec x)))
+    (method acos (self (param x NUMBER "A value from -1 to 1"))
+      (doc "The angle whose cosine is x, from 0 to pi, to the current precision. Raises a label 'value past one."
+        (returns DECIMAL "acos x")
+        (sample "(Decimal ->str (Decimal acos 1d))" "\"0\""))
+      (%dec-acos (ensure-dec x)))
+    (method atan (self (param x NUMBER "A value"))
+      (doc "The angle whose tangent is x, from -pi/2 to pi/2, to the current precision."
+        (returns DECIMAL "atan x")
+        (sample "(Decimal ->str (Decimal atan 0d))" "\"0\""))
+      (%dec-atan (ensure-dec x)))
+    (method atan2 (self (param y NUMBER "The point's y") (param x NUMBER "The point's x"))
+      (doc "The angle of the point (x, y) from the x axis, from -pi to pi, to the current precision; 0 for the origin."
+        (returns DECIMAL "atan2(y, x)")
+        (sample "(Decimal ->str (Decimal atan2 0d 1d))" "\"0\""))
+      (%dec-atan2 (ensure-dec y) (ensure-dec x)))))
 
 ; Value dispatch (subject-last): (1.5d decimal?) -> (Decimal decimal? 1.5d).
 (type-push-call decimal-type (class-call-handler Decimal))
@@ -1099,8 +1295,9 @@
   (note "The generic operators")
   (note "dispatch decimal operands through the type ops; mixed operands")
   (note "resolve by the from-relation, and a double widens EXACTLY.")
-  (note "+ - * % are exact; / sqrt ln exp log10 round half-even to")
-  (note "(Decimal precision).  The transcendentals are series, not libm --")
+  (note "+ - * % are exact; / sqrt ln exp log10 pi sin cos tan asin acos atan")
+  (note "atan2 round half-even to (Decimal precision).  The transcendentals are")
+  (note "series, not libm --")
   (note "correct to the last digit; the series run in fixed point, so a")
   (note "34-digit ln costs about a tenth of a second, not ten.")
   (example "(Decimal ->str (+ 0.1d 0.2d))" "\"0.3\"")
