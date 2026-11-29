@@ -225,6 +225,11 @@ jobs:
       # executable contract; a stale example is a red build, not quiet rot.
       - name: Doctests
         run: make doctest
+        # One spec file per module, each its own process, so they run side by
+        # side as the x-lang specs do; the arm/v7 leg already runs them so.
+        env:
+          PARALLEL: "1"
+          SPEC_HEAVY_JOBS: ${{ runner.os == 'Linux' && '1' || '2' }}
       # spec.md's worked examples (#70 seam 2), same extract-and-execute
       # shape.  In `make test` and the release gate since promotion day but
       # absent here until #330 -- so a drifting example surfaced at RELEASE
