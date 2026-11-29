@@ -578,6 +578,7 @@
     (do (set! %libm ())
         (set! %out ())
         (set! %text-base ())
+        (set! %text-handlers ())
         ((fn (self l)
            (if (null? l) ()
              (do (self (rest l))
@@ -702,7 +703,9 @@
 ; makes it again.  Its handler lists are made with it, from the entries as
 ; they are bound then, so a base made after the tower compiles them holds
 ; the compiled ones; and they are bound here, since a list held only by the
-; tokenizer base is not held by this heap.
+; tokenizer base is not held by this heap.  The transient thunk drops them
+; with the base: they hold the compiled entries, which the tower drops
+; before an image is written, and a writer cannot name a compiled entry.
 (def %text-base ())
 (def %text-handlers ())
 (def %text-base!

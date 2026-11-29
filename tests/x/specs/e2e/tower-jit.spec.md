@@ -73,3 +73,33 @@ compiler.
 ```
 ---
     #t
+
+## a state image
+
+### an image written after floats were read from text writes
+
+`float-of` reads text on a tokenizer base made at the first conversion, with
+handler lists made from the entry tests as they are bound then: the
+compiled ones, under the tower. The library
+(tests/x/fixtures/floattext/image.x) reads two floats from text and is
+written as an image, which must name every word, so the image's transient
+drops the lists with the base. The writer runs in a child, with an asm
+cache of its own, and the child prints its answer as one line.
+
+```x
+(do
+  (import x/sys/posix)
+  (def %ft-child (Sys fork))
+  (when (= %ft-child 0)
+    (Sys exec "/bin/sh"
+      (list "-c"
+        (Str append
+          "d=$(mktemp -d) && X_ASM_CACHE_DIR=$d/cache sh tools/dev/image-build.sh"
+          " tests/x/fixtures/floattext/image.x $d/out > /dev/null 2>&1;"
+          " l=$d/out/image.x.log; echo $(grep \"^('floats\" $l) $(grep -o 'unnameable: [0-9]*' $l)"
+          " $(test -s $d/out/image.x.ximg && echo written); rm -rf \"$d\""))))
+  (Sys wait %ft-child)
+  ())
+```
+---
+    ('floats 12.375 -2.5) unnameable: 0 written
