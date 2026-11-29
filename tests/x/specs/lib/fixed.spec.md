@@ -125,6 +125,88 @@ on any word. The sweeps pin one answer for an 8-byte word and a 4-byte one.
 ---
     (196608 1 -2 2 1 5 32767 -32768 5)
 
+## roots
+
+### a root is the largest whose square is not past the value
+
+```x
+(import x/num/fixed fixed-sqrt)
+(write (list (fixed-sqrt 0 16) (fixed-sqrt 65536 16) (fixed-sqrt 131072 16) (fixed-sqrt 9 0) (fixed-sqrt 10 0) (fixed-sqrt 1 32) (fixed-sqrt 2147483647 30)))
+```
+---
+    (0 65536 92681 3 3 65536 1518500249)
+
+### a root past 31 bits stops at the top, and a negative has none
+
+```x
+(import x/num/fixed fixed-sqrt)
+(write (list (fixed-sqrt 2147483647 32) (guard (e 'raised) (fixed-sqrt -1 16))))
+```
+---
+    (2147483647 'raised)
+
+### a sweep of roots, each held to its definition
+
+```x
+(import x/num/fixed fixed-sqrt)
+(import x/core/doors int& int* int+ int- int< int<< int=)
+(def %fx-next (fn (_ x) (int& (int+ (int* x 1103515245) 12345) 2147483647)))
+(def %fx-sweep-sqrt
+  (fn (self i x bad acc)
+    (if (int= i 0) (list bad acc)
+      ((fn (_ v k)
+         ((fn (_ r)
+            (def n (int<< v k))
+            (self (int- i 1) (%fx-next x)
+                  (if (if (int< n (int* r r)) #t (if (int< r 2147483647) (not (int< n (int* (int+ r 1) (int+ r 1)))) #f)) (int+ bad 1) bad)
+                  (int& (int+ (int* acc 31) r) 1073741823)))
+          (fixed-sqrt v k)))
+       (%fx-next x) (int& (%fx-next (%fx-next x)) 31)))))
+(write (%fx-sweep-sqrt 500 1 0 0))
+```
+---
+    (0 5962144)
+
+## angles
+
+### the angle of a point, in radians at the bits asked for
+
+```x
+(import x/num/fixed fixed-atan2)
+(write (list (fixed-atan2 0 1 16) (fixed-atan2 1 1 16) (fixed-atan2 1 0 16) (fixed-atan2 1 -1 16) (fixed-atan2 0 -1 16)
+             (fixed-atan2 -1 -1 16) (fixed-atan2 -1 0 16) (fixed-atan2 -1 1 16) (fixed-atan2 0 0 16)))
+```
+---
+    (0 51472 102944 154416 205887 -154416 -102944 -51472 0)
+
+### the scale of the point does not matter, and the bits run to 29
+
+```x
+(import x/num/fixed fixed-atan2)
+(write (list (fixed-atan2 3 4 29) (fixed-atan2 3000 4000 29) (fixed-atan2 1610612736 2147483647 29) (fixed-atan2 1 2 0)
+             (guard (e 'raised) (fixed-atan2 1 1 30))))
+```
+---
+    (345477027 345477027 345477027 0 'raised)
+
+### a sweep of angles
+
+```x
+(import x/num/fixed fixed-atan2)
+(import x/core/doors int& int* int+ int- int=)
+(def %fx-next (fn (_ x) (int& (int+ (int* x 1103515245) 12345) 2147483647)))
+(def %fx-sweep-atan2
+  (fn (self i x acc)
+    (if (int= i 0) acc
+      (self (int- i 1) (%fx-next (%fx-next x))
+            (int& (int+ (int* acc 31)
+                        (fixed-atan2 (int- (%fx-next x) 1073741824) (int- (%fx-next (%fx-next x)) 1073741824) 16))
+                  1073741823)))))
+(write (%fx-sweep-atan2 500 7 0))
+```
+---
+    710413531
+
 ## the library alone
 
 ### importing the library leaves the reader as it was
