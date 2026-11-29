@@ -71,6 +71,45 @@ A buffer from str-make holds spaces, so a byte zeros leaves unset reads 32.
 ---
     (32 #f)
 
+### of-file reads every byte of a file, past its NULs, where read-all's length stops
+
+A Standard MIDI File header: its first NUL is at byte 4.
+
+```x
+(do
+  (import x/codec/bytes)
+  (def %bf-tmp (File temp "/tmp/x-spec-bytes-of-file-"))
+  (def %bf-r (Bytes of-hex "4d546864000000060001000201e0"))
+  (File write (first %bf-tmp) (first %bf-r) 14)
+  (File close (first %bf-tmp))
+  (def %bf-got (Bytes of-file (rest %bf-tmp)))
+  (def %bf-len (Str8 length (File read-all (rest %bf-tmp))))
+  (File unlink (rest %bf-tmp))
+  (write (list (Bytes length %bf-got) (Bytes hex %bf-got) %bf-len)))
+```
+---
+    (14 "4d546864000000060001000201e0" 4)
+
+### of-file reads a file larger than one read, and an empty one
+
+```x
+(do
+  (import x/codec/bytes)
+  (def %bg-tmp (File temp "/tmp/x-spec-bytes-of-file-big-"))
+  (def %bg-r (Bytes join (Bytes zeros 70000) (Bytes of-hex "ff")))
+  (File write (first %bg-tmp) (first %bg-r) 70001)
+  (File close (first %bg-tmp))
+  (def %bg-got (Bytes of-file (rest %bg-tmp)))
+  (File write-all (rest %bg-tmp) "")
+  (def %bg-none (Bytes of-file (rest %bg-tmp)))
+  (File unlink (rest %bg-tmp))
+  (write (list (Bytes length %bg-got) (Bytes ref %bg-got 69999) (Bytes ref %bg-got 70000)
+               (Bytes length %bg-none)
+               (guard (e (e label)) (Bytes of-file "/no/such/file")))))
+```
+---
+    (70001 0 255 0 'io)
+
 ## writers
 
 ### put integers, regions and strings; patch a length after
