@@ -1110,6 +1110,35 @@ A screen's render runs a call a cell, so an image built with
 ---
     (#t () 'prim #t)
 
+### x/tui/page says image-compiled, every closure of it compiles, and a page lays out as it did
+
+Laying a page out runs a call a word, so an image built with
+`(image compiled)` carries it compiled: no closure of it may be refused.
+The pages here wrap a paragraph with a link, break a word wider than the
+page, set a table, and expand tabs.
+
+```x
+(import x/tui/page)
+(def %fc-pages
+  (fn (_)
+    (def lines (fn (_ p) (List map (fn (_ i) (Page line-text p i)) (List range 0 (Page count p)))))
+    (list (lines (Page markdown (list (list (lit paragraph) (list "one two " (list (lit link) "x.md" () (list "three four")) " five six seven 中文 eight"))
+                                      (list (lit paragraph) (list "abcdefghijklmnopqrstuvwxyz"))
+                                      (list (lit table) #t (list () ()) (list (list (list "a") (list "b")) (list (list "one two three") (list "c")))))
+                                12))
+          (Page links (Page markdown (list (list (lit paragraph) (list "see " (list (lit link) "x.md" () (list "this one")) "."))) 8))
+          (lines (Page text "a\tb\n\t中\tc\nplain" 10)))))
+(def %fc-pg-before (%fc-pages))
+(def %fc-pg (compile-module! (lit x/tui/page)))
+(write (list (eval (lit image-compiled) (Module env (lit x/tui/page)))
+             (List filter (fn (_ e) (not (eq? (e state) (lit compiled)))) %fc-pg)
+             (Fn label (eval (lit %pg-wrap) (Module env (lit x/tui/page))))
+             (equal? %fc-pg-before (%fc-pages))
+             (List ref 2 %fc-pg-before)))
+```
+---
+    (#t () 'prim #t ("a   b" "    中   c" "plain"))
+
 ### a module loaded by include, or not loaded, has no closures of its own
 
 ```x
