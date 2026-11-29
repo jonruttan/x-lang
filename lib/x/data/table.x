@@ -21,6 +21,8 @@
 ;   (t names)  (t extent)        the names; the rows and the columns
 ;   (t column 'age)              one Column
 ;   (t row 0)                    one row's values, in column order
+;   (t keys 'name)               the table with its rows found by name
+;   (t get "Bo")                 the first row whose name is "Bo", or nil
 ;   (t select '(age))            a Table of those columns
 ;   (t filter 'age pred)         the rows where pred answers true of age
 ;   (t filter mask)              the rows where the mask is not 0, as
@@ -443,13 +445,15 @@
   (doc "Columns of one length, each under a name, in order: rows are observations and columns what was observed of each. A name is a symbol; a string given as one is made a symbol. Every operation answers a new Table and changes none."
     (known-as "DataFrame" "data frame")
     (example "((Table from '((age (31.0 45.0)) (name (\"Ann\" \"Bo\")))) extent)" "(2 2)")
-    (see from) (see read) (see write) (see formats) (see names) (see extent) (see column) (see row)
+    (see from) (see read) (see write) (see formats) (see names) (see extent) (see column) (see row) (see keys) (see get)
     (see select) (see filter) (see sort) (see matrix) (see ->list)
     (see put) (see derive) (see remove) (see rename) (see split) (see aggregate) (see join))
 
   names     ; the columns' names, symbols, in order
   columns   ; the Columns, in the order of the names
   rows      ; the length of every column
+  key       ; the name of the column the rows are found by, or ()
+  found     ; () until the first get; then what %index answers
 
   (static
     (method from (self (param pairs LIST "A list for each column: its name, then its values as Column from takes them"))
@@ -571,7 +575,11 @@
     ; A table of COLUMNS under NAMES, each of ROWS values, with no check:
     ; for a caller whose columns are a table's own, cut alike.
     (method %of-parts (self names columns rows)
-      (new-from self (list (lit names) names (lit columns) columns (lit rows) rows))))
+      (new-from self (list (lit names) names (lit columns) columns (lit rows) rows)))
+
+    ; %of-parts, with its rows found by the column named KEY.
+    (method %of-keyed (self names columns rows key)
+      (new-from self (list (lit names) names (lit columns) columns (lit rows) rows (lit key) key))))
 
   (method names (self)
     (doc "The columns' names, in order."
@@ -603,12 +611,84 @@
       (example "((Table from '((age (31.0 45.0)) (name (\"Ann\" \"Bo\")))) row 1)" "(45.0 \"Bo\")"))
     (List map (fn (_ c) (c ref i)) (field (lit columns))))
 
+  (method keys (self . (param name SYMBOL|STRING "Optional: the column the rows are found by"))
+    (doc "Given a column's name, the table with its rows found by that column's values, as get finds them. Given none, the name of the column this table's rows are found by, or nil. select, filter, sort, put, derive, remove, rename and split answer tables found by the same column, where they still have it; aggregate and join answer tables with none."
+      (known-as "index" "set_index" "primary key")
+      (returns Table|SYMBOL "The table found by that column; or the column's name, nil where there is none")
+      (example "(((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) keys 'name) keys)" "'name")
+      (example "(null? ((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) keys))" "#t"))
+    (if (null? name) (field (lit key))
+      (let ((name (%name (first name))))
+        (self column name)
+        (Table %of-keyed (field (lit names)) (field (lit columns)) (field (lit rows)) name))))
+
+  (method get (self (param value ANY "The value looked for in the column the rows are found by"))
+    (doc "The first row whose value in the keys' column equals value, as row answers it, or nil where no row has it. Values compare with equal?, and a missing value finds no row. The first get of a table reads the column once; where its values are strings, symbols, integers or whole Floats each get after is one lookup. A table with no keys is refused."
+      (known-as "loc" "lookup")
+      (returns LIST "The row's values, or nil")
+      (example "(((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) keys 'name) get \"Bo\")" "(\"Bo\" 45.0)")
+      (example "(null? (((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) keys 'name) get \"Cy\"))" "#t"))
+    (if (null? (field (lit key))) (Err raise (lit value) "Table get: the table has no keys" value) ())
+    (let ((i (self %row-of value)))
+      (if (null? i) () (self row i))))
+
+  ; The number of the first row whose value in the keys' column equals
+  ; VALUE, or ().
+  (method %row-of (self value)
+    (let ((column (self column (field (lit key)))))
+      (if (null? (field (lit found))) (set-field! (lit found) (self %index column)) ())
+      (let ((found (field (lit found))))
+        (match
+          ((null? value) ())
+          ((if (float? value) (not (f-eq value value)) #f) ())
+          ((null? (first found))
+            (let go ((left (List ref 1 found)) (i 0))
+              (match
+                ((null? left) ())
+                ((equal? (first left) value) i)
+                (#t (go (rest left) (+ i 1))))))
+          ; a value that would have no key of the column's kind is
+          ; equal to none of its values; a key may be another value's,
+          ; so the row found is compared
+          ((let ((kind (%category-key (list value))))
+             (if (null? kind) #t (not (eq? (float? value) (List ref 1 found)))))
+            ())
+          (#t
+            (let ((i ((List ref 2 found) get ((first found) value))))
+              (if (null? i) () (if (equal? (column ref i) value) i ()))))))))
+
+  ; What %row-of looks in, for COLUMN: (KEY-OF FLOATS? DICT), each
+  ; value's key to the first row that has it, the missing ones left out,
+  ; FLOATS? true where the values keyed are Floats; or (() VALUES) where
+  ; %category-key answers no key for them.
+  (method %index (self column)
+    (import x/type/dict)
+    (let ((values (column ->list)) (gone? (column %missing-test)))
+      (let ((present (List filter (fn (_ v) (not (gone? v))) values)))
+       (let ((key-of (%category-key present)))
+        (if (null? key-of) (list () values)
+          (let ((rows (Dict make)))
+            (let go ((left values) (i 0))
+              (if (null? left) (list key-of (if (null? present) #f (float? (first present))) rows)
+                (do
+                  (if (gone? (first left)) ()
+                    (let ((k (key-of (first left))))
+                      (if (null? (rows get k)) (rows set! k i) ())))
+                  (go (rest left) (+ i 1)))))))))))
+
+  ; T, found by this table's keys' column where this table has one and T
+  ; has that column.
+  (method %carry (self t)
+    (let ((key (field (lit key))))
+      (if (null? key) t
+        (if (List includes? key (t names)) (t keys key) t))))
+
   (method select (self (param names LIST "The names of the columns to keep, in the order wanted"))
     (doc "The table of the named columns, in the order named."
       (returns Table "A table of those columns")
       (example "(((Table from '((age (31.0)) (name (\"Ann\")) (city (\"Ely\")))) select '(city age)) names)" "('city 'age)"))
     (let ((names (List map %name names)))
-      (Table %of names (List map (fn (_ n) (self column n)) names))))
+      (self %carry (Table %of names (List map (fn (_ n) (self column n)) names)))))
 
   (method filter (self (param name SYMBOL|STRING|Column|Tensor "The column the rows are judged by, or a mask: a column or rank-1 tensor of a number for each row")
                        . (param pred CALLABLE "With a column's name: called with that column's value in a row; true keeps the row"))
@@ -672,6 +752,7 @@
       (example "(((Table from '((age (31.0 45.0)))) put 'name '(\"Ann\" \"Bo\")) names)" "('age 'name)")
       (example "((((Table from '((age (31.0 45.0)) (name (\"Ann\" \"Bo\")))) put 'age '(1.0 2.0)) column 'age) ->list)" "(1.0 2.0)"))
     (let ((name (%name name)) (column (Column from values)))
+     (self %carry
       (let go ((names (field (lit names))) (cols (field (lit columns))) (kept-names ()) (kept-cols ()))
         (match
           ((null? names)
@@ -679,7 +760,7 @@
           ((eq? (first names) name)
             (Table %of (List append (List reverse kept-names) (pair name (rest names)))
                        (List append (List reverse kept-cols) (pair column (rest cols)))))
-          (#t (go (rest names) (rest cols) (pair (first names) kept-names) (pair (first cols) kept-cols)))))))
+          (#t (go (rest names) (rest cols) (pair (first names) kept-names) (pair (first cols) kept-cols))))))))
 
   (method derive (self (param name SYMBOL|STRING "The name of the column made")
                        (param names LIST "The names of the columns f is called with, in order")
@@ -711,8 +792,10 @@
       (example "(((Table from '((age (31.0)) (name (\"Ann\")))) rename 'age 'years) names)" "('years 'name)"))
     (let ((name (%name name)) (to (%name to)))
       (self column name)
-      (Table %of (List map (fn (_ n) (if (eq? n name) to n)) (field (lit names)))
-                 (field (lit columns)))))
+      (let ((t (Table %of (List map (fn (_ n) (if (eq? n name) to n)) (field (lit names)))
+                          (field (lit columns))))
+            (key (field (lit key))))
+        (if (null? key) t (t keys (if (eq? key name) to key))))))
 
   ; The distinct values of the named column, in the order they first
   ; come, and the rows each stands at: (ORDER . CATEGORIES).  A column of
@@ -808,11 +891,11 @@
       (returns LIST "((VALUE . TABLE) ...)")
       (example "(List map first ((Table from '((city (\"Ely\" \"Ayr\" \"Ely\")) (age (31.0 45.0 28.0)))) split 'city))" "(\"Ely\" \"Ayr\")")
       (example "(((rest (first ((Table from '((city (\"Ely\" \"Ayr\" \"Ely\")) (age (31.0 45.0 28.0)))) split 'city))) column 'age) ->list)" "(31.0 28.0)"))
-    (let ((cats (self %categories name)) (names (field (lit names))))
+    (let ((cats (self %categories name)) (names (field (lit names))) (key (field (lit key))))
       (let ((picks (self %picks cats)))
         ; each column's pieces, a category's columns then the list of those
         (let ((pieces (%transpose (List map (fn (_ c) (self %pieces c cats picks)) (field (lit columns))))))
-          (List map (fn (_ v cols) (pair (first v) (Table %of-parts names cols ((first cols) size))))
+          (List map (fn (_ v cols) (pair (first v) (Table %of-keyed names cols ((first cols) size) key)))
             (rest cats) pieces)))))
 
   (method aggregate (self (param name SYMBOL|STRING "The column whose distinct values make the rows")
@@ -953,15 +1036,15 @@
   (method %take-packed (self packed)
     (let ((columns (field (lit columns))))
       (let ((rows (if (List any? (fn (_ c) (eq? (c encoding) (lit any))) columns) (Tensor %unpack-rows packed) ())))
-        (Table %of (field (lit names)) (List map (fn (_ c) (c %take rows packed)) columns)))))
+        (self %carry (Table %of (field (lit names)) (List map (fn (_ c) (c %take rows packed)) columns))))))
 
   ; ROWS are rows of this table, which every caller here makes by counting
   ; them.  They are packed once, and each column of numbers gathers by that.
   (method %take (self rows)
     (let ((packed (Tensor %pack-rows rows)))
-      (Table %of (field (lit names))
-                 (List map (fn (_ c) (c %take rows packed)) (field (lit columns))))))))
+      (self %carry (Table %of (field (lit names))
+                               (List map (fn (_ c) (c %take rows packed)) (field (lit columns)))))))))
 
 (doc (provide x/data/table Table Column)
-  "Tables of named columns, as values: a Table is read from lists or csv text, written as csv text, and answers its columns, rows, a selection of columns, the rows a column's value passes, the rows in a column's order, and columns as a Matrix, a table with a column put, derived, removed or renamed, its rows parted or summarized by a column's distinct values, and its rows paired with another table's by a column they share; a Column of numbers answers its statistics, its arithmetic and its comparisons, each a mask of the rows that pass."
+  "Tables of named columns, as values: a Table is read from lists or csv text, written as csv text, and answers its columns, rows, the row found by a column's value, a selection of columns, the rows a column's value passes, the rows in a column's order, and columns as a Matrix, a table with a column put, derived, removed or renamed, its rows parted or summarized by a column's distinct values, and its rows paired with another table's by a column they share; a Column of numbers answers its statistics, its arithmetic and its comparisons, each a mask of the rows that pass."
   (example "(((Table read 'csv \"name,age\\nida,7\\nbo,9\\n\") column 'age) mean)" "8.0"))
