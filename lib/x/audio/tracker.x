@@ -397,15 +397,16 @@
      (int* (if (null? rate) 60 (rest rate)) 100))))
 
 ; N ticks at RATE, (NUM . DEN) ticks a second, in units U a second, from
-; PART NUMths of a unit left over: (UNITS . PART).  Tick by tick, so no
-; product is larger than a unit's NUMths in a tick.
+; PART NUMths of a unit left over: (UNITS . PART).  A tick is Q whole
+; units and R NUMths more, so N ticks are N x Q units and the N x R
+; NUMths with PART carried: no product is larger than N ticks' NUMths
+; less their whole units.
 (def %count
   (fn (_ rate n u part)
-    ((fn (self k whole c)
-       (if (int< k 1) (pair whole c)
-         ((fn (_ total) (self (int- k 1) (int+ whole (int/ total (first rate))) (int% total (first rate))))
-          (int+ c (int* u (rest rate))))))
-     n 0 part)))
+    (def num (first rate))
+    (def tick (int* u (rest rate)))
+    (def more (int+ part (int* n (int% tick num))))
+    (pair (int+ (int* n (int/ tick num)) (int/ more num)) (int% more num))))
 
 ; The part left over of CARRY, (NUM . PART), at RATE: none when the rate's
 ; NUM is another.
@@ -434,12 +435,18 @@
            (List reverse acc)))
        0 (List map rest p) ()))))
 
-; The time effects of row ROW of the pattern playing in T.
-(def %row-times
-  (fn (_ t row)
+; The time effects of the pattern playing in T, a row each.
+(def %times-now
+  (fn (_ t)
     (def s (%get t %t-song))
-    ((fn (_ v) (if (int< row (Vector length v)) (Vector ref row v) ()))
-     (rest (Assoc entry (List ref (%get t %t-at) (%s-order s)) (%s-times s))))))
+    (rest (Assoc entry (List ref (%get t %t-at) (%s-order s)) (%s-times s)))))
+
+; The time effects of row ROW of TIMES, a pattern's.
+(def %times-at
+  (fn (_ times row) (if (int< row (Vector length times)) (Vector ref row times) ())))
+
+; The time effects of row ROW of the pattern playing in T.
+(def %row-times (fn (_ t row) (%times-at (%times-now t) row)))
 
 ; TIME after a row's time effects ES: an m sets the rate, a k the ticks.
 (def %time-after
@@ -463,12 +470,14 @@
 ; The ms from the start of row ROW of the pattern playing in T to the
 ; start of each of the H rows after it, from its own 0, (0 MS ...): row
 ; ROW at the time now, each after it at the time its effects give.  The
-; ticks a second are worked out again only where an m changes them.
+; ticks a second are worked out again only where an m changes them, and
+; the pattern's time effects are found once.
 (def %offsets
   (fn (_ t row h)
+    (def times (%times-now t))
     ((fn (self j time key r carry at acc)
        (if (int< j h)
-         (do (def es (%row-times t (int+ row j)))
+         (do (def es (%times-at times (int+ row j)))
              (def tm (if (int= j 0) time (%time-after time es)))
              (def r1 (if (obj-same? key (first tm)) r (%rate t (first tm))))
              (def d (%count r1 (%row-ticks es tm) 1000 (%part carry r1)))
