@@ -459,6 +459,14 @@ on a pushed `v*` tag it runs the suite on the x-lang the bundle declares,
 rolls, and publishes the three files as a GitHub release. Started by hand
 with a tag it rolls and publishes nothing.
 
+`.github/workflows/bundle-bump.yml` keeps a bundle on the latest release, for
+a bundle to call on a schedule. When `(requires-release ...)` names a
+published release that is not the latest, it moves the row on the branch
+`bump/x-lang` with `x -l bundle -- bump`, opens a pull request, and approves
+the checks GitHub holds on a pull request a workflow opens, so the bundle's
+CI runs on it. It merges nothing. Its header has the caller, the repository setting it
+needs, and what a run leaves alone.
+
 ### Official bundles: what a release carries
 
 An official bundle is one an x-lang release carries: a library or an app.
