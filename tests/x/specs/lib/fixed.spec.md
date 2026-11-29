@@ -145,7 +145,11 @@ on any word. The sweeps pin one answer for an 8-byte word and a 4-byte one.
 ---
     (2147483647 'raised)
 
-### a sweep of roots, each held to its definition
+### a sweep of roots, each held to its definition, and the same on either word
+
+The definition is checked in plain integers, which hold v * 2^k and r^2
+only on an 8-byte word; on a 4-byte word the sum of the roots, the same
+there as here, holds them to the 8-byte answers.
 
 ```x
 (import x/num/fixed fixed-sqrt)
@@ -162,7 +166,7 @@ on any word. The sweeps pin one answer for an 8-byte word and a 4-byte one.
                   (int& (int+ (int* acc 31) r) 1073741823)))
           (fixed-sqrt v k)))
        (%fx-next x) (int& (%fx-next (%fx-next x)) 31)))))
-(write (%fx-sweep-sqrt 500 1 0 0))
+((fn (_ got) (write (list (if (int< 4 %word-size) (first got) 0) (List ref 1 got)))) (%fx-sweep-sqrt 500 1 0 0))
 ```
 ---
     (0 5962144)
