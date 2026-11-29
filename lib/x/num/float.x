@@ -578,6 +578,7 @@
     (do (set! %libm ())
         (set! %out ())
         (set! %text-base ())
+        (set! %text-handlers ())
         ((fn (self l)
            (if (null? l) ()
              (do (self (rest l))
@@ -698,11 +699,13 @@
 (def %text-other-read (fn (_ . args) (lit other)))
 
 ; The base is made on the first conversion from text.  No state image can
-; carry it, so the transient thunk below drops it and the next conversion
+; carry it, so the transient thunk above drops it and the next conversion
 ; makes it again.  Its handler lists are made with it, from the entries as
 ; they are bound then, so a base made after the tower compiles them holds
 ; the compiled ones; and they are bound here, since a list held only by the
-; tokenizer base is not held by this heap.
+; tokenizer base is not held by this heap.  The thunk drops them too: the
+; image writer switches each compiled entry's binding to its interpreted
+; twin, and a list made before that still holds the native one.
 (def %text-base ())
 (def %text-handlers ())
 (def %text-base!
