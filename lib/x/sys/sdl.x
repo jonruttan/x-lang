@@ -42,8 +42,8 @@
 ; A buffer is a (str make) region of w*h*4 bytes, R G B A per pixel, rows
 ; top to bottom with no padding.  Events are lists: (key-down KEY MOD REPEAT),
 ; (key-up KEY MOD REPEAT), (pad-down BUTTON PAD), (pad-up BUTTON PAD),
-; (pad-axis AXIS VALUE PAD), (pad-added PAD), (pad-removed PAD), (quit),
-; (close), or (other TYPE).  KEY is SDL's keycode: the character's code for
+; (pad-axis AXIS VALUE PAD), (pad-added PAD), (pad-removed PAD),
+; (mouse-wheel DX DY X Y), (quit), (close), or (other TYPE).  KEY is SDL's keycode: the character's code for
 ; printable keys, (Sdl key 'up) and the other names in (Sdl keys) for the
 ; rest.  BUTTON and AXIS are names from (Sdl buttons) and (Sdl axes); PAD is
 ; SDL's joystick instance id.  open starts the gamepad subsystem with video,
@@ -66,6 +66,7 @@
     (see open) (see show!) (see poll) (see available?))
   (static
     (%path-cell (pair () ()))
+    (%wheel-cell (pair 0 0))
     (%init-video 32)
     (%init-gamepad 8192)
     (%init-audio 16)
@@ -282,14 +283,15 @@
       (doc "The next queued event, or nil when the queue is empty."
         (note "A gamepad is opened when its pad-added arrives and closed at pad-removed; pads already connected at open arrive as pad-added too.")
         (note "The mouse's X Y are in the window's pixels, or in the picture's when the window is given, whole and toward zero; a place in the bars beside the picture lies outside it, below 0 or past its size.")
-        (returns LIST|NIL "(key-down KEY MOD REPEAT), (key-up KEY MOD REPEAT), (mouse-down BUTTON X Y), (mouse-up BUTTON X Y), (mouse-motion X Y HELD), (pad-down BUTTON PAD), (pad-up BUTTON PAD), (pad-axis AXIS VALUE PAD), (pad-added PAD), (pad-removed PAD), (quit), (close) or (other TYPE)")
+        (note "A mouse-wheel's DX DY are whole steps, DX positive to the right and DY away from the user, as the wheel turns whatever the system's scrolling direction; a trackpad's part steps gather until they make a whole one, so either may be 0.")
+        (returns LIST|NIL "(key-down KEY MOD REPEAT), (key-up KEY MOD REPEAT), (mouse-down BUTTON X Y), (mouse-up BUTTON X Y), (mouse-motion X Y HELD), (mouse-wheel DX DY X Y), (pad-down BUTTON PAD), (pad-up BUTTON PAD), (pad-axis AXIS VALUE PAD), (pad-added PAD), (pad-removed PAD), (quit), (close) or (other TYPE)")
         (sample "(Sdl poll)" "(key-down 97 0 #f)")
         (sample "(Sdl poll win)" "(mouse-motion 120 64 (left))"))
       (def ev (first (Bytes zeros (Sdl %event-size))))
       (def p (str->ptr ev))
       (if (= (& (ptr-call (Sdl %sym "SDL_PollEvent") p) 255) 0) ()
         (let ((type (ptr-ref p 0 4)))
-          (do (when (if (null? win) #f (if (< 1023 type) (< type 1027) #f))
+          (do (when (if (null? win) #f (if (< 1023 type) (< type 1028) #f))
                 (ptr-call (Sdl %sym "SDL_ConvertEventToRenderCoordinates") (List ref 1 (first win)) p))
           (match
             ((= type 1024) (list (lit mouse-motion) (Sdl %f32-int (ptr-ref p 28 4)) (Sdl %f32-int (ptr-ref p 32 4))
@@ -298,6 +300,8 @@
                                  (Sdl %f32-int (ptr-ref p 28 4)) (Sdl %f32-int (ptr-ref p 32 4))))
             ((= type 1026) (list (lit mouse-up) (Sdl %name (Sdl %mouse-buttons) (- (ptr-ref p 24 1) 1))
                                  (Sdl %f32-int (ptr-ref p 28 4)) (Sdl %f32-int (ptr-ref p 32 4))))
+            ((= type 1027) (Sdl %wheel (ptr-ref p 24 4) (ptr-ref p 28 4) (= (ptr-ref p 32 4) 1)
+                                   (Sdl %f32-int (ptr-ref p 36 4)) (Sdl %f32-int (ptr-ref p 40 4))))
             ((= type 768) (list (lit key-down) (ptr-ref p 28 4) (ptr-ref p 32 2) (not (= (ptr-ref p 37 1) 0))))
             ((= type 769) (list (lit key-up) (ptr-ref p 28 4) (ptr-ref p 32 2) (not (= (ptr-ref p 37 1) 0))))
             ((= type 1616) (list (lit pad-axis) (Sdl %name (Sdl %axes) (ptr-ref p 20 1))
@@ -332,11 +336,38 @@
         (returns INTEGER "The whole part")
         (example "(Sdl %f32-int 0x41200000)" "10")
         (example "(Sdl %f32-int 0xBF800000)" "-1"))
+      (Sdl %f32-fixed b 0))
+
+    (method %f32-fixed (self (param b INTEGER "A 32-bit IEEE float's bits, read as an integer")
+                             (param bits INTEGER "How many binary places to keep below the point"))
+      (doc "The float times 2 to the bits, as a whole number, toward zero."
+        (returns INTEGER "The scaled whole part")
+        (example "(Sdl %f32-fixed 0x3E800000 8)" "64")
+        (example "(Sdl %f32-fixed 0xBFC00000 1)" "-3"))
       ; the float's 32 bits: bit 31 is its sign on any word, and the bits above it are not its
       (def e (int& (int>> b 23) 255))
       (def m (int| (int& b 0x7FFFFF) 0x800000))
-      (def n (match ((int< e 127) 0) ((int< e 150) (int>> m (int- 150 e))) (#t (int<< m (int- e 150)))))
+      (def top (int- 150 bits))
+      (def n (match ((int< e (int- top 23)) 0) ((int< e top) (int>> m (int- top e))) (#t (int<< m (int- e top)))))
       (if (int= 0 (int& b (int<< 1 31))) n (int- 0 n)))
+
+    (method %wheel (self (param x INTEGER "The horizontal amount's float bits")
+                         (param y INTEGER "The vertical amount's float bits")
+                         (param flipped BOOL "#t when SDL reports the system's scrolling direction flipped")
+                         (param mx INTEGER "The mouse's X")
+                         (param my INTEGER "The mouse's Y"))
+      (doc "A mouse-wheel event in whole steps: each amount, in 256ths of a step, is added to what was left over from the ones before, and the whole steps in that are taken out."
+        (returns LIST "(mouse-wheel DX DY X Y)")
+        (example "(Sdl %wheel 0 0x3F800000 #f 3 4)" "('mouse-wheel 0 1 3 4)"))
+      (def cell (Sdl %wheel-cell))
+      (def sign (if flipped -1 1))
+      (def ax (+ (first cell) (* sign (Sdl %f32-fixed x 8))))
+      (def ay (+ (rest cell) (* sign (Sdl %f32-fixed y 8))))
+      (def dx (/ ax 256))
+      (def dy (/ ay 256))
+      (%set-first! cell (- ax (* dx 256)))
+      (%set-rest! cell (- ay (* dy 256)))
+      (list (lit mouse-wheel) dx dy mx my))
 
     (method %held (self (param state INTEGER "SDL's mouse button flags"))
       (doc "The mouse buttons held, by name, for the flags SDL gives with a motion."

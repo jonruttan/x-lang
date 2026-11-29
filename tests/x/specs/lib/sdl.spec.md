@@ -177,6 +177,42 @@ and 32.
 ---
     (('mouse-down 'left 3 1) ('mouse-motion 2 1 ('left 'right)) ('mouse-up 'right 3 1))
 
+### the wheel comes back in whole steps, part steps gathered
+
+SDL's wheel layout: type 1027 at 0, the amounts X and Y as floats at 24
+and 28, the direction at 32 (1 flipped), then the mouse's X and Y as
+floats at 36 and 40.
+
+```x
+(do (import x/sys/sdl) (import x/core/doors ptr-call ptr-set! str->ptr str-make)
+  (Sdl hint! "SDL_VIDEO_DRIVER" "dummy")
+  (Sdl hint! "SDL_RENDER_DRIVER" "software")
+  (def win (Sdl open "spec" 4 2 1))
+  (def push (fn (_ x y flipped)
+    (do (def ev (str-make 128))
+        (def p (str->ptr ev))
+        (let go ((i 0)) (when (< i 128) (do (ptr-set! p i 0 8) (go (+ i 8)))))
+        (ptr-set! p 0 1027 4)
+        (ptr-set! p 24 x 4)
+        (ptr-set! p 28 y 4)
+        (ptr-set! p 32 flipped 4)
+        (ptr-set! p 36 1077936128 4)
+        (ptr-set! p 40 1065353216 4)
+        (ptr-call (Sdl %sym "SDL_PushEvent") p))))
+  ; 1.0 away from the user; -1.0 across, flipped, so to the right; 0.5 twice, which makes one step.
+  (push 0 1065353216 0)
+  (push 3212836864 0 1)
+  (push 0 1056964608 0)
+  (push 0 1056964608 0)
+  (def got (let next ((e (Sdl poll win)) (acc ()))
+             (if (null? e) (List reverse acc)
+               (next (Sdl poll win) (if (eq? (first e) (lit mouse-wheel)) (pair e acc) acc)))))
+  (Sdl close win)
+  got)
+```
+---
+    (('mouse-wheel 0 1 3 1) ('mouse-wheel 1 0 3 1) ('mouse-wheel 0 0 3 1) ('mouse-wheel 0 1 3 1))
+
 ### fullscreen! answers the window, going there and back
 
 ```x

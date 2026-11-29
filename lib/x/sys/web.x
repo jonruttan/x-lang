@@ -57,7 +57,10 @@
 ; box on the page, whole and toward zero, below 0 or past the size in the
 ; bars beside it, as Sdl's poll gives them with the window.  A motion's held
 ; buttons come as Sdl's flags, "mouse-motion 12 5 1", and poll answers them
-; as names.  The context menu is kept off the canvas, so a right click there
+; as names.  The wheel comes as whole steps, "mouse-wheel 0 1 12 5", a step
+; a wheel's notch (100 pixels or 3 lines of the browser's), DY positive away
+; from the user as Sdl's, the part steps gathered on the page; the page
+; keeps the wheel from scrolling or zooming the canvas.  The context menu is kept off the canvas, so a right click there
 ; is the program's.
 
 (module x/sys/web)
@@ -125,6 +128,8 @@ function held(b){return (b&1)|((b&4)>>1)|((b&2)<<1)|(b&24);}
 function press(down){return function(e){if(down)wake();if(!W||!MB[e.button])return;if(e.target==c)e.preventDefault();var p=at(e);send((down?'mouse-down ':'mouse-up ')+MB[e.button]+' '+p[0]+' '+p[1]);};}
 addEventListener('mousedown',press(true));addEventListener('mouseup',press(false));
 addEventListener('mousemove',function(e){if(!W)return;var p=at(e),h=held(e.buttons);if(p[0]==mx&&p[1]==my&&h==mh)return;mx=p[0];my=p[1];mh=h;send('mouse-motion '+mx+' '+my+' '+h);});
+var wx=0,wy=0;
+addEventListener('wheel',function(e){if(!W)return;if(e.target==c)e.preventDefault();var u=e.deltaMode==0?100:e.deltaMode==1?3:1;wx+=e.deltaX/u;wy-=e.deltaY/u;var dx=Math.trunc(wx),dy=Math.trunc(wy);if(!dx&&!dy)return;wx-=dx;wy-=dy;var p=at(e);send('mouse-wheel '+dx+' '+dy+' '+p[0]+' '+p[1]);},{passive:false});
 c.addEventListener('contextmenu',function(e){e.preventDefault();});
 function axis(v){return Math.max(-32768,Math.min(32767,Math.round(v*32767)));}
 function padLoop(){var gp=navigator.getGamepads?navigator.getGamepads():[];var seen={};
@@ -639,7 +644,8 @@ connect();requestAnimationFrame(padLoop);
     (method poll (self)
       (doc "The next event from the page, or nil; the same events as Sdl's poll answers."
         (note "The mouse's X Y are in the picture's pixels, whole and toward zero; a place in the bars beside the picture lies outside it, below 0 or past its size.")
-        (returns LIST|NIL "(key-down KEY MOD REPEAT), (key-up KEY MOD REPEAT), (mouse-down BUTTON X Y), (mouse-up BUTTON X Y), (mouse-motion X Y HELD), (pad-down BUTTON PAD), (pad-up BUTTON PAD), (pad-axis AXIS VALUE PAD), (pad-added PAD) or (pad-removed PAD)")
+        (note "A mouse-wheel's DX DY are whole steps, a step a wheel's notch, DX positive to the right and DY away from the user; the page gathers a trackpad's part steps and sends only whole ones.")
+        (returns LIST|NIL "(key-down KEY MOD REPEAT), (key-up KEY MOD REPEAT), (mouse-down BUTTON X Y), (mouse-up BUTTON X Y), (mouse-motion X Y HELD), (mouse-wheel DX DY X Y), (pad-down BUTTON PAD), (pad-up BUTTON PAD), (pad-axis AXIS VALUE PAD), (pad-added PAD) or (pad-removed PAD)")
         (sample "(Web poll)" "('key-down 97 0 0)"))
       (def win (Web %window))
       (if (null? win) ()
