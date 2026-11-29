@@ -6,6 +6,24 @@ macOS only, so each case asks `(Metal available?)` first and, on a host
 with no Metal device, answers what the device would have: the file passes
 everywhere and tests the GPU where there is one.
 
+## the step loop
+
+### loaded after the compiler, the loop that encodes steps is compiled
+
+The cases of a file share one interpreter, so this one comes first: the
+loop is compiled when x/sys/darwin/metal loads, and only if
+x/tool/fn-compile is loaded by then.
+
+```x
+(do (import x/tool/fn-compile)
+  (import x/sys/darwin/metal)
+  (def e (Compiled named (lit metal-encode)))
+  (and (not (null? e))
+       (or (not (Metal available?)) (eq? (e state) (lit compiled)))))
+```
+---
+    #t
+
 ## the device
 
 ### available? answers a boolean on any host
