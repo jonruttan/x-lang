@@ -6,7 +6,7 @@
 
 (import x/protocol/seq)
 ; Fetch the string prims from the catalogue (ns `str` is de-registered, R5).
-(import x/core/doors char->int int+ int- int->ptr int< io-display-to-str mem-cmp ptr->int str->ptr str->sym str-append str-byte-len str-byte-ref str-byte-sub type-of type? int& int>> int->char)
+(import x/core/doors char->int int+ int- int->ptr int< io-display-to-str mem-cmp mem-copy ptr->int ptr-set! str->ptr str-make str->sym str-append str-byte-len str-byte-ref str-byte-sub type-of type? int& int>> int->char)
 ; Fetch the char/int casts from the catalogue (ns `char`/`int` utility members de-registered, R5).
 ; The raw C arithmetic and comparison, fetched from the catalogue: the bare
 ; + - < dispatch through the tower, and the byte loops below want the
@@ -159,6 +159,36 @@
   (fn (self s end lo)
     (if (eq? end lo) lo
       (if (%str8-space? s (int- end 1)) (self s (int- end 1) lo) end))))
+
+; upcase and downcase: one byte walk over a byte copy of s.  Only a byte
+; in lo..hi is rewritten, by d; every other byte, UTF-8 included, stays
+; as the copy has it.  The ->list/->str walk this replaces made a pair,
+; a character and a Char dispatch per byte.
+(def %str8-recase
+  (fn (_ s lo hi d)
+    (def n (str-byte-len s))
+    (match
+      ((eq? n 0) "")
+      (#t (do
+            (def out (str-make n))
+            (def p (str->ptr out))
+            (mem-copy p (str->ptr s) n)
+            ((fn (self i)
+               (match
+                 ((eq? i n) out)
+                 (#t (do
+                       (def c (char->int (str-byte-ref s i)))
+                       (match
+                         ((int< c lo) ())
+                         ((int< hi c) ())
+                         (#t (ptr-set! p i (int+ c d) 1)))
+                       (self (int+ i 1))))))
+             0))))))
+(def %str8-lower-a (char->int #\a))
+(def %str8-lower-z (char->int #\z))
+(def %str8-upper-a (char->int #\A))
+(def %str8-upper-z (char->int #\Z))
+(def %str8-case-gap (int- %str8-lower-a %str8-upper-a))
 
 (def-class Str8 (extends Seq)
   (static
@@ -665,14 +695,14 @@
       (doc "Uppercase the ASCII letters of s; other characters pass through."
         (returns STRING "s with a-z mapped to A-Z")
         (example "(Str8 upcase \"café\")" "\"CAFé\""))
-      (def %upf (method-of Char (lit upcase)))
-      (self ->str (%map (fn (_ c) (%upf Char c)) (self ->list s))))
+      (%str8-check s "Str8: not a string")
+      (%str8-recase s %str8-lower-a %str8-lower-z (int- 0 %str8-case-gap)))
     (method downcase (self (param s STRING "String to convert"))
       (doc "Lowercase the ASCII letters of s; other characters pass through."
         (returns STRING "s with A-Z mapped to a-z")
         (example "(Str8 downcase \"ABC\")" "\"abc\""))
-      (def %dnf (method-of Char (lit downcase)))
-      (self ->str (%map (fn (_ c) (%dnf Char c)) (self ->list s))))
+      (%str8-check s "Str8: not a string")
+      (%str8-recase s %str8-upper-a %str8-upper-z %str8-case-gap))
 
     ; --- trimming (whitespace is ASCII; element scanning is correct) ---
     (method trim-left (self (param s STRING "String to trim"))
