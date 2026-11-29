@@ -15,8 +15,10 @@
 ;     (reverb 120 80 30)             order: (echo MS FB WET), (reverb SIZE
 ;     (phase 1 4 3000 40 60)         DECAY WET), (phase LEAST-MS MOST-MS
 ;     (limit 90 100)                 PERIOD-MS FB WET), (chorus ...),
-;                                    (drive ...), (crush ...), (sweep ...)
-;                                    or (limit ...) (see Mixer effect!)
+;                                    (drive ...), (crush ...), (sweep ...),
+;                                    (limit ...) or (convolve WAVE WET
+;                                    [MS]), WAVE a sample's name (see
+;                                    Mixer effect!)
 ;     (instrument NAME PROP ...)     a voice's props (see Mixer play!), with
 ;                                    (release MS), (layer calm|tension) and
 ;                                    any number of (voice PROP ...), each a
@@ -82,7 +84,7 @@
 ; an integer or a name.
 
 (def %tracker-keys (lit (release layer voice)))
-(def %effect-heads (lit (echo reverb phase chorus drive crush sweep limit)))
+(def %effect-heads (lit (echo reverb phase chorus drive crush sweep limit convolve)))
 
 ; --- Names -----------------------------------------------------------------
 ;
