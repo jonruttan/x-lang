@@ -14,6 +14,9 @@
 ;   (Table read 'csv text)       the first row names the columns; a tab
 ;                                after the text reads tab-separated text
 ;   (t write 'csv)               the table as csv text
+;   (Table read 'json text)      an array of columns, each a name and an
+;                                array of its values, as write 'json
+;                                writes; or an array of objects, a row each
 ;
 ;   (t names)  (t extent)        the names; the rows and the columns
 ;   (t column 'age)              one Column
@@ -391,6 +394,11 @@
         (fn (_ v) (match ((gone? v) "") ((str? v) v) (#t (io-display-to-str v))))
         (self ->list))))
 
+  ; The values, with the symbol null where one is missing, as Json emits it.
+  (method %nulled (self)
+    (let ((gone? (self %missing-test)))
+      (List map (fn (_ v) (if (gone? v) (lit null) v)) (self ->list))))
+
   ; The values at ROWS, and a missing value where a row is nil.
   (method %take-or-missing (self rows)
     (if (List any? (fn (_ i) (null? i)) rows)
@@ -454,8 +462,8 @@
     (method formats (self)
       (doc "The formats (Table read) reads and a table's write writes."
         (returns LIST "The formats' names")
-        (example "(Table formats)" "('csv)"))
-      (list (lit csv)))
+        (example "(Table formats)" "('csv 'json)"))
+      (list (lit csv) (lit json)))
 
     ; FORMAT as one of formats' names: a symbol as it is, a string made one.
     (method %format (self format)
@@ -466,14 +474,59 @@
     (method read (self (param format SYMBOL|STRING "A format's name, from (Table formats)")
                        (param text STRING "The table's text")
                        . (param separator STRING "Optional, for csv: the character between fields, a comma by default"))
-      (doc "A table read from text in a format. csv: the first row names the columns; a column whose every field reads as a number becomes f64, and any other holds its fields as strings; an empty field is a missing value, a NaN in a column of numbers and nil in a column of strings. With a tab for the separator it reads tab-separated text."
-        (known-as "read_csv" "read csv" "tsv" "tab-separated")
+      (doc "A table read from text in a format. csv: the first row names the columns; a column whose every field reads as a number becomes f64, and any other holds its fields as strings; an empty field is a missing value, a NaN in a column of numbers and nil in a column of strings. With a tab for the separator it reads tab-separated text. json: an array of columns, each an array of a name and an array of its values, in the order written; or an array of objects, each a row, whose columns come in the order of their names, a value missing where a row has no such name. A null is a missing value."
+        (known-as "read_csv" "read csv" "tsv" "tab-separated" "read_json" "read json")
         (returns Table "The table")
         (example "(((Table read 'csv \"name,age\\nida,7\\nbo,9\\n\") column 'age) ->list)" "(7.0 9.0)")
         (example "((((Table read 'csv \"name,age\\nida,7\\nbo,\\n\") column 'age) missing) ->list)" "(0.0 1.0)")
-        (example "((Table read \"csv\" \"name|age\\nida|7\\n\" \"|\") names)" "('name 'age)"))
-      (self %format format)
-      (self %read-csv text (if (null? separator) "," (first separator))))
+        (example "((Table read \"csv\" \"name|age\\nida|7\\n\" \"|\") names)" "('name 'age)")
+        (example "((Table read 'json \"[[\\\"name\\\",[\\\"ida\\\",\\\"bo\\\"]],[\\\"age\\\",[7.5,null]]]\") ->list)" "(('name (\"ida\" \"bo\")) ('age (7.5 nan)))")
+        (example "((Table read 'json \"[{\\\"name\\\":\\\"ida\\\",\\\"age\\\":7.5},{\\\"name\\\":\\\"bo\\\"}]\") ->list)" "(('age (7.5 nan)) ('name (\"ida\" \"bo\")))"))
+      (if (eq? (self %format format) (lit json))
+        (self %read-json text)
+        (self %read-csv text (if (null? separator) "," (first separator)))))
+
+    (method %read-json (self text)
+      (import x/codec/json)
+      (import x/type/dict)
+      (import x/protocol/str/str8)
+      (let ((parsed (Json parse text))
+            (value (fn (_ v) (if (eq? v (lit null)) () v)))
+            (wrong (fn (_ v) (Err raise (lit value) "Table read: json is an array of columns, each a name and its values, or an array of objects" v))))
+        (match
+          ((null? parsed) (self %of () ()))
+          ((not (pair? parsed)) (wrong parsed))
+          ((pair? (first parsed))
+           (do
+            (List map
+              (fn (_ c)
+                (if (if (pair? c)
+                      (if (str? (first c))
+                        (if (pair? (rest c))
+                          (if (null? (rest (rest c)))
+                            (if (null? (List ref 1 c)) #t (pair? (List ref 1 c)))
+                            #f)
+                          #f)
+                        #f)
+                      #f)
+                  () (wrong c)))
+              parsed)
+            (self %of (List map (fn (_ c) (%name (first c))) parsed)
+                      (List map (fn (_ c) (Column from (List map value (List ref 1 c)))) parsed))))
+          ((List all? (fn (_ r) (if (object? r) (instance-of? r Dict) #f)) parsed)
+            (let ((names
+                    (let go ((left (List sort (fn (_ a b) (Str8 <? a b))
+                                     (List flat-map (fn (_ r) (r keys)) parsed)))
+                             (acc ()))
+                      (match
+                        ((null? left) (List reverse acc))
+                        ((if (null? acc) #f (equal? (first left) (first acc))) (go (rest left) acc))
+                        (#t (go (rest left) (pair (first left) acc)))))))
+              (self %of (List map %name names)
+                        (List map
+                          (fn (_ n) (Column from (List map (fn (_ r) (value (r get n))) parsed)))
+                          names))))
+          (#t (wrong (first parsed))))))
 
     (method %read-csv (self text separator)
       (import x/codec/csv)
@@ -873,15 +926,20 @@
 
   (method write (self (param format SYMBOL|STRING "A format's name, from (Table formats)")
                       . (param separator STRING "Optional, for csv: the character between fields, a comma by default"))
-    (doc "The table as text in a format. csv: a row of the columns' names, then a row for each of the table's; a number is written as it prints and a string as it is, quoted where it holds the separator, a quote or a line's end; a missing value is an empty field. (Table read) reads the text back, but for a string that is empty, which comes back missing, and a column of strings that all read as numbers, which comes back as numbers. With a tab for the separator it writes tab-separated text."
-      (known-as "to_csv" "write csv" "tsv" "tab-separated")
+    (doc "The table as text in a format. csv: a row of the columns' names, then a row for each of the table's; a number is written as it prints and a string as it is, quoted where it holds the separator, a quote or a line's end; a missing value is an empty field. (Table read) reads the text back, but for a string that is empty, which comes back missing, and a column of strings that all read as numbers, which comes back as numbers. With a tab for the separator it writes tab-separated text. json: an array of the columns in order, each an array of its name and an array of its values; a missing value is a null."
+      (known-as "to_csv" "write csv" "tsv" "tab-separated" "to_json" "write json")
       (returns STRING "The text")
-      (example "((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) write 'csv)" "\"name,age\\nAnn,31.0\\nBo,45.0\\n\""))
-    (Table %format format)
-    (import x/codec/csv)
-    (Csv emit-by (if (null? separator) "," (first separator))
-      (pair (List map (fn (_ n) (symbol->str n)) (field (lit names)))
-            (%transpose (List map (fn (_ c) (c %fields)) (field (lit columns)))))))
+      (example "((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) write 'csv)" "\"name,age\\nAnn,31.0\\nBo,45.0\\n\"")
+      (example "((Table from '((name (\"Ann\" \"Bo\")) (age (31.0 45.0)))) write 'json)" "\"[[\\\"name\\\",[\\\"Ann\\\",\\\"Bo\\\"]],[\\\"age\\\",[31.0,45.0]]]\""))
+    (if (eq? (Table %format format) (lit json))
+      (do (import x/codec/json)
+          (Json emit
+            (List map (fn (_ n c) (list (symbol->str n) (c %nulled)))
+                      (field (lit names)) (field (lit columns)))))
+      (do (import x/codec/csv)
+          (Csv emit-by (if (null? separator) "," (first separator))
+            (pair (List map (fn (_ n) (symbol->str n)) (field (lit names)))
+                  (%transpose (List map (fn (_ c) (c %fields)) (field (lit columns)))))))))
 
   (method ->list (self)
     (doc "The table as from takes it: a list for each column, its name and then its values."

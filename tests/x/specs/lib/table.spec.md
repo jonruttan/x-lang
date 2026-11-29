@@ -733,7 +733,7 @@ word.
   (list (t write 'csv) ((Table read 'csv (t write 'csv)) ->list) (Table formats)))
 ```
 ---
-    ("name,age\nAnn,31.0\nBo,45.5\n" (('name ("Ann" "Bo")) ('age (31.0 45.5))) ('csv))
+    ("name,age\nAnn,31.0\nBo,45.5\n" (('name ("Ann" "Bo")) ('age (31.0 45.5))) ('csv 'json))
 
 ### a missing value is an empty field, and a field is quoted where it must be
 
@@ -775,6 +775,52 @@ word.
 ```
 ---
     ("name,age\nida,7.0\nbo,\n" "a,b\n")
+
+
+### write answers json text, an array of columns, and read reads it back
+
+```x
+(import x/data/table)
+(import x/num/float/literal)
+(let ((text ((Table from '((name ("Ann" "Bo")) (age (31.5 45.0)))) write 'json)))
+  (list text ((Table read "json" text) ->list)))
+```
+---
+    ("[[\"name\",[\"Ann\",\"Bo\"]],[\"age\",[31.5,45.0]]]" (('name ("Ann" "Bo")) ('age (31.5 45.0))))
+
+### json writes a missing value as null and reads a null as missing
+
+```x
+(import x/data/table)
+(import x/num/float/literal)
+(let ((text ((Table from (list (list 'name (list "Ann" ())) (list 'age (list () 45.5)))) write 'json)))
+  (let ((back (Table read 'json text)))
+    (list text ((back column 'name) ->list) (((back column 'age) missing) ->list))))
+```
+---
+    ("[[\"name\",[\"Ann\",null]],[\"age\",[null,45.5]]]" ("Ann" ()) (1.0 0.0))
+
+### json reads an array of objects, a row each, its columns in the order of their names
+
+```x
+(import x/data/table)
+(let ((t (Table read 'json "[{\"name\":\"ida\",\"age\":7.5},{\"city\":\"Oslo\",\"name\":\"bo\"}]")))
+  (list (t names) ((t column 'name) ->list) ((t column 'city) ->list) (((t column 'age) missing) ->list)))
+```
+---
+    (('age 'city 'name) ("ida" "bo") (() "Oslo") (0.0 1.0))
+
+### json refuses text that is neither an array of columns nor one of objects
+
+```x
+(import x/data/table)
+(list (guard (e (Err label e)) (Table read 'json "{\"a\":[1.5]}"))
+      (guard (e (Err label e)) (Table read 'json "[[\"a\",2.5]]"))
+      ((Table read 'json "[]") names)
+      (Table formats))
+```
+---
+    ('value 'value () ('csv 'json))
 
 ### a format the table does not know, and one that is no name, are refused
 
