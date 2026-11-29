@@ -587,6 +587,35 @@ compiled version does.  A call by its own name inside it finds it compiled.
 ---
     (('pending 'pending 'fn) 5050 'compiled 'prim 500500)
 
+### the first compile after a load, made while another is under way
+
+After a load the first compile puts the apply routine in the slot, and
+compiling that routine runs library code, which can make an armed entry's
+first call: a second arming inside the first.  The slot is armed once, with
+the engine's routine kept behind it, so a primitive and a compiled function
+are applied as before.
+
+```x
+(def %fc-re-m (module x/tool/fn-compile))
+(def %fc-re-go (fn (self l acc) (if (null? l) acc (self (rest l) (pair (first l) acc)))))
+(def %fc-re-e (compile-fn! (lit %fc-re-go) %fc-re-go))
+(def %fc-re-real (eval (lit asm-compile-cached) %fc-re-m))
+(def %fc-re-arm (eval (lit %fc-arm-apply!) %fc-re-m))
+(def %fc-re-depth 0)
+(def %fc-re-nested
+  (fn (_ . a)
+    (set! %fc-re-depth (+ %fc-re-depth 1))
+    (if (= %fc-re-depth 1) (%fc-re-arm) ())
+    (apply %fc-re-real a)))
+((eval (lit %fc-disarm-apply!) %fc-re-m))
+(eval (list (lit set!) (lit asm-compile-cached) (list (lit lit) %fc-re-nested)) %fc-re-m)
+(%fc-re-arm)
+(eval (list (lit set!) (lit asm-compile-cached) (list (lit lit) %fc-re-real)) %fc-re-m)
+(write (list %fc-re-depth (apply pair (list 1 2)) (apply %fc-re-go (list (list 4 5) ()))))
+```
+---
+    (2 (1 . 2) (5 4))
+
 ### a primitive and a closure are applied as before
 
 ```x

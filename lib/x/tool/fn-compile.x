@@ -1436,22 +1436,28 @@
 ; The routine, once this base's apply slot holds it; nil until then, and on an
 ; engine where a compiled function has no word to read.
 (def %fc-apply ())
+; The compile below runs library code, and with entries armed after a state
+; image load (Compiled arm!) that code can make an entry's first call, whose
+; compile arms the slot before this one has.  So the slot is read after the
+; compile: armed in the meantime, it holds the routine already, and this
+; call leaves it.
 (def %fc-arm-apply!
   (fn (_)
     (when (if (null? %fc-apply) (not (null? asm-fn-values)) #f)
       (def routine
         (asm-compile-cached %fc-apply-expr (list (pair (lit %values) asm-fn-values)) (lit (run integer))))
-      (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 2)
-        (Base slot (%base) (lit callable-apply)))
-      (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 4)
-        (Base slot (%base) (lit eval-tco-trampoline)))
-      (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 3)
-        (ptr->int (obj->ptr (Base cell (%base) (lit tco-expr)))))
-      (Base slot! (%base) (lit callable-apply) routine)
-      (Fn apply-values!
-        (fn (_ f)
-          (int= (ptr-ref-word (obj->ptr f) (%data-word-off 1)) (ptr->int (obj->ptr asm-fn-values)))))
-      (set! %fc-apply routine))))
+      (when (null? %fc-apply)
+        (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 2)
+          (Base slot (%base) (lit callable-apply)))
+        (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 4)
+          (Base slot (%base) (lit eval-tco-trampoline)))
+        (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 3)
+          (ptr->int (obj->ptr (Base cell (%base) (lit tco-expr)))))
+        (Base slot! (%base) (lit callable-apply) routine)
+        (Fn apply-values!
+          (fn (_ f)
+            (int= (ptr-ref-word (obj->ptr f) (%data-word-off 1)) (ptr->int (obj->ptr asm-fn-values)))))
+        (set! %fc-apply routine)))))
 
 ; The engine's routine back in the slot.  The writer of a state image runs
 ; this in the child it images, after which nothing there is marked: every
