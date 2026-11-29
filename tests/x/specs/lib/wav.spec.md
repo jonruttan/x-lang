@@ -133,3 +133,82 @@ compiled where the toolchain has a backend.
 ```
 ---
     ("Wav: no fmt chunk" "Wav: not a WAV file: no RIFF WAVE header" "Wav: floating-point bits a sample other than 32 or 64" "Wav: the file ends early")
+
+## encode
+
+A sound in the form decode answers, written as a file: one channel,
+16-bit integer PCM, or 32-bit floating point with the fact chunk WAVEFORMATEX
+asks of a format other than integer PCM.
+
+### 16-bit samples are written as they are
+
+The file is the one the decode example reads.
+
+```x
+(do (import x/codec/wav) (import x/codec/bytes)
+  (Bytes hex (Wav encode 8000 2 (first (Bytes of-hex "ff7f0080")) () ())))
+```
+---
+    "524946462800000057415645666d74201000000001000100401f0000803e0000020010006461746104000000ff7f0080"
+
+### floating point: each sample over 32768, as a single
+
+The samples are 16384, -32768 and -1: 0.5, -1 and -2^-15, the singles
+3f000000, bf800000 and b8000000.  The fmt chunk is 18 bytes, its last two
+a zero extension size; the fact chunk holds the 3 frames.  Read back, the
+samples are the ones written.
+
+```x
+(do (import x/codec/wav) (import x/codec/bytes)
+  (def r (Wav encode 8000 3 (first (Bytes of-hex "00400080ffff")) () () 'float))
+  (def d (Wav decode (first r) 0 (List ref 2 r)))
+  (list (Bytes hex r) (Wav format (first r) 0 (List ref 2 r)) (Bytes hex (list (List ref 2 d) 0 6))))
+```
+---
+    ("524946463e00000057415645666d74201200000003000100401f0000007d0000040020000000666163740400000003000000646174610c0000000000003f000080bf000000b8" (8000 1 32 3) "00400080ffff")
+
+### a loop and a root note go in a sampler chunk and read back
+
+A loop with no root writes root 60, which the chunk cannot leave out; a
+root with no loop writes no loop.
+
+```x
+(do (import x/codec/wav) (import x/codec/bytes)
+  (def pcm (first (Bytes of-hex "0100020003000400")))
+  (def back (fn (_ r) ((fn (_ d) (list (List ref 1 d) (List ref 3 d) (List ref 4 d))) (Wav decode (first r) 0 (List ref 2 r)))))
+  (list (back (Wav encode 8000 4 pcm (list 1 3) 60))
+        (back (Wav encode 8000 4 pcm (list 0 4) ()))
+        (back (Wav encode 8000 4 pcm () 72))
+        (back (Wav encode 8000 4 pcm () () 'float))))
+```
+---
+    ((4 (1 3) 60) (4 (0 4) 60) (4 () 72) (4 () ()))
+
+### a long sound reads back as it was written, as integers and as floating point
+
+8192 frames: long enough that the kernel is compiled where the toolchain
+has a backend.
+
+```x
+(do (import x/codec/wav) (import x/codec/bytes)
+  (def w (Bytes writer))
+  ((fn (self i) (when (< i 8192) (Bytes put-u16 w (& (* i 4099) 65535)) (self (+ i 1)))) 0)
+  (def pcm (Bytes written w))
+  (def same (fn (_ r) ((fn (_ d) (list (List ref 1 d) (Bytes same? (list (List ref 2 d) 0 16384) pcm))) (Wav decode (first r) 0 (List ref 2 r)))))
+  (list (same (Wav encode 44100 8192 (first pcm) () ())) (same (Wav encode 44100 8192 (first pcm) () () 'float))))
+```
+---
+    ((8192 #t) (8192 #t))
+
+### a rate below 1, a loop outside the frames, a root past 127 and another option raise
+
+```x
+(do (import x/codec/wav)
+  (def try (fn (_ f) (guard (e (Err text e)) (f))))
+  (list (try (fn (_) (Wav encode 0 1 "ab" () ())))
+        (try (fn (_) (Wav encode 8000 4 "abcdefgh" (list 2 9) ())))
+        (try (fn (_) (Wav encode 8000 4 "abcdefgh" () 128)))
+        (try (fn (_) (Wav encode 8000 4 "abcdefgh" () () 'mp3)))))
+```
+---
+    ("Wav: a rate below 1" "Wav: a loop outside the frames" "Wav: a root note outside 0 to 127" "Wav: an option other than float")
