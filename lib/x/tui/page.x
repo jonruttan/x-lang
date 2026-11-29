@@ -30,13 +30,19 @@
 ; draw) puts lines on a screen (x/tui/screen), one link shown selected.
 
 (module x/tui/page)
+
+; Laying a page out runs these functions a call a word: an image built
+; with (image compiled) compiles this module along with the bundle's own.
+(def image-compiled #t)
 (import x/type/class)
 (import x/type/vector)
-(import x/codec/utf8 utf8-cp-at utf8-width)
-(import x/tui/width char-width text-width)
+(import x/codec/utf8 utf8-width)
+(import x/tui/width text-width text-fit text-fit-to)
 (import x/tui/style)
 (import x/tui/screen Screen screen-put! screen-fill! screen-row-cells screen-row!)
 (import x/protocol/str/str8 str-find-byte)
+(import x/sys/gc)
+(import x/sys/posix sys-clock)
 
 (import x/core/doors char->int int& int* int+ int- int/ int< int= int| obj-make obj-ref obj-set! str-byte-len str-byte-ref str-byte-sub)
 (def %pg-cvt (prim-ref (lit convert) (lit to)))
@@ -69,11 +75,39 @@
 (def %pg-4th (fn (_ l) (first (rest (rest (rest l))))))
 (def %pg-5th (fn (_ l) (first (rest (rest (rest (rest l)))))))
 (def %pg-6th (fn (_ l) (first (rest (rest (rest (rest (rest l))))))))
-(def %pg-map (fn (self f l) (match ((eq? l ()) ()) (#t (pair (f (first l)) (self f (rest l)))))))
+; The walks over a list are tail calls, so a page's lines can be as many
+; as memory holds: a call left waiting a line ran out of stack near ten
+; thousand.
+(def %pg-map-onto (fn (self f l acc) (match ((eq? l ()) acc) (#t (self f (rest l) (pair (f (first l)) acc))))))
+(def %pg-map (fn (_ f l) (%pg-rev (%pg-map-onto f l ()))))
 (def %pg-each (fn (self f l) (match ((eq? l ()) ()) (#t (do (f (first l)) (self f (rest l)))))))
-(def %pg-len (fn (self l) (match ((eq? l ()) 0) (#t (int+ 1 (self (rest l)))))))
+(def %pg-len-from (fn (self l n) (match ((eq? l ()) n) (#t (self (rest l) (int+ n 1))))))
+(def %pg-len (fn (_ l) (%pg-len-from l 0)))
 (def %pg-rev (fn (_ l) (%pg-onto l ())))
 (def %pg-onto (fn (self l acc) (match ((eq? l ()) acc) (#t (self (rest l) (pair (first l) acc))))))
+
+; No collect runs by itself (x/sys/gc), and laying out leaves garbage: a
+; wrapped paragraph's frames most of all, 20 to 40 KB a line.  A layout
+; collects when it has run twice as long as its last collect took, so
+; collecting is a third of a long layout's time at most, and the garbage
+; between two collects is what the layout makes in twice a collect's
+; time: a share of what is live, since a collect's time grows with that.
+; Lines counted do not serve: a fixed count costs the square of the page
+; (48,000 lines of text 6.1 s, 4.8 s of it collecting), and a count that
+; doubles lets a long page's garbage pass 3 GB.  A layout shorter than
+; twice a collect makes none.  The clock is CPU time, the one (Sys
+; clock) reads.
+(def %pg-since 0)
+(def %pg-cost 0)
+(def %pg-start! (fn (_) (set! %pg-since (sys-clock))))
+(def %pg-tidy!
+  (fn (_ n)
+    ((fn (_ now)
+       (match ((int< (int- now %pg-since) (int+ %pg-cost %pg-cost)) ())
+              (#t (do (Heap collect)
+                      (set! %pg-since (sys-clock))
+                      (set! %pg-cost (int- %pg-since now))))))
+     (sys-clock))))
 (def %pg-append (fn (_ a b) (%pg-onto (%pg-rev a) b)))
 (def %pg-repeat (fn (self s n) (match ((int< n 1) "") (#t (%str-concat (list s (self s (int+ n -1))))))))
 
@@ -199,75 +233,129 @@
            (first pieces))))))
 
 ; --- tokens to lines -------------------------------------------------------
-; The first bytes of S, from I, that fit in W columns: their end.
-(def %pg-fit
-  (fn (self s i w)
-    (match ((int= i (str-byte-len s)) i)
-           ((int< w (char-width (utf8-cp-at s i))) i)
-           (#t (self s (int+ i (utf8-width s i)) (int+ w (int- 0 (char-width (utf8-cp-at s i)))))))))
 (def %pg-frags-width
   (fn (self frags) (match ((eq? frags ()) 0) (#t (int+ (%pg-4th (first frags)) (self (rest frags)))))))
-; Tokens laid out WIDTH wide: lines, in order.
+; Tokens laid out WIDTH wide: lines, in order.  What the wrap holds as it
+; goes is a vector, slot 1 the lines made, last first, 2 the runs of the line
+; being made, last first, 3 its column, 4 the space owed before the next
+; word, or nil, 5 the width; each step is a function of that vector, with
+; no closure over a local that is set, so compile-fn! compiles them all.
+(def %pw-finish!
+  (fn (_ st)
+    (obj-set! st 1 (pair (%pg-rev (obj-ref st 2)) (obj-ref st 1)))
+    (obj-set! st 2 ()) (obj-set! st 3 0) (obj-set! st 4 ())))
+(def %pw-run!
+  (fn (_ st text style link w)
+    (obj-set! st 2 (pair (list text style link) (obj-ref st 2)))
+    (obj-set! st 3 (int+ (obj-ref st 3) w))))
+; A fragment wider than what is left of the line, broken where it runs out.
+(def %pw-broken!
+  (fn (self st f)
+    (def s (first f))
+    (def e (text-fit s 0 (int- (obj-ref st 5) (obj-ref st 3))))
+    (match
+      ((int= e (str-byte-len s)) (%pw-run! st s (%pg-2nd f) (%pg-3rd f) (text-width s)))
+      ((match ((int= e 0) (int= (obj-ref st 3) 0)) (#t #f))
+        (do (%pw-run! st (str-byte-sub s 0 (utf8-width s 0)) (%pg-2nd f) (%pg-3rd f) 1)
+            (%pw-finish! st)
+            (self st (list (str-byte-sub s (utf8-width s 0) (int- (str-byte-len s) (utf8-width s 0))) (%pg-2nd f) (%pg-3rd f)))))
+      (#t (do (match ((int< 0 e) (%pw-run! st (str-byte-sub s 0 e) (%pg-2nd f) (%pg-3rd f) (text-width (str-byte-sub s 0 e))))
+                     (#t ()))
+              (%pw-finish! st)
+              (self st (list (str-byte-sub s e (int- (str-byte-len s) e)) (%pg-2nd f) (%pg-3rd f))))))))
+(def %pw-broken-each!
+  (fn (self st frags) (match ((eq? frags ()) ()) (#t (do (%pw-broken! st (first frags)) (self st (rest frags)))))))
+(def %pw-run-each!
+  (fn (self st frags)
+    (match ((eq? frags ()) ())
+           (#t (do (%pw-run! st (first (first frags)) (%pg-2nd (first frags)) (%pg-3rd (first frags)) (%pg-4th (first frags)))
+                   (self st (rest frags)))))))
+; A word's fragments, W columns in all, put on the line, or on the next
+; when they do not fit after what is there.
+(def %pw-word!
+  (fn (_ st frags w)
+    (def gap (obj-ref st 4))
+    (match ((match ((int< 0 (obj-ref st 3)) (int< (obj-ref st 5) (int+ (obj-ref st 3) (int+ (match ((eq? gap ()) 0) (#t 1)) w)))) (#t #f))
+             (%pw-finish! st))
+           (#t ()))
+    (match ((match ((eq? gap ()) #f) (#t (int< 0 (obj-ref st 3)))) (%pw-run! st " " (%pg-2nd gap) (%pg-3rd gap) 1))
+           (#t ()))
+    (obj-set! st 4 ())
+    (match ((int< (obj-ref st 5) (int+ (obj-ref st 3) w)) (%pw-broken-each! st frags))
+           (#t (%pw-run-each! st frags)))))
+(def %pw-tokens!
+  (fn (self st ts)
+    (match
+      ((eq? ts ()) ())
+      (#t (do (match ((eq? (first ts) (lit br)) (%pw-finish! st))
+                     ((eq? (first (first ts)) (lit s)) (match ((int< 0 (obj-ref st 3)) (obj-set! st 4 (first ts))) (#t ())))
+                     (#t (%pw-word! st (%pg-2nd (first ts)) (%pg-frags-width (%pg-2nd (first ts))))))
+              (self st (rest ts)))))))
 (def %pg-wrap
   (fn (_ tokens width)
-    (def lines ()) (def runs ()) (def col 0) (def gap ())
-    (def finish! (fn (_) (set! lines (pair (%pg-rev runs) lines)) (set! runs ()) (set! col 0) (set! gap ())))
-    (def run! (fn (_ text style link w) (set! runs (pair (list text style link) runs)) (set! col (int+ col w))))
-    ; A fragment wider than what is left of the line, broken where it runs out.
-    (def broken! (fn (go f)
-      (def s (first f))
-      (def e (%pg-fit s 0 (int+ width (int- 0 col))))
-      (match
-        ((int= e (str-byte-len s)) (run! s (%pg-2nd f) (%pg-3rd f) (text-width s)))
-        ((match ((int= e 0) (int= col 0)) (#t #f))
-          (do (run! (str-byte-sub s 0 (utf8-width s 0)) (%pg-2nd f) (%pg-3rd f) 1)
-              (finish!)
-              (go (list (str-byte-sub s (utf8-width s 0) (int+ (str-byte-len s) (int- 0 (utf8-width s 0)))) (%pg-2nd f) (%pg-3rd f)))))
-        (#t (do (match ((int< 0 e) (run! (str-byte-sub s 0 e) (%pg-2nd f) (%pg-3rd f) (text-width (str-byte-sub s 0 e))))
-                       (#t ()))
-                (finish!)
-                (go (list (str-byte-sub s e (int+ (str-byte-len s) (int- 0 e))) (%pg-2nd f) (%pg-3rd f))))))))
-    (%pg-each
-      (fn (_ t)
-        (match
-          ((eq? t (lit br)) (finish!))
-          ((eq? (first t) (lit s)) (match ((int< 0 col) (set! gap t)) (#t ())))
-          (#t ((fn (_ frags w)
-                 (def spaced (match ((eq? gap ()) 0) (#t 1)))
-                 (match ((match ((int< 0 col) (int< width (int+ col (int+ spaced w)))) (#t #f)) (finish!)) (#t ()))
-                 (match ((match ((eq? gap ()) #f) (#t (int< 0 col)))
-                          (run! " " (%pg-2nd gap) (%pg-3rd gap) 1))
-                        (#t ()))
-                 (set! gap ())
-                 (match ((int< width (int+ col w)) (%pg-each broken! frags))
-                        (#t (%pg-each (fn (_ f) (run! (first f) (%pg-2nd f) (%pg-3rd f) (%pg-4th f))) frags))))
-               (%pg-2nd t) (%pg-frags-width (%pg-2nd t))))))
-      tokens)
-    (match ((match ((eq? runs ()) (eq? lines ())) (#t #f)) ()) (#t (finish!)))
-    (%pg-rev lines)))
+    (def st (obj-make %pg-vector 6))
+    (obj-set! st 0 5)
+    (obj-set! st 1 ()) (obj-set! st 2 ()) (obj-set! st 3 0) (obj-set! st 4 ()) (obj-set! st 5 width)
+    (%pw-tokens! st tokens)
+    (match ((match ((eq? (obj-ref st 2) ()) (eq? (obj-ref st 1) ())) (#t #f)) ()) (#t (%pw-finish! st)))
+    (%pg-rev (obj-ref st 1))))
 (def %pg-inline-lines
   (fn (_ inl style width links)
     (%pg-wrap (%pg-tokens (%pg-rev (%pg-pieces inl style () links ())) () ()) width)))
 
 ; --- text lines ------------------------------------------------------------
 ; TEXT's lines, tabs to the next stop of four, the last end adding none.
+; The columns S's bytes from I to E take, a character one: a byte that
+; continues a character adds none.
+(def %pg-col-after
+  (fn (_ s i n)
+    ((fn (_ b) (match ((int= (int& b 192) 128) n) (#t (int+ n 1)))) (char->int (str-byte-ref s i)))))
+(def %pg-cols
+  (fn (self s i e n) (match ((int= i e) n) (#t (self s (int+ i 1) e (%pg-col-after s i n))))))
+; S from byte I, at column COL, with each tab made the spaces to its
+; stop: the parts between tabs are cut whole, OUT last first.
 (def %pg-expand
   (fn (self s i col out)
-    (match
-      ((int= i (str-byte-len s)) (bytes->str (%pg-rev out)))
-      ((int= (char->int (str-byte-ref s i)) 9)
-        ((fn (_ n) (self s (int+ i 1) (int+ col n) (%pg-onto (%pg-repeat-list 32 n) out)))
-         (int- 4 (int& col 3))))
-      (#t (self s (int+ i 1)
-                (match ((int= (int& (char->int (str-byte-ref s i)) 192) 128) col) (#t (int+ col 1)))
-                (pair (char->int (str-byte-ref s i)) out))))))
-(def %pg-repeat-list (fn (self x n) (match ((int< n 1) ()) (#t (pair x (self x (int+ n -1)))))))
+    ((fn (_ at)
+       (match ((eq? at ()) (%str-concat (%pg-rev (pair (str-byte-sub s i (int- (str-byte-len s) i)) out))))
+              (#t ((fn (_ c)
+                     (self s (int+ at 1) (int+ c (int- 4 (int& c 3)))
+                           (pair (%pg-repeat " " (int- 4 (int& c 3))) (pair (str-byte-sub s i (int- at i)) out))))
+                   (%pg-cols s i at col)))))
+     (str-find-byte s 9 i))))
+; Each line is cut where strchr finds its end, a call a line, and a line
+; with no tab is kept as it is: only one with a tab is walked a byte at a
+; time.
+(def %pg-text-line
+  (fn (_ l) (match ((eq? (str-find-byte l 9 0) ()) l) (#t (%pg-expand l 0 0 ())))))
 (def %pg-text-lines
   (fn (_ text)
-    ((fn (_ ls) (match ((match ((eq? ls ()) #f) (#t (str=? (first (%pg-rev ls)) "")))
-                         (%pg-rev (rest (%pg-rev ls))))
-                        (#t ls)))
-     (%pg-map (fn (_ l) (%pg-expand l 0 0 ())) (Str8 split "\n" text)))))
+    ((fn (go i out)
+       (%pg-tidy! 1)
+       ((fn (_ at)
+          (match ((eq? at ())
+                   (%pg-rev (match ((int= i (str-byte-len text)) out)
+                                   (#t (pair (%pg-text-line (str-byte-sub text i (int- (str-byte-len text) i))) out)))))
+                 (#t (go (int+ at 1) (pair (%pg-text-line (str-byte-sub text i (int- at i))) out)))))
+        (str-find-byte text 10 i)))
+     0 ())))
+
+; Text line S, N bytes, from byte I as page lines put on OUT, last first:
+; broken where it runs past WIDTH, each piece cut from S in place, so a
+; line many pages long is not copied a piece at a time.  A character is no
+; wider in columns than in bytes, so what is left at WIDTH bytes or fewer
+; fits and is not measured; a character wider than the page takes a line.
+(def %pg-hard-line
+  (fn (self s i n width out)
+    (match
+      ((int< width (int- n i))
+        ((fn (_ e)
+           (match ((int= e n) (pair (list (list (str-byte-sub s i (int- e i)) 0 ())) out))
+                  (#t (do (%pg-tidy! 1)
+                          (self s e n width (pair (list (list (str-byte-sub s i (int- e i)) 0 ())) out))))))
+         ((fn (_ e) (match ((int= e i) (int+ i (utf8-width s i))) (#t e))) (text-fit-to s i width n))))
+      ((int= i 0) (pair (list (list s 0 ())) out))
+      (#t (pair (list (list (str-byte-sub s i (int- n i)) 0 ())) out)))))
 
 ; Text lines as page lines, each broken where it runs past WIDTH; OUT last
 ; first.
@@ -275,15 +363,8 @@
   (fn (self ls width out)
     (match
       ((eq? ls ()) (%pg-rev out))
-      (#t ((fn (_ s)
-             ((fn (_ e)
-                (match
-                  ((int= e (str-byte-len s)) (self (rest ls) width (pair (list (list s 0 ())) out)))
-                  (#t (self (pair (str-byte-sub s e (int+ (str-byte-len s) (int- 0 e))) (rest ls)) width
-                            (pair (list (list (str-byte-sub s 0 e) 0 ())) out)))))
-              ((fn (_ e) (match ((match ((int= e 0) (int< 0 (str-byte-len s))) (#t #f)) (utf8-width s 0)) (#t e)))
-               (%pg-fit s 0 width))))
-           (first ls))))))
+      (#t (do (%pg-tidy! 1)
+              (self (rest ls) width (%pg-hard-line (first ls) 0 (str-byte-len (first ls)) width out)))))))
 
 ; --- blocks to lines -------------------------------------------------------
 ; LINES with FIRST's runs before the first and REST's before the others.
@@ -348,18 +429,18 @@
     (def padded (fn (self l n) (match ((int< n 1) ()) ((eq? l ()) (pair () (self l (int+ n -1)))) (#t (pair (first l) (self (rest l) (int+ n -1)))))))
     (def aligns (padded (%pg-3rd b) ncols))
     ; Each cell's tokens, the links filed in reading order.
-    (def rows ())
-    ((fn (go rs head)
-       (match ((eq? rs ()) ())
-              (#t (do ((fn (go2 cs out)
-                         (match ((eq? cs ()) (set! rows (pair (%pg-rev out) rows)))
-                                (#t (go2 (rest cs)
-                                         (pair (%pg-tokens (%pg-rev (%pg-pieces (first cs) (match (head %pg-strong) (#t 0)) () links ())) () ())
-                                               out)))))
-                       (padded (first rs) ncols) ())
-                      (go (rest rs) #f)))))
-     (%pg-4th b) header)
-    (set! rows (%pg-rev rows))
+    (def rows
+      ((fn (go rs head acc)
+         (match ((eq? rs ()) (%pg-rev acc))
+                (#t (go (rest rs) #f
+                        (pair ((fn (go2 cs out)
+                                 (match ((eq? cs ()) (%pg-rev out))
+                                        (#t (go2 (rest cs)
+                                                 (pair (%pg-tokens (%pg-rev (%pg-pieces (first cs) (match (head %pg-strong) (#t 0)) () links ())) () ())
+                                                       out)))))
+                               (padded (first rs) ncols) ())
+                              acc)))))
+       (%pg-4th b) header ()))
     (def naturals ((fn (go k) (match ((int= k ncols) ())
                                      (#t (pair ((fn (walk rs w) (match ((eq? rs ()) w) (#t (walk (rest rs) (%pg-max w (%pg-natural (%pg-nth k (first rs))))))))
                                                 rows 1)
@@ -438,9 +519,10 @@
   (fn (self blocks width depth tight links)
     ((fn (go bs out)
        (match ((eq? bs ()) (%pg-rev out))
-              (#t (go (rest bs)
-                      (%pg-onto (%pg-block (first bs) width depth links)
-                                (match ((match ((eq? out ()) #t) (#t tight)) out) (#t (pair () out))))))))
+              (#t ((fn (_ lines)
+                     (%pg-tidy! (%pg-len lines))
+                     (go (rest bs) (%pg-onto lines (match ((match ((eq? out ()) #t) (#t tight)) out) (#t (pair () out))))))
+                   (%pg-block (first bs) width depth links)))))
      blocks ())))
 
 ; --- pages -----------------------------------------------------------------
@@ -474,6 +556,7 @@
                                 (walk (rest runs) (int+ col w)))
                               (first runs) (text-width (first (first runs)))))))
                 (match ((%pg-linked? (%pg-at lv i)) (%pg-at lv i)) (#t ())) 0)
+               (%pg-tidy! 1)
                (go (int+ i 1))))
          (#t ())))
      0)
@@ -570,12 +653,14 @@
         (example "(do (import x/codec/markdown) (Page count (Page markdown (Markdown parse \"a\\n\\n- b\\n- c\") 20)))" "4")
         (example "(Page line-text (Page markdown (list (list 'paragraph (list \"Q: \" (list 'field 'text \"q\" \"hi\" #f () ()) \" \" (list 'field 'checkbox \"c\" \"on\" #t () ())))) 40) 0)" "\"Q: hi__________________ [X]\""))
       (def links (pair () 0))
+      (%pg-start!)
       (def lines (%pg-blocks blocks width 0 #f links))
       (%pg-make lines (%pg-rev (first links)) width))
     (method text (self (param text STRING "Plain text") (param width INTEGER "Columns"))
       (doc "Lay plain TEXT out WIDTH wide: its lines as they are, tabs to stops of four, a line wider than the page broken where it runs out."
         (returns VECTOR "The page")
         (example "(Page line-text (Page text \"abcdef\" 4) 1)" "\"ef\""))
+      (%pg-start!)
       (%pg-make (%pg-hard-lines (%pg-text-lines text) width ()) () width))
     (method count (self (param page VECTOR "A page"))
       (doc "PAGE's lines." (returns INTEGER "Lines")

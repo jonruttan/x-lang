@@ -151,7 +151,7 @@ extent can be counted.
 ---
     ('paragraph 'paragraph 'paragraph 'paragraph 'heading 'list)
 
-### a list inside an item is read as items of the one list
+### a list inside an item is read inside it: the item's blocks are the ones right of its marker
 
 ```x
 (do (import x/codec/pdf-write) (import x/codec/pdf-text)
@@ -160,7 +160,79 @@ extent can be counted.
                            (%ptl-item "next"))))))
 ```
 ---
-    (('list #f () #f ((('paragraph ("outer"))) (('paragraph ("inner"))) (('paragraph ("next"))))))
+    (('list #f () #t ((('paragraph ("outer")) ('list #f () #t ((('paragraph ("inner")))))) (('paragraph ("next"))))))
+
+## quotes, code and nesting
+
+### written and read back: a list in an item, a quote beside its bar, code with its indents and blank lines, and each inside the others
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %ptq-back (fn (_ blocks) ((fn (_ r) (PdfText parse (first r) (List ref 2 r))) (PdfWrite bytes blocks))))
+  (def %ptq-p (fn (_ t) (list (lit paragraph) (list t))))
+  (def %ptq-docs
+    (list
+      (list (%ptq-p "Before.")
+            (list (lit list) #f () #t (list (list (%ptq-p "one")) (list (%ptq-p "two") (list (lit list) #f () #t (list (list (%ptq-p "nested"))))) (list (%ptq-p "three"))))
+            (list (lit block-quote) (list (%ptq-p "A quote right after a list.") (%ptq-p "Its second paragraph.")))
+            (list (lit code-block) "" "(def f\n  (fn (_ x)\n    x))\n\n(f 1)\n")
+            (%ptq-p "After."))
+      (list (list (lit list) #f () #f (list (list (%ptq-p "item") (list (lit block-quote) (list (%ptq-p "quoted in an item")))) (list (%ptq-p "next")))))
+      (list (list (lit block-quote) (list (%ptq-p "a list in a quote:") (list (lit list) #t 1 #t (list (list (%ptq-p "first")) (list (%ptq-p "second")))))))
+      (list (list (lit block-quote) (list (list (lit list) #f () #t (list (list (%ptq-p "a quote that is a list")))))))
+      (list (list (lit block-quote) (list (%ptq-p "outer") (list (lit block-quote) (list (%ptq-p "inner"))) (%ptq-p "outer again"))))
+      (list (list (lit block-quote) (list (list (lit code-block) "" "x = 1\n") (list (lit thematic-break)))))
+      (list (list (lit list) #f () #f (list (list (%ptq-p "code:") (list (lit code-block) "" "a\n  b\n")) (list (%ptq-p "after")))))
+      (list (list (lit block-quote) (list (list (lit table) #t (list () ()) (list (list (list "h") (list "k")) (list (list "1") (list "2")))))))
+      (list (list (lit list) #f () #f (list (list (%ptq-p "loose")) (list (%ptq-p "with") (list (lit list) #f () #t (list (list (%ptq-p "tight one")) (list (%ptq-p "tight two")))))))
+            (%ptq-p "Done."))))
+  (List map (fn (_ d) ((fn (_ got) (match ((equal? got d) #t) (#t got))) (%ptq-back d))) %ptq-docs))
+```
+---
+    (#t #t #t #t #t #t #t #t #t)
+
+### a quote a page breaks is one quote
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %ptq-long (list (list (lit block-quote) (List map (fn (_ k) (list (lit paragraph) (list (Str8 append "Paragraph " (Str8 str k) ".")))) (List range 0 40)))))
+  ((fn (_ got) (list (equal? got %ptq-long) (List length got) (List length (List ref 1 (first got))))) (%ptq-back %ptq-long)))
+```
+---
+    (#t 1 40)
+
+### code is lines all in a fixed-width font, each indented by where it starts and a blank line for each line's step it lies apart; text beside a plumb rule is a quote
+
+```x
+(do (import x/codec/pdf) (import x/codec/pdf-text)
+  (def %ptq-fonts "/F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>/F3<</Type/Font/Subtype/Type1/BaseFont/Courier/Encoding/WinAnsiEncoding>>")
+  (def %ptq-code (%pts-page "BT /F3 10 Tf 72 700 Td (a) Tj 12 -12 Td (b) Tj -12 -24 Td (c) Tj ET" %ptq-fonts ()))
+  (def %ptq-bar (%pts-page "1 w 74 720 m 74 680 l S BT /F1 10 Tf 90 700 Td (quoted) Tj ET BT /F1 10 Tf 72 650 Td (plain) Tj ET" %ptq-fonts ()))
+  (list (PdfText parse %ptq-code (Str8 length %ptq-code)) (PdfText parse %ptq-bar (Str8 length %ptq-bar))))
+```
+---
+    ((('code-block "" "a\n  b\n\nc\n")) (('block-quote (('paragraph ("quoted")))) ('paragraph ("plain"))))
+
+### a code block's info string is the /Info of the /Code marked content its lines are in, written and read back; lines of two info strings are two blocks
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %pti-doc
+    (list (list (lit paragraph) (list "Code in a language, a blank line inside it:"))
+          (list (lit code-block) "x" "(def x 1)\n(def y 2)\n\n(x)\n")
+          (list (lit paragraph) (list "Code in none:"))
+          (list (lit code-block) "" "plain\n")
+          (list (lit paragraph) (list "Code in a quote:"))
+          (list (lit block-quote) (list (list (lit code-block) "sh {.cmd}" "echo hi\n")))
+          (list (lit paragraph) (list "Done."))))
+  (def %pti-page
+    (%pts-page "/Code<</Info(a)>>BDC BT /F3 10 Tf 72 700 Td (x) Tj ET EMC /Code<</Info(a)>>BDC BT /F3 10 Tf 72 688 Td (y) Tj ET EMC /Code<</Info(b)>>BDC BT /F3 10 Tf 72 676 Td (z) Tj ET EMC BT /F3 10 Tf 72 664 Td (w) Tj ET"
+               "/F3<</Type/Font/Subtype/Type1/BaseFont/Courier/Encoding/WinAnsiEncoding>>" ()))
+  (list ((fn (_ got) (match ((equal? got %pti-doc) #t) (#t got))) (%ptq-back %pti-doc))
+        (PdfText parse %pti-page (Str8 length %pti-page))))
+```
+---
+    (#t (('code-block "a" "x\ny\n") ('code-block "b" "z\n") ('code-block "" "w\n")))
 
 ## links
 
@@ -199,6 +271,27 @@ extent can be counted.
 ---
     ((("first" 5)) () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () () (("second" 5)))
 
+### a link's title is its annotation's /Contents and is read back, over a line's end too; a link with no title has no /Contents
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text) (import x/codec/pdf)
+  (def %ptt-words "word word word word word word word word word word word word word word word word word")
+  (def %ptt-doc
+    (list (list (lit paragraph) (list "A " (list (lit link) "https://x.test/" "The site" (list "titled")) " and " (list (lit link) "/u" () (list "plain")) "."))
+          (list (lit paragraph) (list "Then " (list (lit link) "/long" "Caf\xc3\xa9 \xe2\x80\x93 long" (list %ptt-words " " %ptt-words)) " end."))))
+  (def %ptt-r (PdfWrite bytes %ptt-doc))
+  (def %ptt-f (Pdf open (first %ptt-r) (List ref 2 %ptt-r)))
+  (def %ptt-links
+    (fn (_ blocks)
+      (List flat-map (fn (_ b) (List map (fn (_ x) (list (List ref 1 x) (List ref 2 x))) (List filter (fn (_ x) (match ((str? x) #f) (#t (eq? (first x) (lit link))))) (List ref 1 b))))
+                     blocks)))
+  (list (%ptt-links (PdfText parse (first %ptt-r) (List ref 2 %ptt-r)))
+        (List map (fn (_ a) ((fn (_ c) (match ((null? c) ()) (#t (Str8 sub 0 (List ref 2 c) (List ref 1 c))))) (Pdf lookup %ptt-f a "Contents")))
+                  (List take 2 (rest (Pdf lookup %ptt-f (first (Pdf pages %ptt-f)) "Annots"))))))
+```
+---
+    ((("https://x.test/" "The site") ("/u" ()) ("/long" "Café – long")) ("The site" ()))
+
 ### the file: a page's /Annots, each a Link with its rectangle over the text and its URI; a page with no link has none
 
 ```x
@@ -214,6 +307,98 @@ extent can be counted.
 ---
     (1 ('name "Link") ('array ('real "82.395") ('real "706.8") ('real "98.895") ('real "717.8")) "https://x.test/" #t)
 
+## tables
+
+### a table written is read back: its header, its columns' alignment, a cell's styles, a long cell's lines and a link in it; a thematic break
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %ptt-back (fn (_ blocks) ((fn (_ r) (PdfText parse (first r) (List ref 2 r))) (PdfWrite bytes blocks))))
+  (def %ptt-long (list "A cell long enough to be broken over the lines of its column, " (list (lit link) "https://example.com/" () (list "a link in it")) " and more words after the link to end it."))
+  (def %ptt-doc
+    (list (list (lit paragraph) (list "Before."))
+          (list (lit table) #t (list () (lit center) (lit right))
+                (list (list (list "Left") (list "Centre") (list "Right"))
+                      (list (list "a") (list "b") (list "c"))
+                      (list (list (list (lit emph) (list "d"))) (list (list (lit code) "e")) (list "10"))
+                      (list %ptt-long (list "f") (list "200"))))
+          (list (lit thematic-break))
+          (list (lit paragraph) (list "After."))))
+  (list (equal? (%ptt-back %ptt-doc) %ptt-doc) (%ptt-back %ptt-doc)))
+```
+---
+    (#t (('paragraph ("Before.")) ('table #t (() 'center 'right) ((("Left") ("Centre") ("Right")) (("a") ("b") ("c")) ((('emph ("d"))) (('code "e")) ("10")) (("A cell long enough to be broken over the lines of its column, " ('link "https://example.com/" () ("a link in it")) " and more words after the link to end it.") ("f") ("200")))) ('thematic-break) ('paragraph ("After."))))
+
+### a column's alignment from cells of near one width: centred cells half a point apart, numbers of one width set right under a wider header
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %ptt-close
+    (list (list (lit table) #t (list () (lit center) (lit right))
+                (list (list (list "Name") (list "Centre") (list "Total"))
+                      (list (list "a") (list "b") (list "10"))
+                      (list (list "c") (list (list (lit code) "e")) (list "20"))))))
+  (equal? (%ptt-back %ptt-close) %ptt-close))
+```
+---
+    #t
+
+### a table a page breaks is one table
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text) (import x/codec/document)
+  (def %ptt-tall (list (list (lit table) #t (list ()) (pair (list (list "n")) (List map (fn (_ k) (list (list (Str8 str k)))) (List range 0 49))))))
+  ((fn (_ back) (list (equal? back %ptt-tall) (List length (List ref 3 (first back))) (Document check back))) (%ptt-back %ptt-tall)))
+```
+---
+    (#t 50 ())
+
+### a grid of filled rules is a table, a first row not bold no header; a rule under text is not a break, a rule alone is
+
+```x
+(do (import x/codec/pdf-text)
+  (def %ptt-grid
+    (%pts-page (Str8 append "100 600 200 0.5 re 100 620 200 0.5 re 100 640 200 0.5 re f 100 600 0.5 40.5 re 200 600 0.5 40.5 re 300 600 0.5 40.5 re f "
+                            "BT /F1 10 Tf 105 625 Td (a) Tj 100 0 Td (b) Tj -100 -20 Td (c) Tj 100 0 Td (d) Tj ET "
+                            "BT /F1 10 Tf 72 500 Td (under) Tj ET 0.5 w 72 498 m 300 498 l S 72 400 m 400 400 l S")
+               %pts-plain ()))
+  (PdfText parse %ptt-grid (Str8 length %ptt-grid)))
+```
+---
+    (('table #f (() ()) ((("a") ("b")) (("c") ("d")))) ('paragraph ("under")) ('thematic-break))
+
+## pictures
+
+### a picture written is read back as an image of its /Alt, its destination not in the file: in a paragraph, an item of a tight list, a quote
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text) (import x/codec/bytes)
+  (def %ptp-jpeg (Bytes of-hex "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080008000801011100ffc40014000100000000000000000000000000000005ffc40014100100000000000000000000000000000000ffda0008010100003f003dffd9"))
+  (def %ptp-p (fn (_ t) (list (lit paragraph) (list t))))
+  (def %ptp-img (fn (_ alt) (list (lit paragraph) (list (list (lit image) "a.jpg" () alt)))))
+  (def %ptp-r (PdfWrite bytes (list (%ptp-p "before") (%ptp-img (list "a " (list (lit emph) (list "cat")))) (%ptp-p "after")
+                                    (list (lit list) #f () #t (list (list (%ptp-p "one")) (list (%ptp-img (list "pic"))) (list (%ptp-p "three"))))
+                                    (list (lit block-quote) (list (%ptp-img (list "quoted")))))
+                              () (list (pair "a.jpg" %ptp-jpeg))))
+  (PdfText parse (first %ptp-r) (List ref 2 %ptp-r)))
+```
+---
+    (('paragraph ("before")) ('paragraph (('image "" () ("a cat")))) ('paragraph ("after")) ('list #f () #t ((('paragraph ("one"))) (('paragraph (('image "" () ("pic"))))) (('paragraph ("three"))))) ('block-quote (('paragraph (('image "" () ("quoted")))))))
+
+### an image XObject painted is a picture where it stands, with the /Alt of the marked content around it, inline or named in /Properties
+
+```x
+(do (import x/codec/pdf-text)
+  (def %ptp-page
+    (%pts-page (Str8 append "BT /F1 10 Tf 72 700 Td (above) Tj ET q 100 0 0 50 72 620 cm /Im1 Do Q "
+                            "/Span/P1 BDC q 20 0 0 20 72 560 cm /Im1 Do Q EMC BT /F1 10 Tf 72 500 Td (below) Tj ET")
+               (Str8 append %pts-plain ">>/XObject<</Im1 5 0 R>>/Properties<</P1<</Alt(named)>>")
+               (list (%pts-stream "/Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8" "x"))))
+  (PdfText parse %ptp-page (Str8 length %ptp-page)))
+```
+---
+    (('paragraph ("above")) ('paragraph (('image "" () ()))) ('paragraph (('image "" () ("named")))) ('paragraph ("below")))
+
 ## title
 
 ### the /Info dictionary's /Title, trimmed
@@ -224,6 +409,16 @@ extent can be counted.
 ```
 ---
     "A  title"
+
+### a title written past ASCII is UTF-16 and is read back, a character WinAnsi lacks too
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %pti-titles (list "A (title)" "Caf\xc3\xa9 \xe2\x80\x93 \xe2\x80\x9cq\xe2\x80\x9d \xe2\x82\xac" "\xce\xb1\xce\xb2 \xf0\x9f\xa6\x89"))
+  (List map (fn (_ t) ((fn (_ r) (str=? (PdfText title (first r) (List ref 2 r)) t)) (PdfWrite bytes () t))) %pti-titles))
+```
+---
+    (#t #t #t)
 
 ## the tree
 

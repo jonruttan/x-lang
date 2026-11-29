@@ -141,6 +141,63 @@ word.
 ---
     ((31.0 "Ann") (28.0 "Cy"))
 
+### keys answers a table whose rows get finds by a column's value
+
+```x
+(import x/data/table)
+(import x/num/float/literal)
+(let ((t ((Table from '((name ("Ann" "Bo" "Ann")) (age (31.5 45.5 28.5)) (n (7.0 8.0 9.0)))) keys 'name)))
+  (list (t keys) ((Table from '((a (1.5)))) keys)
+        (t get "Bo") (t get "Ann") (t get "Cy") (t get 7) (t get ())
+        ((t keys "age") get 45.5) ((t keys 'age) get 45.0)
+        ((t keys 'n) get 8.0) ((t keys 'n) get 8.5) ((t keys 'n) get "x")))
+```
+---
+    ('name () ("Bo" 45.5 8.0) ("Ann" 31.5 7.0) () () () ("Bo" 45.5 8.0) () ("Bo" 45.5 8.0) () ())
+
+### a missing value is found by no get, and the rows past it are
+
+```x
+(import x/data/table)
+(import x/num/float/literal)
+(let ((t (Table from (list (list 'name (list "Ann" () "Cy")) (list 'age (list 31.5 () 28.5))))))
+  (list ((t keys 'name) get ()) ((t keys 'name) get "Cy") ((t keys 'age) get 28.5)))
+```
+---
+    (() ("Cy" 28.5) ("Cy" 28.5))
+
+### the tables made of a keyed table's rows and columns keep its keys
+
+```x
+(import x/data/table)
+(import x/num/float/literal)
+(let ((t ((Table from '((name ("Ann" "Bo" "Cy")) (age (31.5 45.5 28.5)) (city ("Ely" "Ayr" "Ely")))) keys 'name)))
+  (list ((t sort 'age) get "Cy")
+        ((t filter 'age (fn (_ a) (< 30.0 a))) get "Cy")
+        ((t filter 'age (fn (_ a) (< 30.0 a))) get "Bo")
+        ((t select '(age name)) get "Bo") ((t select '(age)) keys)
+        ((t put 'n '(1.5 2.5 3.5)) get "Bo")
+        ((t derive 'half '(age) (fn (_ a) (Float / a 2.0))) keys)
+        ((t remove 'city) keys) ((t remove 'name) keys)
+        ((t rename 'name 'who) keys) ((t rename 'age 'years) keys)
+        ((rest (first (t split 'city))) get "Cy")
+        ((t aggregate 'city (list (list 'n 'age (fn (_ c) (c sum))))) keys)
+        ((t join (Table from '((city ("Ely")) (pop (9.5)))) 'city) keys)))
+```
+---
+    (("Cy" 28.5 "Ely") () ("Bo" 45.5 "Ayr") (45.5 "Bo") () ("Bo" 45.5 "Ayr" 2.5) 'name 'name () 'who 'name ("Cy" 28.5 "Ely") () ())
+
+### keys refuses a name the table does not have, and get a table with no keys
+
+```x
+(import x/data/table)
+(let ((t (Table from '((name ("Ann"))))))
+  (list (guard (e (Err label e)) (t keys 'age))
+        (guard (e (Err label e)) (t get "Ann"))))
+```
+---
+    ('value 'value)
+
 ### select keeps the named columns, in the order named
 
 ```x
@@ -733,7 +790,7 @@ word.
   (list (t write 'csv) ((Table read 'csv (t write 'csv)) ->list) (Table formats)))
 ```
 ---
-    ("name,age\nAnn,31.0\nBo,45.5\n" (('name ("Ann" "Bo")) ('age (31.0 45.5))) ('csv))
+    ("name,age\nAnn,31.0\nBo,45.5\n" (('name ("Ann" "Bo")) ('age (31.0 45.5))) ('csv 'json))
 
 ### a missing value is an empty field, and a field is quoted where it must be
 
@@ -775,6 +832,52 @@ word.
 ```
 ---
     ("name,age\nida,7.0\nbo,\n" "a,b\n")
+
+
+### write answers json text, an array of columns, and read reads it back
+
+```x
+(import x/data/table)
+(import x/num/float/literal)
+(let ((text ((Table from '((name ("Ann" "Bo")) (age (31.5 45.0)))) write 'json)))
+  (list text ((Table read "json" text) ->list)))
+```
+---
+    ("[[\"name\",[\"Ann\",\"Bo\"]],[\"age\",[31.5,45.0]]]" (('name ("Ann" "Bo")) ('age (31.5 45.0))))
+
+### json writes a missing value as null and reads a null as missing
+
+```x
+(import x/data/table)
+(import x/num/float/literal)
+(let ((text ((Table from (list (list 'name (list "Ann" ())) (list 'age (list () 45.5)))) write 'json)))
+  (let ((back (Table read 'json text)))
+    (list text ((back column 'name) ->list) (((back column 'age) missing) ->list))))
+```
+---
+    ("[[\"name\",[\"Ann\",null]],[\"age\",[null,45.5]]]" ("Ann" ()) (1.0 0.0))
+
+### json reads an array of objects, a row each, its columns in the order of their names
+
+```x
+(import x/data/table)
+(let ((t (Table read 'json "[{\"name\":\"ida\",\"age\":7.5},{\"city\":\"Oslo\",\"name\":\"bo\"}]")))
+  (list (t names) ((t column 'name) ->list) ((t column 'city) ->list) (((t column 'age) missing) ->list)))
+```
+---
+    (('age 'city 'name) ("ida" "bo") (() "Oslo") (0.0 1.0))
+
+### json refuses text that is neither an array of columns nor one of objects
+
+```x
+(import x/data/table)
+(list (guard (e (Err label e)) (Table read 'json "{\"a\":[1.5]}"))
+      (guard (e (Err label e)) (Table read 'json "[[\"a\",2.5]]"))
+      ((Table read 'json "[]") names)
+      (Table formats))
+```
+---
+    ('value 'value () ('csv 'json))
 
 ### a format the table does not know, and one that is no name, are refused
 

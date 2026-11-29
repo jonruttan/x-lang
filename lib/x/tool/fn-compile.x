@@ -3,8 +3,9 @@
 ;
 ; (compile-fn! NAME F) rewrites the closure F into the function world of
 ; compile-asm (lib/x/tool/asm-compile.x) and installs the compiled version
-; into F itself through (Compiled in-place ...): every holder of F calls it,
-; and the interpreted version stays on the list as the reference.  A body
+; into F itself through (Compiled in-place-on-call ...): every holder of F
+; calls it, and the interpreted version stays on the list as the reference.
+; After a state image is loaded F compiles again at its first call.  A body
 ; the rewrite cannot carry is refused with its reason, and F stays
 ; interpreted.
 ;
@@ -12,7 +13,9 @@
 ;
 ;   integers   int+ int- int* int/ int% int& int| int^ int<< int>> on raw words,
 ;              boxed only where a value leaves the arithmetic; int< and int=
-;              as a branch in a test, #t or #f as a value; + - < > <= >= =
+;              as a branch in a test, #t or #f as a value; a door that hands
+;              an operand to its type's handler on raw words only when its
+;              operands are integers, and a call of the door otherwise; + - < > <= >= =
 ;              of two operands, bound at the root, on raw words when both
 ;              are integers and the sum or difference fits a word, and a
 ;              call of the operator otherwise
@@ -30,7 +33,14 @@
 ;              symbol->str, called the same way; a send (C SEL ...) to a class's
 ;              public static method, as a call of the method method-of
 ;              resolves, and to its own public static field, as a call of
-;              the class
+;              the class; a send (L SEL ...) to a local, SEL a name bound
+;              nowhere, as a call of L's value with the selector, which
+;              dispatches as it does interpreted; (L X ...), X a bound
+;              name, as a call with X's value when L holds a closure or a
+;              primitive, and as a send of the name X when it holds any
+;              other value, decided each time the call runs
+;              a call whose head is a form, ((H ...) ARG ...), as a call
+;              of a fresh local bound to the form's value
 ;
 ; A free name is read through its binding cell, found by the engine's lookup
 ; when F is compiled ((Env cell ...)): a later set! or def of the name is
@@ -86,7 +96,9 @@
 (def %fc-type-names
   (list (pair (lit pair?) (%fc-type-of (pair 1 2)))
         (pair (lit symbol?) (%fc-type-of (lit a)))
-        (pair (lit integer?) (%fc-type-of 0))))
+        (pair (lit integer?) (%fc-type-of 0))
+        (pair (lit closure) (%fc-type-of (fn (_) ())))
+        (pair (lit primitive) (%fc-type-of eq?))))
 
 ; The primitives a compiled body may call with values: every one the engine's
 ; ISA manifest files under a label other than spine.  A spine primitive is
@@ -486,6 +498,9 @@
       (fn (_ e) (if (eq? mode (lit raw)) (list (lit %unbox) e) e)))
     (match
       ((obj-same? v %fc-target) (value (%fc-call (lit %fc-self) args)))
+      ((and (null? %fc-door-mode) (%fc-dispatches? v args)) (%fc-door-tree (pair h args) mode))
+      ((and (eq? %fc-door-mode (lit slow)) (%fc-dispatches? v args))
+        (value (%fc-call (list (lit rest) (%fc-cell h)) args)))
       ((not (null? raw))
         (if (eq? mode (lit raw))
           (%fc-raw-op (rest raw) args)
@@ -570,6 +585,112 @@
           (%fc-call (list (lit rest) (%fc-cell h)) (list a b)))))
     (if (eq? mode (lit raw)) (list (lit %unbox) form) form)))
 
+; --- An integer door whose operand is not an integer ----------------------------
+;
+; Interpreted, int+ int- int* int/ int% int< and int= of two operands hand
+; them to the handler an operand's type registers for the operator (the
+; engine's x_type_op_try): (int- n 8), n a bigint, answers the bigint's
+; difference, which no instruction on n's raw word makes.  The bitwise doors
+; and int- of one operand never dispatch, and answer an integer whatever
+; they read.
+(def %fc-dispatch-doors (list int+ int- int* int/ int% int< int=))
+
+; How the rewrite carries a door that dispatches: () checks its operands
+; (%fc-door-tree), trusted carries it on raw words, and slow calls it.
+(def %fc-door-mode ())
+
+(def %fc-dispatches?
+  (fn (_ v args)
+    (and (pair? args) (pair? (rest args))
+         (List any? (fn (_ d) (obj-same? d v)) %fc-dispatch-doors))))
+
+; The door E applies, when E is (H ARG ...) with H a free name bound to one
+; of %fc-raw-ops, or nil.
+(def %fc-door-of
+  (fn (_ e)
+    (def cell
+      (if (and (pair? e) (symbol? (first e)) (not (eq? (first e) %fc-self))
+               (not (%fc-memq (first e) %fc-names)))
+        (Env cell %fc-env (first e))
+        ()))
+    (if (or (null? cell) (null? (%fc-assq (rest cell) %fc-raw-ops))) () (rest cell))))
+
+; The operands of the tree of doors under the door E, in the order they are
+; evaluated: each (OPERAND . CHECKED), CHECKED when a door that dispatches
+; takes it.  Under E an operation of the tree is one of %fc-raw-ops; a
+; comparison there is an operand.
+(def %fc-door-leaves
+  (fn (self ops checked)
+    (if (null? ops) ()
+      (%append
+        ((fn (_ v)
+           (if (null? v)
+             (list (pair (first ops) checked))
+             (self (rest (first ops)) (%fc-dispatches? v (rest (first ops))))))
+         (%fc-door-of (first ops)))
+        (self (rest ops) checked)))))
+
+; The operands OPS, each operand of the tree replaced, in order, by the
+; next of SUBS.
+(def %fc-door-subst
+  (fn (self ops subs)
+    (if (null? ops) ()
+      ((fn (_ e)
+         (pair e (self (rest ops) subs)))
+       (if (null? (%fc-door-of (first ops)))
+         ((fn (_ s) (%set-first! subs (rest (first subs))) s) (first (first subs)))
+         (pair (first (first ops)) (self (rest (first ops)) subs)))))))
+
+; E, a door that dispatches heading a tree of doors, in MODE.  Each operand
+; of the tree is bound to a local, in order, unless it is an integer or a
+; local that no later operand can write; then, when every operand a
+; dispatching door takes is an integer, the tree runs on raw words as
+; before, and otherwise each dispatching door is called with the values,
+; as the interpreter calls it.  A tree whose every such operand is an
+; integer literal is the raw tree alone.
+(def %fc-door-tree
+  (fn (_ e mode)
+    (def leaves (%fc-door-leaves (rest e) #t))
+    (def int-type (type-of 0))
+    (def hoists (pair () ()))
+    (def checks (pair () ()))
+    (def subs
+      ((fn (self l)
+         (if (null? l) ()
+           ((fn (_ leaf checked)
+              (def later-atoms (List all? (fn (_ x) (not (pair? (first x)))) (rest l)))
+              (def kept
+                (match
+                  ((eq? (type-of leaf) int-type) leaf)
+                  ((and (symbol? leaf) (not (eq? leaf %fc-self)) (%fc-memq leaf %fc-names) later-atoms)
+                    leaf)
+                  (#t
+                    ((fn (_ t)
+                       (%set-first! hoists (pair (list (lit def) t (%fc-value leaf)) (first hoists)))
+                       (set! %fc-names (pair t %fc-names))
+                       t)
+                     (%fc-fresh "%fc-t")))))
+              (when (and checked (not (eq? (type-of kept) int-type)))
+                (%set-first! checks (pair kept (first checks))))
+              (pair kept (self (rest l))))
+            (first (first l)) (rest (first l)))))
+       leaves))
+    (def tree (pair (first e) (%fc-door-subst (rest e) (pair subs ()))))
+    (def carried
+      (fn (_ m how)
+        (set! %fc-door-mode how)
+        ((fn (_ r) (set! %fc-door-mode ()) r) (%fc-expr tree m))))
+    (if (null? (first checks))
+      (carried mode (lit trusted))
+      ((fn (_ int)
+         (def tests (List map (fn (_ c) (list (lit %type-is?) c int)) (List reverse (first checks))))
+         (def slow (carried (lit value) (lit slow)))
+         (%fc-with (List reverse (first hoists))
+           (list (lit if) (if (null? (rest tests)) (first tests) (pair (lit and) tests))
+             (carried mode (lit trusted))
+             (if (eq? mode (lit raw)) (list (lit %unbox) slow) slow))))
+       (%fc-const (rest (%fc-assq (lit integer?) %fc-type-names)) (%fc-name "%y:integer?"))))))
+
 ; (C SEL ARG ...) with C a class: the class runs its public static method
 ; SEL as (M C ARG ...), so the send is that call, M resolved by method-of
 ; when F is compiled and C read from its binding.  A send to one of C's own
@@ -600,7 +721,43 @@
     (and (%fc-memq sel (class-static-fields c))
          (guard (_ #f) (do (eval (list c (list (lit lit) sel)) (Env root)) #t)))))
 
-; (H . ARGS) with H a symbol: what its name means decides the rewrite.
+; Is (H . ARGS), H a local, a send: its first operand a name bound nowhere
+; when F is compiled, neither a local nor in F's environment?  As a call of
+; a closure the form could only raise, the name being unbound; a value that
+; dispatches, an object or a class or a string, takes the name as its
+; selector.
+(def %fc-local-send?
+  (fn (_ args)
+    (and (pair? args) (symbol? (first args))
+         (not (eq? (first args) %fc-self))
+         (not (%fc-memq (first args) %fc-names))
+         (null? (Env cell %fc-env (first args))))))
+
+; Is (H . ARGS), H a local, a call whose first operand is a bound name: one
+; that is a call with the name's value when H holds a closure or a primitive,
+; and a send of the name itself when H holds anything else?
+(def %fc-local-either?
+  (fn (_ args) (and (pair? args) (symbol? (first args)))))
+
+; H's type name is a closure's or a primitive's: the test %fc-local-either?
+; asks for, answering a type-name handle or nil.
+(def %fc-called-with-values
+  (fn (_ h)
+    (def is
+      (fn (_ key)
+        (list (lit %type-is?) h
+              (%fc-const (rest (%fc-assq key %fc-type-names))
+                         (%fc-name "%y:" (symbol->str key))))))
+    (list (lit if) (is (lit closure)) (is (lit closure)) (is (lit primitive)))))
+
+; (H . ARGS) with H a symbol: what its name means decides the rewrite.  A
+; send to a local is a call of its value with the selector as a literal and
+; the operands as values: the value's own handler dispatches, as it does
+; interpreted, so a field, a private member, an inherited method and one
+; defined later are each found as before.  Where the first operand is a
+; bound name, what H holds when the call runs decides, as it does
+; interpreted: a closure or a primitive is called with the name's value, and
+; any other value is sent the name.
 (def %fc-named-call
   (fn (_ h args mode)
     (def m (%fc-meaning h))
@@ -608,6 +765,12 @@
       (fn (_ e) (if (eq? mode (lit raw)) (list (lit %unbox) e) e)))
     (match
       ((eq? (first m) (lit self)) (value (%fc-call (lit %fc-self) args)))
+      ((and (eq? (first m) (lit local)) (%fc-local-send? args))
+        (value (%fc-call h (pair (list (lit lit) (first args)) (rest args)))))
+      ((and (eq? (first m) (lit local)) (%fc-local-either? args))
+        (value (list (lit if) (%fc-called-with-values h)
+                 (%fc-call h args)
+                 (%fc-call h (pair (list (lit lit) (first args)) (rest args))))))
       ((eq? (first m) (lit local)) (value (%fc-call h args)))
       (#t (%fc-free-call h (rest m) args mode)))))
 
@@ -648,6 +811,18 @@
       (%fc-refuse "the head " (io-display-to-str h)
         " fetches no primitive the rewrite calls with values"))))
 
+; (H . ARGS) with H a form and not a name: H's value is bound to a fresh
+; local, and the call is then a call of that local, so what the value is
+; when the call runs decides how the operands are handed to it, as it does
+; interpreted (%fc-named-call).
+(def %fc-computed-call
+  (fn (_ h args mode)
+    (def t (%fc-fresh "%fc-h"))
+    (def held (%fc-value h))
+    (set! %fc-names (pair t %fc-names))
+    ((fn (_ c) (if (eq? mode (lit raw)) (list (lit %unbox) c) c))
+     (list (lit do) (list (lit def) t held) (%fc-named-call t args (lit value))))))
+
 ; E rewritten in MODE: value (an object), raw (a raw word) or test.
 (def %fc-expr
   (fn (_ e mode)
@@ -669,7 +844,7 @@
       ((pair? e)
         (if (symbol? (first e))
           (%fc-named-call (first e) (rest e) mode)
-          (%fc-refuse "a call whose head is not a name: " (io-display-to-str (first e)))))
+          (%fc-computed-call (first e) (rest e) mode)))
       ((eq? mode (lit raw))
         (if (eq? (type-of e) (type-of 0))
           e
@@ -1140,6 +1315,7 @@
     (set! %fc-env (Fn env f))
     (set! %fc-self (first ps))
     (set! %fc-count 0)
+    (set! %fc-door-mode ())
     (set! %fc-taken (%append ps (%fc-mentions (Fn body f))))
     (set! %fc-outlined ())
     (set! %fc-outer (%append ps (%fc-defs (Fn body f))))
@@ -1274,22 +1450,28 @@
 ; The routine, once this base's apply slot holds it; nil until then, and on an
 ; engine where a compiled function has no word to read.
 (def %fc-apply ())
+; The compile below runs library code, and with entries armed after a state
+; image load (Compiled arm!) that code can make an entry's first call, whose
+; compile arms the slot before this one has.  So the slot is read after the
+; compile: armed in the meantime, it holds the routine already, and this
+; call leaves it.
 (def %fc-arm-apply!
   (fn (_)
     (when (if (null? %fc-apply) (not (null? asm-fn-values)) #f)
       (def routine
         (asm-compile-cached %fc-apply-expr (list (pair (lit %values) asm-fn-values)) (lit (run integer))))
-      (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 2)
-        (Base slot (%base) (lit callable-apply)))
-      (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 4)
-        (Base slot (%base) (lit eval-tco-trampoline)))
-      (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 3)
-        (ptr->int (obj->ptr (Base cell (%base) (lit tco-expr)))))
-      (Base slot! (%base) (lit callable-apply) routine)
-      (Fn apply-values!
-        (fn (_ f)
-          (int= (ptr-ref-word (obj->ptr f) (%data-word-off 1)) (ptr->int (obj->ptr asm-fn-values)))))
-      (set! %fc-apply routine))))
+      (when (null? %fc-apply)
+        (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 2)
+          (Base slot (%base) (lit callable-apply)))
+        (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 4)
+          (Base slot (%base) (lit eval-tco-trampoline)))
+        (ptr-set-word! (obj->ptr asm-fn-values) (%data-word-off 3)
+          (ptr->int (obj->ptr (Base cell (%base) (lit tco-expr)))))
+        (Base slot! (%base) (lit callable-apply) routine)
+        (Fn apply-values!
+          (fn (_ f)
+            (int= (ptr-ref-word (obj->ptr f) (%data-word-off 1)) (ptr->int (obj->ptr asm-fn-values)))))
+        (set! %fc-apply routine)))))
 
 ; The engine's routine back in the slot.  The writer of a state image runs
 ; this in the child it images, after which nothing there is marked: every
@@ -1316,8 +1498,12 @@
       (ptr-set-word! (obj->ptr v) (%data-word-off 1) (ptr->int (obj->ptr asm-fn-values))))
     v))
 
-(def compile-fn!
-  (fn (_ name f)
+; F compiled, its entry made by PLACE: Compiled's in-place-on-call, which
+; compiles it again at its first call after a state image load, or its
+; in-place, which compiles it as the image loads.  The closures outlined
+; from F's body are called inside F's calls, and are placed as F is.
+(def %fc-compile
+  (fn (_ name f place)
     ; Anything but a closure raises before an entry is made: an entry
     ; installs a version into F's own words, which would overwrite a value
     ; that is not a function.
@@ -1333,25 +1519,30 @@
     (def outlined (if (first made) %fc-outlined ()))
     (set! %fc-outlined ())
     (set! %fc-compiled (pair f %fc-compiled))
-    ; What the first compile found, for the compiles after it: an entry is
-    ; compiled again after every state image load.
+    ; What the first compile found, for the compiles after it: after every
+    ; state image load an entry compiles again, where PLACE says.
     (def kept (pair () ()))
     (def entry
-      (Compiled in-place name f
+      (place name f
         (fn (_)
           (if (first made)
             (do (%fc-arm-apply!)
                 (%fc-mark! (asm-compile-kept kept (first (rest made)) (rest (rest made)) (lit function))))
             (Err raise (lit value) (rest made) ())))))
-    (List map (fn (_ o) (compile-fn! (first o) (rest o))) outlined)
+    (List map (fn (_ o) (%fc-compile (first o) (rest o) place)) outlined)
     entry))
+
+(def %fc-on-call (fn (_ name f compile) (Compiled in-place-on-call name f compile)))
+(def %fc-on-load (fn (_ name f compile) (Compiled in-place name f compile)))
+
+(def compile-fn! (fn (_ name f) (%fc-compile name f %fc-on-call)))
 
 (doc compile-fn!
   (param name SYMBOL "What the list of compiled functions calls it")
   (param f ANY "A closure made by fn")
   (returns Compiled "The entry: (entry state) is compiled, or failed with (entry reason)")
   (sample "((compile-fn! 'fib fib) state)" "compiled, and every holder of fib now calls the compiled version")
-  "Compile the closure F where it stands: every holder of F calls the compiled version from here on, and the interpreted version stays on the Compiled list as the reference. Integer doors, obj-ref, obj-set!, first, rest, pair, eq?, null?, pair?, symbol?, not, if, when, unless, match, do, and, or, def, set! and let compile in place, and a named let as the fn literal it stands for, ((fn (name ...) body ...) init ...); a (guard (name handler) body) is outlined into two closures, run by the engine's guard and compiled in turn. A fn literal is outlined and handed the locals of F it reads as values: one called where it is written, ((fn (self ...) ...) arg ...), with self only at the head of a call, becomes a closure taking those locals as parameters, compiled in turn; one that reads no local is made once and compiled in turn; any other answers a closure holding the values whose one call is of its body compiled in turn, so its self-calls stay compiled; one whose locals F writes after it, or whose body sets one, is refused. A call of any other closure, of a C primitive the engine's ISA manifest does not label spine, by name or fetched where it is called as ((prim-ref (lit group) (lit name)) ...), or of display, error or symbol->str passes it values, and a send (C sel ...) to a class's public static method calls the method method-of resolves when F is compiled, and one to its own public static field calls the class to read or write it. A rest parameter, (fn (self a . more) ...), is bound to the list of the arguments after a's, and such a function's self-call is a call and not a jump. Applied, by apply or by the engine as a type's handler is, the compiled F takes the values it is handed as a closure does: the first compile puts a routine in this base's callable-apply slot (Base slot!) that tells it so, and a state image is written with the engine's routine back in the slot. A body with a form the rewrite cannot carry leaves F interpreted, with the reason on the entry; anything but a closure raises a type error and makes no entry.")
+  "Compile the closure F where it stands: every holder of F calls the compiled version from here on, and the interpreted version stays on the Compiled list as the reference. Integer doors, obj-ref, obj-set!, first, rest, pair, eq?, null?, pair?, symbol?, not, if, when, unless, match, do, and, or, def, set! and let compile in place, and a named let as the fn literal it stands for, ((fn (name ...) body ...) init ...); a (guard (name handler) body) is outlined into two closures, run by the engine's guard and compiled in turn. A fn literal is outlined and handed the locals of F it reads as values: one called where it is written, ((fn (self ...) ...) arg ...), with self only at the head of a call, becomes a closure taking those locals as parameters, compiled in turn; one that reads no local is made once and compiled in turn; any other answers a closure holding the values whose one call is of its body compiled in turn, so its self-calls stay compiled; one whose locals F writes after it, or whose body sets one, is refused. A call of any other closure, of a C primitive the engine's ISA manifest does not label spine, by name or fetched where it is called as ((prim-ref (lit group) (lit name)) ...), or of display, error or symbol->str passes it values, and a send (C sel ...) to a class's public static method calls the method method-of resolves when F is compiled, and one to its own public static field calls the class to read or write it; a send (l sel ...) to a local, sel a name bound nowhere when F is compiled, calls the local's value with the selector, and the value dispatches as it does interpreted; where the first operand of a call of a local is a bound name, (l x ...), what l holds each time the call runs decides, a closure or a primitive being called with x's value and any other value being sent the name x. A call whose head is a form, ((h ...) arg ...), is a call of a local bound to the form's value, decided the same way. A rest parameter, (fn (self a . more) ...), is bound to the list of the arguments after a's, and such a function's self-call is a call and not a jump. Applied, by apply or by the engine as a type's handler is, the compiled F takes the values it is handed as a closure does: the first compile puts a routine in this base's callable-apply slot (Base slot!) that tells it so, and a state image is written with the engine's routine back in the slot. A body with a form the rewrite cannot carry leaves F interpreted, with the reason on the entry; anything but a closure raises a type error and makes no entry.")
 
 ; The library's own hot loops, compiled wherever the compiler loads: the
 ; tower dialects import this module at boot, and a program on helium that
@@ -1394,11 +1585,30 @@
     (and (not (null? env)) (not (obj-same? env (Env root)))
          (List includes? (lit image-compiled) (Env names env)))))
 
+; The root's hot closures, which no module mark reaches: the boot files
+; that define them load into the root.  The compiler calls each of them
+; itself, so each compiles as a state image loads and not at its first
+; call, which could come from inside a compile: a first call of %tab-find!
+; is a lookup whose table the compile's own sends reorder under it, and after
+; a first call of %rev-onto through List reverse the next new crashed.
+(def %fc-root-hot (list (lit str=?) (lit %rev-onto) (lit %fold-go) (lit %tab-find!)))
+(def %fc-compile-root-hot!
+  (fn (_)
+    (List fold
+      (fn (_ acc name)
+        (def v (eval name (Env root)))
+        (if (and (eq? (Fn label v) (lit fn))
+                 (not (List any? (fn (_ c) (obj-same? c v)) %fc-compiled)))
+          (pair (%fc-compile name v %fc-on-load) acc)
+          acc))
+      () %fc-root-hot)))
+
 ; x collects only when asked, and a compile leaves hundreds of thousands
 ; of objects behind it: a module's compiles are collected before the next
 ; module's begin.
 (def compile-root!
   (fn (_ dir)
+    (def hot (%fc-compile-root-hot!))
     (List fold
       (fn (_ acc name)
         (if (or (Str8 starts? dir (%module-resolve name)) (%fc-marked? name))
@@ -1406,13 +1616,13 @@
               (Heap collect)
               (%append made acc))
           acc))
-      () (List filter (fn (_ m) (Module loaded? m)) (Module names)))))
+      hot (List filter (fn (_ m) (Module loaded? m)) (Module names)))))
 
 (doc compile-root!
   (param dir STRING "An import root, as import-path! was given it")
   (returns LIST "A Compiled entry for each closure compiled or refused")
   (sample "(compile-root! \"bundles/doc/lib\")" "the closures of every module the bundle's root holds, compiled")
-  "Compile, by compile-module!, every loaded module whose file the import roots resolve under DIR: a bundle's own modules, when DIR is its root, the lib/ directory under it. Every other loaded module whose top level says (def image-compiled #t) is compiled too: a library the bundle imports and spends its time in, such as x/type/regex. A bundle whose bundle.xon says (image compiled) has this run on its root before its state image is written, so the image carries its closures compiled.")
+  "Compile, by compile-module!, every loaded module whose file the import roots resolve under DIR: a bundle's own modules, when DIR is its root, the lib/ directory under it. Every other loaded module whose top level says (def image-compiled #t) is compiled too: a library the bundle imports and spends its time in, such as x/type/regex. So are the root's hot closures, which the boot files define in the root where no module mark reaches: str=?, %rev-onto, %fold-go and the class table's lookup %tab-find!. The compiler calls these itself, so after a state image loads they compile as it loads, not at their first call. A bundle whose bundle.xon says (image compiled) has this run on its root before its state image is written, so the image carries its closures compiled.")
 
 (doc (provide x/tool/fn-compile compile-fn! compile-module! compile-root!)
   (sample "(import x/tool/fn-compile compile-fn!) (compile-fn! 'fib fib)" "fib compiled where it stands, its interpreted version kept on the Compiled list")

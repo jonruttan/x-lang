@@ -578,6 +578,7 @@
     (do (set! %libm ())
         (set! %out ())
         (set! %text-base ())
+        (set! %text-handlers ())
         ((fn (self l)
            (if (null? l) ()
              (do (self (rest l))
@@ -697,27 +698,29 @@
 (def %text-number-read (fn (_ . args) (lit number)))
 (def %text-other-read (fn (_ . args) (lit other)))
 
-; The handler lists are bound here: a list held only by the tokenizer base
-; is not held by this heap.
-(def %text-blank-handlers (list (pair (lit analyse) %text-blank-entry)))
-(def %text-float-handlers
-  (list (pair (lit analyse) %text-float-entry) (pair (lit read) %text-number-read)))
-(def %text-integer-handlers
-  (list (pair (lit analyse) %text-integer-entry) (pair (lit read) %text-number-read)))
-(def %text-other-handlers
-  (list (pair (lit analyse) %text-other-entry) (pair (lit read) %text-other-read)))
-
 ; The base is made on the first conversion from text.  No state image can
-; carry it, so the transient thunk below drops it and the next conversion
-; makes it again.
+; carry it, so the transient thunk above drops it and the next conversion
+; makes it again.  Its handler lists are made with it, from the entries as
+; they are bound then, so a base made after the tower compiles them holds
+; the compiled ones; and they are bound here, since a list held only by the
+; tokenizer base is not held by this heap.  The thunk drops them too: the
+; image writer switches each compiled entry's binding to its interpreted
+; twin, and a list made before that still holds the native one.
 (def %text-base ())
+(def %text-handlers ())
 (def %text-base!
   (fn (_)
-    (do (set! %text-base (Base raw-of (Base make-tok)))
-        (Base make-type %text-base "BLANK" %text-blank-handlers)
-        (Base make-type %text-base "FLOAT" %text-float-handlers)
-        (Base make-type %text-base "INTEGER" %text-integer-handlers)
-        (Base make-type %text-base "OTHER" %text-other-handlers)
+    (do (set! %text-handlers
+          (list
+            (list (pair (lit analyse) %text-blank-entry))
+            (list (pair (lit analyse) %text-float-entry) (pair (lit read) %text-number-read))
+            (list (pair (lit analyse) %text-integer-entry) (pair (lit read) %text-number-read))
+            (list (pair (lit analyse) %text-other-entry) (pair (lit read) %text-other-read))))
+        (set! %text-base (Base raw-of (Base make-tok)))
+        (Base make-type %text-base "BLANK" (first %text-handlers))
+        (Base make-type %text-base "FLOAT" (first (rest %text-handlers)))
+        (Base make-type %text-base "INTEGER" (first (rest (rest %text-handlers))))
+        (Base make-type %text-base "OTHER" (first (rest (rest (rest %text-handlers)))))
         %text-base)))
 
 (def %read-number

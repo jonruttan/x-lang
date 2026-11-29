@@ -810,11 +810,13 @@
         (returns LIST "(BUF N): a region and how many bytes of it")
         (example "(do (import x/codec/deflate) (let ((z (Inflate stream)) (c (Deflate raw \"hello\"))) (do (Inflate feed z (first c) 0 (first (rest c))) (Inflate feed z \"tail\" 0 4) (let ((r (Inflate rest z))) (Str8 sub 0 (first (rest r)) (first r))))))" "\"tail\""))
       (list (obj-ref z %ZIN) (obj-ref z %ZINCNT)))
-    (method adler32 (self (param s STRING "Bytes") (param n INTEGER "How many of them"))
-      (doc "The Adler-32 checksum (RFC 1950) of the first n bytes of s."
+    (method adler32 (self (param s STRING "Bytes") (param n INTEGER "How many of them")
+                          . (param start INTEGER "Where they start in s; default 0"))
+      (doc "The Adler-32 checksum (RFC 1950) of n bytes of s, from its first or from start."
         (returns INTEGER "The checksum")
-        (example "(Inflate adler32 \"Wikipedia\" 9)" "300286872"))
-      ((rest (%engine-for n)) (str->ptr s) n))
+        (example "(Inflate adler32 \"Wikipedia\" 9)" "300286872")
+        (example "(Inflate adler32 \"xxWikipedia\" 9 2)" "300286872"))
+      ((rest (%engine-for n)) (if (null? start) (str->ptr s) (%at (str->ptr s) (first start))) n))
     (method jit! (self)
       (doc "Build and adopt the compiled codes loop and Adler-32 (JIT; ARM64 and x86-64 backends) now, if they decode and sum the check streams exactly as the pure-x ones do. Idempotent. Answers #t when the engine is active, #f when unavailable -- the pure-x decoder carries on, with the same output. raw and zlib build it on their own for an input of 4KB or more."
         (returns BOOL "#t when the compiled engine is active")

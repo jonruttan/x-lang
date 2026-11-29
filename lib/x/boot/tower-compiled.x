@@ -198,6 +198,66 @@
     (list (pair (lit float-first-frac) (%tower-state %float-env (lit float-first-frac))))
     (%tower-state %float-env (lit float-int-digits))
     %float-env)
+; The states of the base float.x reads text on (%read-number): a blank
+; run, an integer's digits, and a run of anything else.  Each runs once a
+; character, as the float states do, beside them on every byte of a text
+; converted to a float.  The entry tests run once a token for each type, and
+; the base takes them as they are bound when it is made, on the first
+; conversion.  The sign states stay interpreted, as float-neg-int does below.
+(%tower-jit-global! %text-blank #t
+    (lit (fn (me buffer score chr)
+      (if (or (= chr 32) (and (>= chr 9) (<= chr 13)))
+        me
+        (%seq (%buffer-unread buffer) (%score-set score -1 buffer)))))
+    ()
+    (%tower-state %float-env (lit %text-blank))
+    %float-env)
+(%tower-jit-global! %text-digits #t
+    (lit (fn (me buffer score chr)
+      (if (and (>= chr 48) (<= chr 57))
+        me
+        (%seq (%buffer-unread buffer) (%score-set score 1 buffer)))))
+    ()
+    (%tower-state %float-env (lit %text-digits))
+    %float-env)
+(%tower-jit-global! %text-other #t
+    (lit (fn (me buffer score chr)
+      (if (or (= chr 32) (and (>= chr 9) (<= chr 13)))
+        (%seq (%buffer-unread buffer) (%score-set score 1 buffer))
+        me)))
+    ()
+    (%tower-state %float-env (lit %text-other))
+    %float-env)
+(%tower-jit-global! %text-blank-entry #f
+    (lit (fn (_ buffer score chr)
+      (if (or (= chr 32) (and (>= chr 9) (<= chr 13))) %text-blank ())))
+    (list (pair (lit %text-blank) (%tower-state %float-env (lit %text-blank))))
+    (%tower-state %float-env (lit %text-blank-entry))
+    %float-env)
+(%tower-jit-global! %text-float-entry #f
+    (lit (fn (_ buffer score chr)
+      (if (< chr 48)
+        (if (= chr 45) float-neg-int ())
+        (if (< chr 58) float-int-digits ()))))
+    (list (pair (lit float-neg-int) (%tower-state %float-env (lit float-neg-int)))
+          (pair (lit float-int-digits) (%tower-state %float-env (lit float-int-digits))))
+    (%tower-state %float-env (lit %text-float-entry))
+    %float-env)
+(%tower-jit-global! %text-integer-entry #f
+    (lit (fn (_ buffer score chr)
+      (if (< chr 48)
+        (if (or (= chr 45) (= chr 43)) %text-sign ())
+        (if (< chr 58) %text-digits ()))))
+    (list (pair (lit %text-sign) (%tower-state %float-env (lit %text-sign)))
+          (pair (lit %text-digits) (%tower-state %float-env (lit %text-digits))))
+    (%tower-state %float-env (lit %text-integer-entry))
+    %float-env)
+(%tower-jit-global! %text-other-entry #f
+    (lit (fn (_ buffer score chr)
+      (if (or (= chr 32) (and (>= chr 9) (<= chr 13))) () %text-other)))
+    (list (pair (lit %text-other) (%tower-state %float-env (lit %text-other))))
+    (%tower-state %float-env (lit %text-other-entry))
+    %float-env)
 ; float-neg-int -- the SIGN state -- is deliberately NOT compiled.
 ;
 ; #49 was "a compiled analyser captured something nothing rooted, a later

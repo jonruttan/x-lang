@@ -145,6 +145,15 @@ The deadline is moved into the past rather than waited out.
 ---
     (() ())
 
+### a page served over https opens its socket as wss, so a browser does not block it
+
+```x
+(do (import x/sys/web)
+  (not (null? (Str8 index-of "(location.protocol=='https:'?'wss://':'ws://')+location.host" (Web %page)))))
+```
+---
+    #t
+
 ## the WebSocket
 
 ### the page's socket is told the window's state, its keys come back as events, and a frame goes to it

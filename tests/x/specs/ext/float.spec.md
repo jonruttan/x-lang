@@ -1122,3 +1122,35 @@ reach it.
 ```
 ---
     (#t #t #t)
+
+## a state image after a float read from text
+
+The first conversion from text makes the text base and its handler lists,
+which hold the tower's compiled entry tests.  The image writer switches each
+compiled entry's binding to its interpreted twin, but a list made before that
+still holds the native one, which no image can name; the transient thunk
+drops the lists with the base, and the next conversion makes both again.
+
+### an image of xenon that read a float at load writes
+
+The library (tests/x/fixtures/floatimg/image.x) loads xenon and reads a float
+from text.  The writer runs in a child, with an asm cache of its own, and the
+child prints its answer as one line.
+
+```x
+(do
+  (import x/sys/posix)
+  (def %fli-child (Sys fork))
+  (when (= %fli-child 0)
+    (Sys exec "/bin/sh"
+      (list "-c"
+        (Str append
+          "d=$(mktemp -d) && X_ASM_CACHE_DIR=$d/cache sh tools/dev/image-build.sh"
+          " tests/x/fixtures/floatimg/image.x $d/out > /dev/null 2>&1;"
+          " l=$d/out/image.x.log; echo $(grep '^12' $l) $(grep -o 'unnameable: [0-9]*' $l)"
+          " $(test -s $d/out/image.x.ximg && echo written); rm -rf \"$d\""))))
+  (Sys wait %fli-child)
+  ())
+```
+---
+    12.375 unnameable: 0 written

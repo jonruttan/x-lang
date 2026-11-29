@@ -107,6 +107,40 @@ the rewrite cannot carry leaves F interpreted, with the reason on the entry.
 ---
     (#t ('lt 7 3 #f #t))
 
+### an integer door hands an operand that is not an integer to its type, as the interpreter does
+
+int+ int- int* int/ int% int< and int= of two operands call the handler an
+operand's type registers, so a bigint operand answers a bigint.  bigint.x's
+own mixed paths end that way, (int- acc x) with acc a bigint.
+
+```x
+(import x/num/bigint)
+(import x/core/doors int/ int<<)
+(def %fc-big-env (Module env (lit x/num/bigint)))
+; The largest integer a word holds, and one past it, a bigint, on any word.
+(def %fc-int-max (int- (int<< 1 (int- (int* 8 %word-size) 1)) 1))
+(def %fc-big (+ %fc-int-max 1))
+(def %fc-big-before (list (- %fc-big 8) (+ %fc-big 8) (* %fc-big 3)))
+(compile-fn! (lit %big-sub2) (eval (lit %big-sub2) %fc-big-env))
+(compile-fn! (lit %big-add2) (eval (lit %big-add2) %fc-big-env))
+(compile-fn! (lit %big-mul2) (eval (lit %big-mul2) %fc-big-env))
+(def %fc-doors
+  (fn (_ a b)
+    (list (int+ (int* a 2) (int- b 1)) (int< a b) (int= a a) (if (int< b a) (lit yes) (lit no)))))
+(def %fc-doors-all (fn (_) (list (%fc-doors 3 10) (%fc-doors %fc-big 5) (%fc-doors 7 %fc-big))))
+(def %fc-doors-before (%fc-doors-all))
+(def %fc-e (compile-fn! (lit %fc-doors) %fc-doors))
+(write (list (%fc-e state)
+             (equal? %fc-big-before (list (- %fc-big 8) (+ %fc-big 8) (* %fc-big 3)))
+             (= (- %fc-big 8) (int- %fc-int-max 7))
+             (= (/ (- %fc-big 8) 10) (int/ (int- %fc-int-max 7) 10))
+             (equal? %fc-doors-before (%fc-doors-all))
+             (= (first (%fc-doors %fc-big 5)) (+ (+ %fc-big %fc-big) 4))
+             (rest (%fc-doors %fc-big 5))))
+```
+---
+    ('compiled #t #t #t #t #t (#f #t 'yes))
+
 ### + - < > <= >= = on two integers answer as the interpreter does
 
 Bound at the root, each of these runs on the operands' raw words when both
@@ -255,7 +289,10 @@ are integers and the result fits a word, and calls the operator otherwise.
 ---
     ('compiled #t ("tag" #t))
 
-### a fetched head the ISA labels spine, or one that is not the engine's prim-ref, is refused
+### a fetched head the ISA labels spine, or one that fetches nothing, is refused
+
+A parameter named prim-ref is a local as any other: its call is the head of
+a call, and compiles as one.
 
 ```x
 (def %fc-ph-spine (fn (_ x) ((prim-ref (lit base) (lit eval)) x)))
@@ -263,9 +300,10 @@ are integers and the result fits a word, and calls the operator otherwise.
 (def %fc-ph-none (fn (_ x) ((prim-ref (lit type) (lit %fc-no-such)) x)))
 (write (List map (fn (_ f) ((compile-fn! (lit f) f) state))
          (list %fc-ph-spine %fc-ph-local %fc-ph-none)))
+(write (%fc-ph-local (fn (_ group name) first) (list 4 5)))
 ```
 ---
-    ('failed 'failed 'failed)
+    ('failed 'compiled 'failed)4
 
 ### a call with values is made the same from a caller that binds lit
 
@@ -351,6 +389,101 @@ the root, changes nothing.
 ```
 ---
     ('compiled 'compiled 8 42 40 'failed)
+
+
+### a send to a local dispatches as it does interpreted
+
+A field read and write, a method, and a subclass's override of it, each
+through the same compiled closure.
+
+```x
+(def-class FcBox ()
+  (fc-side 2)
+  (method fc-area (self) (int* (self fc-side) (self fc-side)))
+  (method fc-scaled (self k) (int* k (self fc-area))))
+(def-class FcSlab (extends FcBox)
+  (method fc-area (self) (int* 10 (self fc-side))))
+(def %fc-ls (fn (_ b k) (b fc-side (int+ (b fc-side) 1)) (list (b fc-side) (b fc-area) (b fc-scaled (int+ k 1)))))
+(def %fc-ls-all (fn (_) (list (%fc-ls (FcBox new) 1) (%fc-ls (FcSlab new) 1))))
+(def %fc-ls-before (%fc-ls-all))
+(def %fc-e (compile-fn! (lit %fc-ls) %fc-ls))
+(write (list (%fc-e state) (equal? %fc-ls-before (%fc-ls-all)) (%fc-ls-all)))
+```
+---
+    ('compiled #t ((3 9 18) (3 30 60)))
+
+### a send to a local that is a string or a class, and one that misses, answer as interpreted
+
+```x
+(def-class FcShelf ()
+  (static (method fc-count (self l) (List length l)))
+  (private (method fc-hidden (self) 1)))
+(def %fc-lv (fn (_ v) (v fc-count (list 1 2 3))))
+(def %fc-lp (fn (_ v) (v fc-hidden)))
+(def %fc-lv-all
+  (fn (_)
+    (list (%fc-lv FcShelf)
+          (guard (e (Err text e)) (%fc-lv "abc"))
+          (guard (e (Err text e)) (%fc-lp (FcShelf new))))))
+(def %fc-lv-before (%fc-lv-all))
+(def %fc-states (list ((compile-fn! (lit %fc-lv) %fc-lv) state) ((compile-fn! (lit %fc-lp) %fc-lp) state)))
+(write (list %fc-states (equal? %fc-lv-before (%fc-lv-all)) (first (%fc-lv-all))))
+```
+---
+    (('compiled 'compiled) #t 3)
+
+
+### a call of a local whose first operand is a bound name is decided by what the local holds
+
+```x
+(import x/type/gen)
+(def-class FcTray ()
+  (first 4)
+  (fc-depth 6))
+(def %fc-le (fn (_ g) (g first)))
+(def %fc-ll (fn (_ g fc-depth) (g fc-depth)))
+(def %fc-le-all
+  (fn (_)
+    (list (%fc-le (Gen range 5 9)) (%fc-le (FcTray new)) (eq? (%fc-le (fn (_ x) x)) first)
+          (%fc-le (fn (_ f) (f (list 7 8))))
+          (%fc-ll (FcTray new) 0) (%fc-ll (fn (_ x) (int+ x 1)) 0) (%fc-ll first (list 9))
+          (guard (e (Err text e)) (%fc-le "abc")))))
+(def %fc-le-before (%fc-le-all))
+(def %fc-e1 (compile-fn! (lit %fc-le) %fc-le))
+(def %fc-e2 (compile-fn! (lit %fc-ll) %fc-ll))
+(write (list (list (%fc-e1 state) (%fc-e2 state)) (equal? %fc-le-before (%fc-le-all)) (%fc-le-all)))
+```
+---
+    (('compiled 'compiled) #t (5 4 #t 7 6 1 9 "object: no such method first"))
+
+
+### a call whose head is a form is a call of the form's value
+
+```x
+(def-class FcRack ()
+  (fc-slots 3)
+  (first 8)
+  (method fc-adder (self k) (fn (_ n) (int+ n k)))
+  (method fc-me (self) self))
+(def %fc-ch (fn (_ fs x) ((first fs) x)))
+(def %fc-cr (fn (_ fs x) (int+ 1 ((first fs) x))))
+(def %fc-cm (fn (_ r x) ((r fc-adder 10) x)))
+(def %fc-cs (fn (_ r) (list ((r fc-me) fc-slots) ((r fc-me) first) ((first (list r)) fc-slots))))
+(def %fc-ct (fn (_ p) ((first p))))
+(def %fc-ch-all
+  (fn (_)
+    (def r (FcRack new))
+    (list (%fc-ch (list (fn (_ y) (int+ y 1))) 2) (%fc-ch (list first) (list 5 6))
+          (%fc-cr (list (fn (_ y) (int* y 2))) 4) (%fc-cm r 5) (%fc-cs r)
+          (%fc-ct (list (fn (_) 9)))
+          (guard (e (Err text e)) (%fc-cs "abc")))))
+(def %fc-ch-before (%fc-ch-all))
+(def %fc-states
+  (List map (fn (_ f) ((compile-fn! (lit f) f) state)) (list %fc-ch %fc-cr %fc-cm %fc-cs %fc-ct)))
+(write (list %fc-states (equal? %fc-ch-before (%fc-ch-all)) (%fc-ch-all)))
+```
+---
+    (('compiled 'compiled 'compiled 'compiled 'compiled) #t (3 5 9 15 (3 8 3) 9 "object: no such method fc-me"))
 
 ### a guard runs its body and its handler as the interpreter does
 
@@ -468,6 +601,53 @@ kept.
 ```
 ---
     (('interpreted (2 1)) 'compiled (2 1) (('y) 'x))
+
+### after a load an entry is armed, and compiles at its first call
+
+A state image load arms an entry of compile-fn! instead of compiling it:
+the entry is pending, and its first call compiles it and answers as the
+compiled version does.  A call by its own name inside it finds it compiled.
+
+```x
+(def %fc-arm (fn (_ n acc) (if (int< n 1) acc (%fc-arm (int- n 1) (int+ acc n)))))
+(def %fc-arm-e (compile-fn! (lit %fc-arm) %fc-arm))
+(%fc-arm-e interpret!)
+(def %fc-armed (%fc-arm-e arm!))
+(def %fc-mid (list %fc-armed (%fc-arm-e state) (Fn label %fc-arm)))
+(def %fc-first (%fc-arm 100 0))
+(write (list %fc-mid %fc-first (%fc-arm-e state) (Fn label %fc-arm) (%fc-arm 1000 0)))
+```
+---
+    (('pending 'pending 'fn) 5050 'compiled 'prim 500500)
+
+### the first compile after a load, made while another is under way
+
+After a load the first compile puts the apply routine in the slot, and
+compiling that routine runs library code, which can make an armed entry's
+first call: a second arming inside the first.  The slot is armed once, with
+the engine's routine kept behind it, so a primitive and a compiled function
+are applied as before.
+
+```x
+(def %fc-re-m (module x/tool/fn-compile))
+(def %fc-re-go (fn (self l acc) (if (null? l) acc (self (rest l) (pair (first l) acc)))))
+(def %fc-re-e (compile-fn! (lit %fc-re-go) %fc-re-go))
+(def %fc-re-real (eval (lit asm-compile-cached) %fc-re-m))
+(def %fc-re-arm (eval (lit %fc-arm-apply!) %fc-re-m))
+(def %fc-re-depth 0)
+(def %fc-re-nested
+  (fn (_ . a)
+    (set! %fc-re-depth (+ %fc-re-depth 1))
+    (if (= %fc-re-depth 1) (%fc-re-arm) ())
+    (apply %fc-re-real a)))
+((eval (lit %fc-disarm-apply!) %fc-re-m))
+(eval (list (lit set!) (lit asm-compile-cached) (list (lit lit) %fc-re-nested)) %fc-re-m)
+(%fc-re-arm)
+(eval (list (lit set!) (lit asm-compile-cached) (list (lit lit) %fc-re-real)) %fc-re-m)
+(write (list %fc-re-depth (apply pair (list 1 2)) (apply %fc-re-go (list (list 4 5) ()))))
+```
+---
+    (2 (1 . 2) (5 4))
 
 ### a primitive and a closure are applied as before
 
@@ -701,13 +881,13 @@ theirs.
 ### a body the rewrite cannot carry stays interpreted, with the reason
 
 ```x
-(def %fc-computed (fn (_ fs x) ((first fs) x)))
-(def %fc-e (compile-fn! (lit %fc-computed) %fc-computed))
-(write (list (%fc-e state) (Fn label %fc-computed) (%fc-computed (list (fn (_ y) (int+ y 1))) 2)
-             (not (null? (Str index-of "head is not a name" (%fc-e reason))))))
+(def %fc-evals (fn (_ x e) (eval x e)))
+(def %fc-e (compile-fn! (lit %fc-evals) %fc-evals))
+(write (list (%fc-e state) (Fn label %fc-evals) (%fc-evals 2 (Env root))
+             (not (null? (Str index-of "the head eval" (%fc-e reason))))))
 ```
 ---
-    ('failed 'fn 3 #t)
+    ('failed 'fn 2 #t)
 
 ### a free name unbound when the closure is compiled is refused
 
@@ -912,7 +1092,8 @@ fcm/two imports one-sum from fcm/one and defines two-f; only two-f is its own.
 ### compile-root! compiles every loaded module under a root, each closure once
 
 Under the fixture root, fcm/one's two closures are left; a number is no
-closure, and two-f, compiled already, is not compiled again.
+closure, and two-f, compiled already, is not compiled again.  The root's
+hot closures are compiled too: str=?, %rev-onto, %fold-go and %tab-find!.
 
 ```x
 (def %fc-rs (compile-root! "tests/x/fixtures/fncompile"))
@@ -922,7 +1103,7 @@ closure, and two-f, compiled already, is not compiled again.
              (two-f 3) (compile-root! "tests/x/fixtures/fncompile")))
 ```
 ---
-    (('%sq 'one-sum) ('compiled 'compiled) 20 ())
+    (('%fold-go '%rev-onto '%sq '%tab-find! 'one-sum 'str=?) ('compiled 'compiled 'compiled 'compiled 'compiled 'compiled) 20 ())
 
 ### compile-root! compiles a loaded module that says image-compiled, under any root
 
@@ -938,6 +1119,59 @@ fcmk/lib is under another root, and its top level says
 ```
 ---
     (('lib-inc) ('compiled) 5 'prim)
+
+### x/tui/screen says image-compiled, every closure of it compiles, and a frame renders as it did
+
+A screen's render runs a call a cell, so an image built with
+`(image compiled)` carries it compiled: no closure of it may be refused.
+
+```x
+(import x/tui/screen)
+(def %fc-frame
+  (fn (_ text)
+    (def s (Screen make 3 12))
+    (Screen render s)
+    (Screen put s 0 0 text 0) (Screen put s 1 2 "link" 4) (Screen put s 2 0 "é 漢 x" 1)
+    (Screen fill s 1 8 3 16)
+    (Screen render s)))
+(def %fc-before (list (%fc-frame "alpha") (%fc-frame "bravo")))
+(def %fc-sc (compile-module! (lit x/tui/screen)))
+(write (list (eval (lit image-compiled) (Module env (lit x/tui/screen)))
+             (List filter (fn (_ e) (not (eq? (e state) (lit compiled)))) %fc-sc)
+             (Fn label (eval (lit %sc-emit) (Module env (lit x/tui/screen))))
+             (equal? %fc-before (list (%fc-frame "alpha") (%fc-frame "bravo")))))
+```
+---
+    (#t () 'prim #t)
+
+### x/tui/page says image-compiled, every closure of it compiles, and a page lays out as it did
+
+Laying a page out runs a call a word, so an image built with
+`(image compiled)` carries it compiled: no closure of it may be refused.
+The pages here wrap a paragraph with a link, break a word wider than the
+page, set a table, and expand tabs.
+
+```x
+(import x/tui/page)
+(def %fc-pages
+  (fn (_)
+    (def lines (fn (_ p) (List map (fn (_ i) (Page line-text p i)) (List range 0 (Page count p)))))
+    (list (lines (Page markdown (list (list (lit paragraph) (list "one two " (list (lit link) "x.md" () (list "three four")) " five six seven 中文 eight"))
+                                      (list (lit paragraph) (list "abcdefghijklmnopqrstuvwxyz"))
+                                      (list (lit table) #t (list () ()) (list (list (list "a") (list "b")) (list (list "one two three") (list "c")))))
+                                12))
+          (Page links (Page markdown (list (list (lit paragraph) (list "see " (list (lit link) "x.md" () (list "this one")) "."))) 8))
+          (lines (Page text "a\tb\n\t中\tc\nplain" 10)))))
+(def %fc-pg-before (%fc-pages))
+(def %fc-pg (compile-module! (lit x/tui/page)))
+(write (list (eval (lit image-compiled) (Module env (lit x/tui/page)))
+             (List filter (fn (_ e) (not (eq? (e state) (lit compiled)))) %fc-pg)
+             (Fn label (eval (lit %pg-wrap) (Module env (lit x/tui/page))))
+             (equal? %fc-pg-before (%fc-pages))
+             (List ref 2 %fc-pg-before)))
+```
+---
+    (#t () 'prim #t ("a   b" "    中   c" "plain"))
 
 ### a module loaded by include, or not loaded, has no closures of its own
 
@@ -978,3 +1212,31 @@ the child prints its answer as one line.
 ```
 ---
     (('compiled 'compiled 'compiled 'compiled 'compiled) 1 2 'caught #t #t) unnameable: 0 written
+
+### the root's hot closures compile as an image loads, and a loaded image runs with them
+
+compile-root! compiles str=?, %rev-onto, %fold-go and the class table's
+lookup %tab-find!, which the boot files define in the root.  The compiler
+calls them itself, so after a load they compile as the image loads; a
+loaded image makes an instance of a class the library made, sends to it,
+and uses each of them.
+
+```x
+(do
+  (import x/sys/posix)
+  (def %fch-child (Sys fork))
+  (when (= %fch-child 0)
+    (Sys exec "/bin/sh"
+      (list "-c"
+        (Str append
+          "d=$(mktemp -d) && X_ASM_CACHE_DIR=$d/cache sh tools/dev/image-build.sh"
+          " tests/x/fixtures/fncompile/root-hot.x $d/out > /dev/null 2>&1;"
+          " { printf '(def %%IMG-PATH \"%s\")\\n' $d/out/root-hot.x.ximg; cat tools/dev/image-read.x;"
+          " echo '(def o (new FchK x 5)) (write (list (List map (fn (_ e) (list (e name) (e state))) %fch-entries) (o pub) (o a4) (o pub) (str=? \"ab\" \"ab\") (str=? \"ab\" \"a\") (List reverse (list 1 2 3)) (List fold + 0 (list 1 2 3)) (Fn label str=?) (Fn label %tab-find!)))'; }"
+          " | X_ASM_CACHE_DIR=$d/cache sh x.sh -q -l img 2>&1 | tail -1; rm -rf \"$d\""))))
+  (Sys wait %fch-child)
+  ())
+```
+---
+    ((('%tab-find! 'compiled) ('%fold-go 'compiled) ('%rev-onto 'compiled) ('str=? 'compiled)) ('hid . 5) 4 ('hid . 5) #t #f (3 2 1) 6 'prim 'prim)
+

@@ -5,6 +5,236 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+## [0.67.0] - 2026-11-28
+
+**`Gpu` reaches a Vulkan device, and a GPU kernel is a grid form
+written once.** ([#1536]) `x/sys/vulkan` is a second backend beside
+Metal, through the host's Vulkan library with dlopen: on Linux x86-64
+and arm64 with a Vulkan 1.3 device, `(Gpu available?)` is #t and
+`Transformer generate` runs on it. A kernel is a grid form
+(`x/tool/grid-form`), a word form over 32-bit words and singles with
+`at-x`, `at-y`, `team`, `member` and `team-sum`; `grid-form-metal`
+writes it as the Metal Shading Language and `x/tool/spirv` as SPIR-V.
+A software device counts as one: where lavapipe is the only device,
+kernels run on the processor. On an Apple M-series GPU a generated id
+of GPT-2 small costs 8.4 ms, against 8.1 to 8.8 ms before. Vulkan has
+been run on lavapipe only.
+
+**`PdfWrite` sets tables, quotes and images; `PdfText` reads them
+back.** ([#1530], [#1541]) A table is a grid of ruled cells: a column
+as wide as its widest cell, the columns sharing the page's width when
+they would pass it, a cell aligned as its column is, a header row bold
+with a heavier rule under it, and a row that does not fit beginning
+the next page. A quote has a grey bar down its side on each page it
+goes on to. `PdfWrite bytes` takes the image files' bytes after the
+title, `((DEST . FILE) ...)`: a JPEG of 8-bit Huffman-coded samples is
+carried as its bytes, a PNG with no alpha or tRNS keeps its compressed
+rows, and any other PNG, and a GIF, is decoded, its alphas a soft
+mask. A picture is made smaller to fit the column and the page, a file
+shown twice is one image, and each has its alternative text as its
+`/Alt`; `Document write` takes the image files third.
+
+`PdfText` reads a ruled grid as a `(table HEAD? ALIGNS ROWS)` node, one
+table over a page break, a first row all bold its header; lines all in
+a fixed-width font as a code block; blocks nested by where they start,
+so a list inside an item is read inside it and the blocks beside a
+quote's bar are a block quote; a picture as `(image "" () ALT)`; and a
+lone rule two inches long or more as a thematic break. `(Jpeg frame s)`
+answers a JPEG's frame header, and `(Png parts s)` a PNG's header,
+palette, transparency and data, checked but not inflated.
+
+**`Unxz` decodes .xz.** ([#1537]) `(Unxz decode s start n)` answers
+the output, its length and the input bytes used; `(Unxz stream)`,
+`feed` and `finish` decode it a piece at a time, holding no more than
+one LZMA2 chunk of input. CRC32 checks are verified; CRC64 and SHA-256
+are skipped by their size, as busybox skips them. A BCJ or delta
+filter is refused. A raise carries its kind (format, options, data,
+short) and the output decoded before it.
+
+**`Uncompress` decompresses `.Z`.** ([#1539])
+`(Uncompress decode s start n)` answers `(OUT N)` for what `compress`
+writes, and `stream`, `feed`, `finish` and `done?` decode it a piece at
+a time, as busybox's `uncompress` reads it: block mode or not, 9 to 16
+bits. A malformed stream raises a label `'value` whose data holds
+`(compress . KIND)`, KIND one of `magic`, `short`, `bits`, `first`,
+`undefined` or `loop`, and, fed, what the call decoded before it.
+
+**Text fitted to columns: `Width cut`, `cut-start`, `pad` and
+`elide`.** ([#1532]) `x/tui/width` cuts a text to the leading or
+trailing part that fits a number of columns, pads one to an exact
+width at the left, right or centre, and stands a mark in for what is
+cut from either end, all by whole characters so a wide one is never
+split. `text-fit`, `text-cut`, `text-cut-start`, `text-pad` and
+`text-elide` are the same as plain functions. Tabs and Page use them
+in place of their private copies.
+
+**x/tool/syntax colours Rust, JavaScript, CSV, TSV, roff and
+Containerfiles.** ([#1533]) A Containerfile or Dockerfile is found by
+its whole name, a node script by its #! line, and a CSV or TSV file has
+each column in its own colour. CSS keeps the f of a word after a
+blank, where `font-family` coloured as `ont-family`.
+
+**A text page lays out in time that grows with its lines.** ([#1529])
+`Page text` cuts lines where strchr finds their ends, keeps a line with
+no tab as it is, and does not measure one that plainly fits: 12,000
+lines in 0.55 s (2.1 s), 48,000 in 2.0 s (15.9 s). A line longer than
+the page is cut in place, 480 KB in 5.0 s where it took over a minute.
+A layout collects when it has run twice as long as its last collect
+took, so 12,000 Markdown paragraphs wrapped to 48,000 lines lay out in
+20.2 s and 625 MB.
+
+**x/tui/screen compiles into an `(image compiled)` image.** ([#1534])
+A terminal frame renders about 2.9 times as fast.
+
+**A tracker plays as fast as before the tick rate.** ([#1535])
+v0.65.0's rows placed by their time read a pattern's time effects
+again for every row a note is held, and played x-tracker's demo song
+lighthouse in 53 s where v0.64.0 took 33; the effects are read once,
+when the song is made, and it is 33 s again.
+
+**`compile-fn!` compiles a method send to a parameter or local.**
+([#1538], [#1543]) A form `(L SEL ARG ...)` whose head is a parameter or
+local was refused when SEL was bound nowhere, and compiled as a call
+with SEL's value when SEL was bound, so `(g first)` to an object handed
+it the value of `first` and raised. What L holds now decides each time
+the call runs, as it does interpreted: a closure or a primitive is
+called with the value, and any other value is sent the name, fields,
+inherited and overriding methods, value types, misses and private
+methods answering the same.
+
+**`compile-fn!` entries in a state image compile at their first call.**
+([#1540]) They compiled at load, so an `(image compiled)` image
+recompiled every entry each boot.
+
+**`float-of` reads text through compiled states under the numeric
+tower.** ([#1542]) Converting a string to a float costs about a third
+of the objects it did in xenon and radon, and `Json parse` of
+float-heavy text about three fifths. Values and refusals are unchanged.
+
+**A bundle declaring `(payload …)` or `(repository "OWNER/REPO")`
+installs.** ([#1531]) Acquisition refused either row as an unknown form
+in `bundle.xon`, so a bundle rolled with a payload could not be
+installed. A payload names one or more path strings, a repository one
+string.
+
+[#1529]: https://github.com/jonruttan/x-lang/pull/1529
+[#1530]: https://github.com/jonruttan/x-lang/pull/1530
+[#1531]: https://github.com/jonruttan/x-lang/pull/1531
+[#1532]: https://github.com/jonruttan/x-lang/pull/1532
+[#1533]: https://github.com/jonruttan/x-lang/pull/1533
+[#1534]: https://github.com/jonruttan/x-lang/pull/1534
+[#1535]: https://github.com/jonruttan/x-lang/pull/1535
+[#1536]: https://github.com/jonruttan/x-lang/pull/1536
+[#1537]: https://github.com/jonruttan/x-lang/pull/1537
+[#1538]: https://github.com/jonruttan/x-lang/pull/1538
+[#1539]: https://github.com/jonruttan/x-lang/pull/1539
+[#1540]: https://github.com/jonruttan/x-lang/pull/1540
+[#1541]: https://github.com/jonruttan/x-lang/pull/1541
+[#1542]: https://github.com/jonruttan/x-lang/pull/1542
+[#1543]: https://github.com/jonruttan/x-lang/pull/1543
+
+
+## [0.66.0] - 2026-11-28
+
+**`Deflate flush` brings a stream to a byte boundary.** ([#1520]) A
+packet protocol such as SSH's compression feeds one stream across its
+packets and needs each packet readable when it arrives; `feed` held a
+piece's last bits until the next. `flush` writes them out, then an
+empty stored block that is not final, as zlib's Z_SYNC_FLUSH does, and
+the stream goes on.
+
+**`Panes`: a main pane with side panes on its left and right.**
+([#1523]) `(Panes draw panes screen row rows draw)` calls DRAW with each
+pane's name and a screen as wide as the pane, then copies it on at the
+pane's column with a bar between, bold beside a side that has the
+focus. A side is shown or hidden (`show!`, `toggle!`), wants a width
+(`width!`, 28 unless set), takes no more than a quarter of the columns,
+and is not drawn under 8; `focus!` and `focus-next!` move the focus
+among the shown panes. `(Screen paste screen row col from)` copies one
+screen onto another, clipped at its edges.
+
+**A page of many thousand lines lays out.** ([#1524]) `Page text` and
+`Page markdown` crashed at about ten thousand lines, a call left waiting
+each line until the stack ran out; the walks are tail calls now. A
+layout collects every 1,024 lines a step makes: 12,000 short lines lay
+out in 2.1 s and 650 MB, against 1,070 MB with no collect. 48,000 take
+15.9 s, 6.9 s of it collecting.
+
+**A `Web` page served over https opens its WebSocket as wss.**
+([#1526]) The page had `ws://` written in, so behind an https proxy the
+browser refused the socket as mixed content and the window never
+connected; the scheme now follows the page's own (`location.protocol`).
+Checked through nginx and Cloudflare to a Web window on a Raspberry Pi
+over netbird: the upgrade answers 101 at each hop.
+
+**Web sends a page only the rows of a frame that changed.** ([#1514]) A
+page gets the whole frame once, then each run of rows that differs from
+what it has, found with libc's memcmp through the foreign door.
+Dragging a piece in x-chess --web (2360 x 1520): 14.35 MB a frame at
+11.5 fps before, 1.4 MB at 24.5 fps after.
+
+**`Wav decode` reads floating-point WAV, 32 and 64 bits.** ([#1515])
+Sample packs ship 32-bit float WAV, which `Wav` refused. Format tag 3
+and the extensible form are read; a sample is times 32768, held to full
+scale, a NaN 0, each frame its channels' mean, as for integer PCM. Its
+frame loop is a word form with a compiled lane, made on the first
+floating-point file, so reading integer PCM loads no float stubs.
+
+**`Mixer effect!` takes `(convolve WAVE WET [MS])`: convolution reverb
+from a sample.** ([#1518]) The mix is convolved with the first MS
+(default 2000) of a sample made by `sample!` and added at WET percent
+of the impulse's energy, so a lone click gives back the dry sound. A
+2 s impulse adds 7.4 ms to a 23.2 ms stereo block on arm64.
+
+**A voice's `detune` is exact at any size.** ([#1521]) `(detune -1200)`
+played a voice at 0.31 of its step, not half, as the detune was a
+straight line meant for a chorus's few cents. It is now moved as a bend
+is, a whole octave exactly: A4 detuned -1200 renders byte for byte as
+A3, and A7 detuned -4800 as A3 too.
+
+**Bitwise sets the chess kings ♔ ♚.** ([#1512]) The owl's glyph set
+gains the two kings, borrowed from Menlo, so a costume can wear them;
+x-chess's does.
+
+**compile-fn! hands an integer door's non-integer operand to its type,
+as the interpreter does.** ([#1517]) int+ int- int* int/ int% int< and
+int= of two operands now run on raw words only when their operands are
+integers, and call the door otherwise, so x/num/bigint compiled
+(compile-module!, 37 closures) answers as it does interpreted:
+(/ (- (+ 9223372036854775807 1) 8) 10) is 922337203685477580, where it
+was 52297274061. Cost on compiled integer loops, best of five,
+1,000,000 iterations (the list sum 960,000 elements): a countdown sum
+74.2 -> 77.1 ms (+4%), a multiply-add-mod-mask loop 75.1 -> 79.2 ms
+(+5%), a list sum 40.7 -> 43.0 ms (+6%). Codegen epoch g12.
+
+**A compiled closure may hold a named let.** ([#1519]) `compile-fn!`
+refused a body with `(let loop ((i 0)) ...)`, and the closure stayed
+interpreted. The loop is now compiled as the fn literal the named let
+stands for, a closure of its own whose calls of the loop's name are
+jumps; a 1000-step loop allocates what the same loop written as a
+self-call does.
+
+**`Transformer generate` is faster on a host with a GPU.** ([#1516],
+[#1525]) The kernels a position runs spread their work over many more
+of the GPU's threads: on GPT-2 small an id takes about a third of the
+time it did. The scores are read faster and the greatest is found
+where they are: a greedy generate takes about an eighth less time
+again.
+
+[#1512]: https://github.com/jonruttan/x-lang/pull/1512
+[#1514]: https://github.com/jonruttan/x-lang/pull/1514
+[#1515]: https://github.com/jonruttan/x-lang/pull/1515
+[#1516]: https://github.com/jonruttan/x-lang/pull/1516
+[#1517]: https://github.com/jonruttan/x-lang/pull/1517
+[#1518]: https://github.com/jonruttan/x-lang/pull/1518
+[#1519]: https://github.com/jonruttan/x-lang/pull/1519
+[#1520]: https://github.com/jonruttan/x-lang/pull/1520
+[#1521]: https://github.com/jonruttan/x-lang/pull/1521
+[#1523]: https://github.com/jonruttan/x-lang/pull/1523
+[#1524]: https://github.com/jonruttan/x-lang/pull/1524
+[#1525]: https://github.com/jonruttan/x-lang/pull/1525
+[#1526]: https://github.com/jonruttan/x-lang/pull/1526
+
 ## [0.65.0] - 2026-11-27
 
 **`Table read` and `write` replace `Table from-csv`, and a table can be
