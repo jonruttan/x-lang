@@ -171,8 +171,10 @@ its image or in x-os.
 - **Check:** the suite on the tag before `(requires-release ...)` moves; for
   a failure on the main leg only, `git log v<declared>..origin/main --
   tools/bundle-kit`.
-- **Remedy:** move the pin once the tag's suite passes. Until a bundle has CI
-  (I1), its PR body carries the local tally.
+- **Remedy:** move the pin once the tag's suite passes. A workflow calling
+  `jonruttan/x-lang/.github/workflows/bundle-bump.yml@main` on a schedule
+  opens that pull request for each release, and its CI runs the suite. Until
+  a bundle has CI (I1), its PR body carries the local tally.
 
 ## Specs and the runner
 

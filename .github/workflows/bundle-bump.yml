@@ -1,0 +1,249 @@
+name: Bundle bump
+
+# Keeps a bundle on x-lang's latest release, for a bundle to call.  A
+# bundle's own .github/workflows/bump.yml:
+#
+#   on:
+#     schedule:
+#       - cron: '17 4 * * *'
+#     workflow_dispatch:
+#   jobs:
+#     bump:
+#       permissions:
+#         contents: write
+#         pull-requests: write
+#         actions: write
+#       uses: jonruttan/x-lang/.github/workflows/bundle-bump.yml@main
+#
+# When the release bundle.xon's (requires-release ...) names is a published
+# one that is not the latest, the row is moved to the latest on the branch
+# bump/x-lang, by x-bundle's `bump`, and a pull request is opened for it.
+# Nothing is merged.
+#
+# GitHub holds the workflows of a pull request a workflow opens until they
+# are approved.  The run approves them, so the bundle's own CI runs on the
+# pull request as it does on any other.
+#
+# The repository needs "Allow GitHub Actions to create and approve pull
+# requests" on (Settings, Actions, General):
+#
+#   gh api -X PUT repos/OWNER/REPO/actions/permissions/workflow \
+#     -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true
+#
+# What a run leaves alone, having asked GitHub and checked nothing out:
+#
+#   - a bundle on the latest release, and one whose row names no published
+#     release (a tag not yet released);
+#   - a bundle with an open pull request, any, whose bundle.xon already
+#     requires the latest;
+#   - a release whose bump pull request was closed unmerged: closing it
+#     declines that release, and the next release opens another.
+#
+# One branch and one pull request a bundle.  While the pull request is open
+# a later release moves it on: the default branch is merged into bump/x-lang,
+# so commits pushed there to fix what a release broke are kept, and the row
+# is moved again.  Once it is merged or closed the branch is the workflow's
+# to replace, from the default branch.
+
+on:
+  workflow_call:
+    inputs:
+      x-bundle:
+        description: >-
+          The ref of jonruttan/x-bundle whose `bump` moves the row.
+        type: string
+        default: main
+
+jobs:
+  bump:
+    name: bump
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    # One run a bundle at a time: a run started by hand waits for the
+    # schedule's.
+    concurrency:
+      group: bundle-bump
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: bump/x-lang
+      # The same reading of bundle.xon bundle.yml makes.
+      ROW: 's/^(requires-release "\(.*\)")$/\1/p'
+    steps:
+      # `release` is left empty when there is nothing to do, and every later
+      # step asks for it.  The bump is of the default branch, whatever ref
+      # started the run.
+      - id: find
+        name: Is the bundle behind?
+        run: |
+          # bundle.xon's release as a commit or branch has it.
+          at() {
+            gh api "repos/$GH_REPO/contents/bundle.xon?ref=$1" \
+              -H 'Accept: application/vnd.github.raw' 2>/dev/null | sed -n "$ROW"
+          }
+          base=$(gh api "repos/$GH_REPO" --jq .default_branch)
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          declared=$(at "$base")
+          if [ -z "$declared" ]; then
+            echo "bundle.xon on $base declares no (requires-release ...)" >&2
+            exit 1
+          fi
+          latest=$(gh api repos/jonruttan/x-lang/releases/latest --jq .tag_name)
+          echo "bundle.xon requires $declared; x-lang's latest release is $latest"
+          if [ "$declared" = "$latest" ]; then
+            exit 0
+          fi
+          gh api --paginate 'repos/jonruttan/x-lang/releases?per_page=100' \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' > "$RUNNER_TEMP/releases"
+          if ! grep -qxF "$declared" "$RUNNER_TEMP/releases"; then
+            echo "$declared is no published release: left alone"
+            exit 0
+          fi
+
+          gh pr list --state open --limit 100 --json number,headRefOid \
+            --jq '.[] | "\(.number) \(.headRefOid)"' > "$RUNNER_TEMP/open"
+          while read -r number oid; do
+            if [ "$(at "$oid")" = "$latest" ]; then
+              echo "pull request #$number already requires $latest"
+              exit 0
+            fi
+          done < "$RUNNER_TEMP/open"
+
+          # The bump branch's newest pull request, where it has had one.
+          mode=new
+          last=$(gh pr list --head "$BRANCH" --state all --limit 1 \
+            --json number,state,headRefOid --jq '.[] | "\(.number) \(.state) \(.headRefOid)"')
+          set -- $last
+          if [ "${2:-}" = OPEN ]; then
+            mode=move
+            echo "number=$1" >> "$GITHUB_OUTPUT"
+          elif [ "${2:-}" = CLOSED ] && [ "$(at "$3")" = "$latest" ]; then
+            echo "pull request #$1 for $latest was closed unmerged: not opened again"
+            exit 0
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "release=$latest" >> "$GITHUB_OUTPUT"
+
+      # The whole history: an open bump branch has the default branch merged
+      # into it.
+      - uses: actions/checkout@v7
+        if: steps.find.outputs.release != ''
+        with:
+          ref: ${{ steps.find.outputs.base }}
+          fetch-depth: 0
+
+      # The tool, outside the workspace, where actions/checkout does not
+      # write: so this is git, as bundle.yml's clones are.  It runs on the
+      # release its own bundle.xon declares, not on the one the bundle is
+      # moved to, so a release that breaks the tool stops one bump, x-bundle's.
+      - id: tool
+        name: Check out the bundle tool
+        if: steps.find.outputs.release != ''
+        run: |
+          git clone --quiet --depth 1 --branch "${{ inputs.x-bundle }}" \
+            https://github.com/jonruttan/x-bundle.git "$RUNNER_TEMP/bundles/x-bundle"
+          version=$(sed -n "$ROW" "$RUNNER_TEMP/bundles/x-bundle/bundle.xon")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check out x-lang
+        if: steps.find.outputs.release != ''
+        uses: actions/checkout@v7
+        with:
+          repository: jonruttan/x-lang
+          ref: ${{ steps.tool.outputs.version }}
+          path: .x-lang
+
+      # Installed, as bundle.yml's card check installs it: a checkout's
+      # wrapper runs only from its own root, and `bump` works on the bundle
+      # in the directory it is run from.
+      - name: Build and install the platform
+        if: steps.find.outputs.release != ''
+        working-directory: .x-lang
+        run: |
+          make engine
+          make
+          make boot
+          if grep -q '^bundles:' Makefile; then
+            make bundles
+          fi
+          make install PREFIX="$RUNNER_TEMP/x"
+
+      - name: Move the row and open the pull request
+        if: steps.find.outputs.release != ''
+        env:
+          BASE: ${{ steps.find.outputs.base }}
+          RELEASE: ${{ steps.find.outputs.release }}
+          MODE: ${{ steps.find.outputs.mode }}
+          NUMBER: ${{ steps.find.outputs.number }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ "$MODE" = move ]; then
+            git checkout --quiet -B "$BRANCH" "origin/$BRANCH"
+            if ! git merge --quiet --no-edit "origin/$BASE"; then
+              git merge --abort
+              echo "::warning::$BRANCH conflicts with $BASE: the row is moved on the branch as it is"
+            fi
+          else
+            git checkout --quiet -B "$BRANCH"
+          fi
+
+          was=$(sed -n "$ROW" bundle.xon)
+          X_BUNDLE_DIR="$RUNNER_TEMP/bundles" "$RUNNER_TEMP/x/bin/x" -l bundle -- bump "$RELEASE"
+          if git diff --quiet -- bundle.xon; then
+            echo "bundle.xon is as it was: nothing to push" >&2
+            exit 1
+          fi
+          git commit --quiet -m "Require x-lang $RELEASE" -m "bundle.xon required $was." -- bundle.xon
+
+          # A branch whose pull request is merged or closed is replaced.
+          if [ "$MODE" = move ]; then
+            git push --quiet origin "$BRANCH"
+          else
+            git push --quiet --force origin "$BRANCH"
+          fi
+
+          title="Require x-lang $RELEASE"
+          {
+            echo "x-lang's latest release is $RELEASE; \`bundle.xon\` required $was."
+            echo "The row was moved by \`x -l bundle -- bump $RELEASE\`."
+            echo
+            echo "Its checks were held for approval, as those of any pull request a workflow opens are;"
+            echo "the [bump run]($RUN) approved them."
+            echo
+            echo "- **Red:** the release broke something here. Push the fix to \`$BRANCH\`; a later"
+            echo "  release moves this pull request on and keeps what was pushed."
+            echo "- **Closed unmerged:** $RELEASE is declined, and the next release opens another."
+          } > "$RUNNER_TEMP/body"
+          if [ "$MODE" = move ]; then
+            gh api --silent -X PATCH "repos/$GH_REPO/pulls/$NUMBER" \
+              -f title="$title" -F body=@"$RUNNER_TEMP/body"
+          else
+            gh pr create --base "$BASE" --head "$BRANCH" --title "$title" \
+              --body-file "$RUNNER_TEMP/body"
+          fi
+
+          # The runs GitHub holds for this commit, approved.  They are made a
+          # moment after the push, so they are asked for more than once.
+          sha=$(git rev-parse HEAD)
+          tries=0
+          while [ "$tries" -lt 12 ]; do
+            held=$(gh api "repos/$GH_REPO/actions/runs?event=pull_request&head_sha=$sha" \
+              --jq ".workflow_runs[] | select(.conclusion == \"action_required\") | .id")
+            if [ -n "$held" ]; then
+              break
+            fi
+            tries=$((tries + 1))
+            sleep 5
+          done
+          if [ -z "$held" ]; then
+            echo "::warning::no run was held for $sha: its checks may need approving by hand"
+          fi
+          for id in $held; do
+            gh api --silent -X POST "repos/$GH_REPO/actions/runs/$id/approve"
+          done
