@@ -75,6 +75,76 @@ on port 0 and reads the port back with local-port.
 ---
     ("HTTP/1.1 200 OK" "HTTP/1.1 404 No" #t)
 
+### a connection that sends nothing holds up nothing: the page is served beside it
+
+A browser opens spare connections and may send nothing on them.  The
+silent one is kept pending, and the page asked for after it is served.
+
+```x
+(do (import x/sys/web) (import x/sys/socket)
+  (Web listen! "127.0.0.1" 0)
+  (def s-win (Web open "t" 2 1 1))
+  (def s-port (Socket local-port (Web %ref s-win (lit listener))))
+  (def s-quiet (Socket tcp-connect "127.0.0.1" s-port))
+  (Web poll)
+  (def s-c (Socket tcp-connect "127.0.0.1" s-port))
+  (Socket send s-c "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+  (Web poll)
+  (def s-got (Socket recv s-c 64))
+  (def s-waiting (List length (Web %ref s-win (lit pending))))
+  (Socket close s-c)
+  (Web close s-win)
+  (Socket close s-quiet)
+  (list (Str8 sub 0 15 s-got) s-waiting))
+```
+---
+    ("HTTP/1.1 200 OK" 1)
+
+### a request that comes in pieces is answered once it is whole
+
+```x
+(do (import x/sys/web) (import x/sys/socket)
+  (Web listen! "127.0.0.1" 0)
+  (def p-win (Web open "t" 2 1 1))
+  (def p-port (Socket local-port (Web %ref p-win (lit listener))))
+  (def p-c (Socket tcp-connect "127.0.0.1" p-port))
+  (Socket send p-c "GET / HTT")
+  (Web poll)
+  (def p-early (List length (Web %ref p-win (lit pending))))
+  (Socket send p-c "P/1.1\r\nHost: x\r\n\r\n")
+  (Sys poll (list (pair (Vector ref 0 (first (Web %ref p-win (lit pending)))) (list 'in))) 1000)
+  (Web poll)
+  (def p-got (Socket recv p-c 64))
+  (Socket close p-c)
+  (Web close p-win)
+  (list p-early (Str8 sub 0 15 p-got)))
+```
+---
+    (1 "HTTP/1.1 200 OK")
+
+### a connection that has not sent its request in time is closed unanswered
+
+The deadline is moved into the past rather than waited out.
+
+```x
+(do (import x/sys/web) (import x/sys/socket)
+  (Web listen! "127.0.0.1" 0)
+  (def e-win (Web open "t" 2 1 1))
+  (def e-port (Socket local-port (Web %ref e-win (lit listener))))
+  (def e-c (Socket tcp-connect "127.0.0.1" e-port))
+  (Socket send e-c "GET / HTTP/1.1\r\n")
+  (Web poll)
+  (Vector set! 2 0 (first (Web %ref e-win (lit pending))))
+  (Web poll)
+  (def e-left (Web %ref e-win (lit pending)))
+  (def e-got (Socket recv e-c 64))
+  (Socket close e-c)
+  (Web close e-win)
+  (list e-left e-got))
+```
+---
+    (() ())
+
 ## the WebSocket
 
 ### the page's socket is told the window's state, its keys come back as events, and a frame goes to it
@@ -122,6 +192,42 @@ on port 0 and reads the port back with local-port.
 ```
 ---
     (() #t #t #t ('key-down 97 1 0) (130 9 70 200))
+
+### a frame from the page that comes in pieces is an event once it is whole
+
+The first piece is two bytes short of the frame; poll answers nil for it
+and does not wait for the rest.
+
+```x
+(do (import x/sys/web) (import x/sys/socket) (import x/sys/posix) (import x/core/doors ptr-set! str->ptr str-make)
+  (Web listen! "127.0.0.1" 0)
+  (def f-win (Web open "t" 2 1 1))
+  (def f-port (Socket local-port (Web %ref f-win (lit listener))))
+  (def f-c (Socket tcp-connect "127.0.0.1" f-port))
+  (Socket send f-c (Str8 append "GET /socket HTTP/1.1\r\nUpgrade: websocket\r\n"
+                              "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"))
+  (Web poll)
+  (Socket recv f-c 4096)
+  ; "quit" in a masked text frame, the mask 0 0 0 0
+  (def f-frame (str-make 11))
+  (def f-p (str->ptr f-frame))
+  (ptr-set! f-p 0 129 1) (ptr-set! f-p 1 (+ 128 4) 1)
+  (ptr-set! f-p 2 0 1) (ptr-set! f-p 3 0 1) (ptr-set! f-p 4 0 1) (ptr-set! f-p 5 0 1)
+  (ptr-set! f-p 6 113 1) (ptr-set! f-p 7 117 1) (ptr-set! f-p 8 105 1) (ptr-set! f-p 9 116 1)
+  (Socket send-run f-c f-frame 8)
+  (Sys poll (list (pair (Web %ref f-win (lit page)) (list 'in))) 1000)
+  (def f-part (Web poll))
+  (Socket send f-c "it")
+  (def f-event (let again ((n 200))
+                 (let ((e (Web poll)))
+                   (if (or (not (null? e)) (= n 0)) e
+                     (do (Sys usleep 10000) (again (- n 1)))))))
+  (Web close f-win)
+  (Socket close f-c)
+  (list f-part f-event))
+```
+---
+    (() ('quit))
 
 ### a frame of 126 bytes or more carries a two-byte length
 
