@@ -1484,8 +1484,12 @@
       (ptr-set-word! (obj->ptr v) (%data-word-off 1) (ptr->int (obj->ptr asm-fn-values))))
     v))
 
-(def compile-fn!
-  (fn (_ name f)
+; F compiled, its entry made by PLACE: Compiled's in-place-on-call, which
+; compiles it again at its first call after a state image load, or its
+; in-place, which compiles it as the image loads.  The closures outlined
+; from F's body are called inside F's calls, and are placed as F is.
+(def %fc-compile
+  (fn (_ name f place)
     ; Anything but a closure raises before an entry is made: an entry
     ; installs a version into F's own words, which would overwrite a value
     ; that is not a function.
@@ -1502,17 +1506,22 @@
     (set! %fc-outlined ())
     (set! %fc-compiled (pair f %fc-compiled))
     ; What the first compile found, for the compiles after it: after every
-    ; state image load an entry compiles again, at its first call.
+    ; state image load an entry compiles again, where PLACE says.
     (def kept (pair () ()))
     (def entry
-      (Compiled in-place-on-call name f
+      (place name f
         (fn (_)
           (if (first made)
             (do (%fc-arm-apply!)
                 (%fc-mark! (asm-compile-kept kept (first (rest made)) (rest (rest made)) (lit function))))
             (Err raise (lit value) (rest made) ())))))
-    (List map (fn (_ o) (compile-fn! (first o) (rest o))) outlined)
+    (List map (fn (_ o) (%fc-compile (first o) (rest o) place)) outlined)
     entry))
+
+(def %fc-on-call (fn (_ name f compile) (Compiled in-place-on-call name f compile)))
+(def %fc-on-load (fn (_ name f compile) (Compiled in-place name f compile)))
+
+(def compile-fn! (fn (_ name f) (%fc-compile name f %fc-on-call)))
 
 (doc compile-fn!
   (param name SYMBOL "What the list of compiled functions calls it")
@@ -1562,11 +1571,30 @@
     (and (not (null? env)) (not (obj-same? env (Env root)))
          (List includes? (lit image-compiled) (Env names env)))))
 
+; The root's hot closures, which no module mark reaches: the boot files
+; that define them load into the root.  The compiler calls each of them
+; itself, so each compiles as a state image loads and not at its first
+; call, which could come from inside a compile: a first call of %tab-find!
+; is a lookup whose table the compile's own sends reorder under it, and after
+; a first call of %rev-onto through List reverse the next new crashed.
+(def %fc-root-hot (list (lit str=?) (lit %rev-onto) (lit %fold-go) (lit %tab-find!)))
+(def %fc-compile-root-hot!
+  (fn (_)
+    (List fold
+      (fn (_ acc name)
+        (def v (eval name (Env root)))
+        (if (and (eq? (Fn label v) (lit fn))
+                 (not (List any? (fn (_ c) (obj-same? c v)) %fc-compiled)))
+          (pair (%fc-compile name v %fc-on-load) acc)
+          acc))
+      () %fc-root-hot)))
+
 ; x collects only when asked, and a compile leaves hundreds of thousands
 ; of objects behind it: a module's compiles are collected before the next
 ; module's begin.
 (def compile-root!
   (fn (_ dir)
+    (def hot (%fc-compile-root-hot!))
     (List fold
       (fn (_ acc name)
         (if (or (Str8 starts? dir (%module-resolve name)) (%fc-marked? name))
@@ -1574,13 +1602,13 @@
               (Heap collect)
               (%append made acc))
           acc))
-      () (List filter (fn (_ m) (Module loaded? m)) (Module names)))))
+      hot (List filter (fn (_ m) (Module loaded? m)) (Module names)))))
 
 (doc compile-root!
   (param dir STRING "An import root, as import-path! was given it")
   (returns LIST "A Compiled entry for each closure compiled or refused")
   (sample "(compile-root! \"bundles/doc/lib\")" "the closures of every module the bundle's root holds, compiled")
-  "Compile, by compile-module!, every loaded module whose file the import roots resolve under DIR: a bundle's own modules, when DIR is its root, the lib/ directory under it. Every other loaded module whose top level says (def image-compiled #t) is compiled too: a library the bundle imports and spends its time in, such as x/type/regex. A bundle whose bundle.xon says (image compiled) has this run on its root before its state image is written, so the image carries its closures compiled.")
+  "Compile, by compile-module!, every loaded module whose file the import roots resolve under DIR: a bundle's own modules, when DIR is its root, the lib/ directory under it. Every other loaded module whose top level says (def image-compiled #t) is compiled too: a library the bundle imports and spends its time in, such as x/type/regex. So are the root's hot closures, which the boot files define in the root where no module mark reaches: str=?, %rev-onto, %fold-go and the class table's lookup %tab-find!. The compiler calls these itself, so after a state image loads they compile as it loads, not at their first call. A bundle whose bundle.xon says (image compiled) has this run on its root before its state image is written, so the image carries its closures compiled.")
 
 (doc (provide x/tool/fn-compile compile-fn! compile-module! compile-root!)
   (sample "(import x/tool/fn-compile compile-fn!) (compile-fn! 'fib fib)" "fib compiled where it stands, its interpreted version kept on the Compiled list")

@@ -1059,7 +1059,8 @@ fcm/two imports one-sum from fcm/one and defines two-f; only two-f is its own.
 ### compile-root! compiles every loaded module under a root, each closure once
 
 Under the fixture root, fcm/one's two closures are left; a number is no
-closure, and two-f, compiled already, is not compiled again.
+closure, and two-f, compiled already, is not compiled again.  The root's
+hot closures are compiled too: str=?, %rev-onto, %fold-go and %tab-find!.
 
 ```x
 (def %fc-rs (compile-root! "tests/x/fixtures/fncompile"))
@@ -1069,7 +1070,7 @@ closure, and two-f, compiled already, is not compiled again.
              (two-f 3) (compile-root! "tests/x/fixtures/fncompile")))
 ```
 ---
-    (('%sq 'one-sum) ('compiled 'compiled) 20 ())
+    (('%fold-go '%rev-onto '%sq '%tab-find! 'one-sum 'str=?) ('compiled 'compiled 'compiled 'compiled 'compiled 'compiled) 20 ())
 
 ### compile-root! compiles a loaded module that says image-compiled, under any root
 
@@ -1149,3 +1150,31 @@ the child prints its answer as one line.
 ```
 ---
     (('compiled 'compiled 'compiled 'compiled 'compiled) 1 2 'caught #t #t) unnameable: 0 written
+
+### the root's hot closures compile as an image loads, and a loaded image runs with them
+
+compile-root! compiles str=?, %rev-onto, %fold-go and the class table's
+lookup %tab-find!, which the boot files define in the root.  The compiler
+calls them itself, so after a load they compile as the image loads; a
+loaded image makes an instance of a class the library made, sends to it,
+and uses each of them.
+
+```x
+(do
+  (import x/sys/posix)
+  (def %fch-child (Sys fork))
+  (when (= %fch-child 0)
+    (Sys exec "/bin/sh"
+      (list "-c"
+        (Str append
+          "d=$(mktemp -d) && X_ASM_CACHE_DIR=$d/cache sh tools/dev/image-build.sh"
+          " tests/x/fixtures/fncompile/root-hot.x $d/out > /dev/null 2>&1;"
+          " { printf '(def %%IMG-PATH \"%s\")\\n' $d/out/root-hot.x.ximg; cat tools/dev/image-read.x;"
+          " echo '(def o (new FchK x 5)) (write (list (List map (fn (_ e) (list (e name) (e state))) %fch-entries) (o pub) (o a4) (o pub) (str=? \"ab\" \"ab\") (str=? \"ab\" \"a\") (List reverse (list 1 2 3)) (List fold + 0 (list 1 2 3)) (Fn label str=?) (Fn label %tab-find!)))'; }"
+          " | X_ASM_CACHE_DIR=$d/cache sh x.sh -q -l img 2>&1 | tail -1; rm -rf \"$d\""))))
+  (Sys wait %fch-child)
+  ())
+```
+---
+    ((('%tab-find! 'compiled) ('%fold-go 'compiled) ('%rev-onto 'compiled) ('str=? 'compiled)) ('hid . 5) 4 ('hid . 5) #t #f (3 2 1) 6 'prim 'prim)
+
