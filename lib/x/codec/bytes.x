@@ -30,6 +30,10 @@
 ; still names a buffer.
 (def %fresh (fn (_ n) (str-make (if (> n 0) n 1))))
 
+; How much (Bytes of-file) asks of each read: one page-cache sized gulp,
+; so a large file costs few calls and a small one wastes little.
+(def %file-chunk 65536)
+
 ; dst[at..] = the region's bytes, by libc's memcpy: a few objects whatever
 ; the length, where a loop in x leaves garbage for every byte and x sweeps
 ; only when asked.  The symbol is looked up per copy, as Http's runs do,
@@ -220,6 +224,24 @@
       (File close fd)
       (unless (= got n) (Err raise (lit io) "Bytes random: /dev/urandom came up short" got))
       (list buf 0 n))
+    (method of-file (self (param path STRING "File to read"))
+      (doc "Every byte of a file, NULs included, in a fresh buffer. Reads to end of file a chunk at a time, so a file whose size stat cannot give (a pipe, a /proc entry) comes back whole too. Raises a label 'io Err when the file cannot be opened or read."
+        (returns LIST "(BUF 0 LEN)")
+        (note "(File read-all) answers a STRING, whose length stops at its first NUL; the bytes are in its buffer but the count is lost. This is the door for binary files.")
+        (sample "(Bytes length (Bytes of-file \"song.mid\"))" "the file's size in bytes"))
+      (unless (str? path) (Err raise (lit type) "Bytes of-file: path must be a string" ()))
+      (def fd (File open path (lit rdonly)))
+      (when (< fd 0) (error (Err from-errno (Err errno-of fd) (lit open) path)))
+      (def w (Bytes writer))
+      (def chunk (str-make %file-chunk))
+      (def got
+        ((fn (self)
+           (def n (File read fd chunk %file-chunk))
+           (if (> n 0) (do (%put-region! w (list chunk 0 n)) (self)) n))))
+      (def en (if (< got 0) (Err errno-of got) ()))  ; before close clobbers errno
+      (File close fd)
+      (when (< got 0) (error (Err from-errno en (lit read) path)))
+      (Bytes written w))
 
     ; --- writers
     (method writer (self)
