@@ -456,6 +456,10 @@
   found     ; () until the first get; then what %index answers
 
   (static
+    ; The rows a join's loops walk between collections of the heap: a
+    ; row leaves a few thousand objects, so this many is a few MB.
+    (%collect-every 1024)
+
     (method from (self (param pairs LIST "A list for each column: its name, then its values as Column from takes them"))
       (doc "A table of the columns given, each a name and its values. Every column must have the same length, and no name may come twice."
         (returns Table "The table")
@@ -957,55 +961,102 @@
   ; ((MINE . THEIRS) ...): each row of self with each row of OTHER that has
   ; its values under KEYS, in self's order and then other's.  With KEEP a
   ; row of self with no partner is paired with nil, and with KEEP full
-  ; the rows of OTHER with no partner follow, nil before each.
+  ; the rows of OTHER with no partner follow, nil before each.  Other's
+  ; rows are found by id in a Vector where the ids are few enough, and in
+  ; a hashed table where they are not.
   (method %join-pairs (self other keys keep)
     (import x/type/dict)
-    (let ((n (field (lit rows))) (m (first (other extent))))
-      (let ((ids (self %join-ids other keys (+ n m))) (partners (Dict make)) (met (Dict make)))
-        ; other's rows under each id, in their order
-        (let go ((j (- m 1)))
-          (if (< j 0) ()
-            (let ((id (Vector ref (+ n j) ids)))
-              (if (< id 0) () (partners set! id (pair j (partners get id))))
-              (go (- j 1)))))
-        (let ((paired
-                (let go ((i (- n 1)) (acc ()))
-                  (if (< i 0) acc
-                    (let ((id (Vector ref i ids)))
-                      (let ((found (if (< id 0) () (partners get id))))
-                        (if (null? found) () (met set! id #t))
-                        (go (- i 1)
-                            (match
-                              ((null? found) (if (null? keep) acc (pair (pair i ()) acc)))
-                              (#t (List append (List map (fn (_ j) (pair i j)) found) acc))))))))))
-          (if (eq? keep (lit full))
-            (List append paired
-              (let go ((j (- m 1)) (acc ()))
-                (if (< j 0) acc
-                  (let ((id (Vector ref (+ n j) ids)))
-                    (go (- j 1) (if (if (< id 0) #f (met get id)) acc (pair (pair () j) acc)))))))
-            paired)))))
+    (let ((n (field (lit rows))) (m (first (other extent))) (every (Table %collect-every)))
+      (let ((numbered (self %join-ids other keys (+ n m))))
+        (let ((ids (rest numbered))
+              (partners (self %join-table (first numbered) (+ n m)))
+              (met (self %join-table (if (eq? keep (lit full)) (first numbered) 0) (+ n m))))
+          ; other's rows under each id, in their order
+          (let go ((j (- m 1)))
+            (if (< j 0) ()
+              (let ((id (Vector ref (+ n j) ids)))
+                (if (< id 0) () ((first partners) id (pair j ((rest partners) id))))
+                (if (= (% j every) (- every 1)) (Heap collect) ())
+                (go (- j 1)))))
+          (let ((paired
+                  (let go ((i (- n 1)) (acc ()))
+                    (if (< i 0) acc
+                      (let ((id (Vector ref i ids)))
+                        (let ((found (if (< id 0) () ((rest partners) id))))
+                          (if (if (null? found) #t (not (eq? keep (lit full)))) () ((first met) id #t))
+                          (if (= (% i every) (- every 1)) (Heap collect) ())
+                          (go (- i 1)
+                              (match
+                                ((null? found) (if (null? keep) acc (pair (pair i ()) acc)))
+                                (#t (List append (List map (fn (_ j) (pair i j)) found) acc))))))))))
+            (if (eq? keep (lit full))
+              (List append paired
+                (let go ((j (- m 1)) (acc ()))
+                  (if (< j 0) acc
+                    (let ((id (Vector ref (+ n j) ids)))
+                      (go (- j 1) (if (if (< id 0) #f ((rest met) id)) acc (pair (pair () j) acc)))))))
+              paired))))))
+
+  ; (PUT . GET) on a table from ids below BOUND to values, nil where an
+  ; id has none: a Vector where BOUND is within a few times TOTAL, and a
+  ; hashed table where it is not.
+  (method %join-table (self bound total)
+    (if (< bound (* 4 (+ total 1)))
+      (let ((v (Vector make (+ bound 1) ())))
+        (pair (fn (_ id x) (Vector set! id x v)) (fn (_ id) (Vector ref id v))))
+      (let ((d (Dict make)))
+        (pair (fn (_ id x) (d set! id x)) (fn (_ id) (d get id))))))
 
   ; A number for each row of self and then of OTHER, TOTAL in all, the
   ; same for two rows where their values under KEYS are equal, and -1 for
   ; a row with a missing value under one.  Each key's values, self's and
-  ; other's together, are parted as split parts them, and a row's number
-  ; is made of its category's place under each key.
+  ; other's together, are numbered by %join-numbers, and a row's number is
+  ; made of its number under each key: (BOUND . IDS), every id below
+  ; BOUND and IDS a Vector.
   (method %join-ids (self other keys total)
-    (import x/type/dict)
-    (let go ((left keys) (ids ()))
-      (if (null? left) (Vector from-list ids)
+    (let go ((left keys) (ids ()) (bound 1))
+      (if (null? left) (pair bound (Vector from-list ids))
         (let ((column (Column from (List append ((self column (first left)) ->list) ((other column (first left)) ->list)))))
-          (let ((cats (self %categories-parted column)) (gone? (column %missing-test)) (place (Dict make)))
-            (let number ((cats cats) (k 0))
-              (if (null? cats) ()
-                (let ((mark (if (gone? (first (first cats))) -1 k)))
-                  (List map (fn (_ row) (place set! row mark)) (rest (first cats)))
-                  (number (rest cats) (+ k 1)))))
-            (let ((numbers (List map (fn (_ row) (place get row)) (List range 0 total))) (count (List length cats)))
-              (go (rest left)
-                  (if (null? ids) numbers
-                    (List map (fn (_ a b) (if (if (< a 0) #t (< b 0)) -1 (+ (* a count) b))) ids numbers)))))))))
+          (let ((numbered (self %join-numbers column total)))
+            (go (rest left)
+                (if (null? ids) (rest numbered)
+                  (List map (fn (_ a b) (if (if (< a 0) #t (< b 0)) -1 (+ (* a (first numbered)) b)))
+                            ids (rest numbered)))
+                (* bound (first numbered))))))))
+
+  ; (COUNT . NUMBERS): a number below COUNT for each of COLUMN's TOTAL
+  ; values, the same for equal values, and -1 for a missing one.  A column
+  ; of numbers is parted by Tensor's kernels where they answer, each run of
+  ; equal values in their order numbered in the order it first comes; any
+  ; other is parted as split parts it.
+  (method %join-numbers (self column total)
+    (let ((runs (column %runs)) (gone? (column %missing-test)))
+      (if (null? runs)
+        (self %join-numbers-parted column total)
+        (let ((order (Vector from-list (Tensor %unpack-rows (first runs)))) (ids (Vector make total -1))
+              (every (Table %collect-every)))
+          (let number ((left (rest runs)) (k 0))
+            (if (null? left) (pair k (Vector ->list ids))
+              (let ((r (first left)))
+                (if (gone? (column ref (first r))) ()
+                  (let fill ((p (first (rest r))) (end (+ (first (rest r)) (rest (rest r)))))
+                    (if (< p end)
+                      (do (Vector set! (Vector ref p order) k ids)
+                          (if (= (% p every) (- every 1)) (Heap collect) ())
+                          (fill (+ p 1) end))
+                      ())))
+                (number (rest left) (+ k 1)))))))))
+
+  ; %join-numbers by the categories split finds.
+  (method %join-numbers-parted (self column total)
+    (import x/type/dict)
+    (let ((cats (self %categories-parted column)) (gone? (column %missing-test)) (place (Dict make)))
+      (let number ((cats cats) (k 0))
+        (if (null? cats) ()
+          (let ((mark (if (gone? (first (first cats))) -1 k)))
+            (List map (fn (_ row) (place set! row mark)) (rest (first cats)))
+            (number (rest cats) (+ k 1)))))
+      (pair (List length cats) (List map (fn (_ row) (place get row)) (List range 0 total)))))
 
   (method write (self (param format SYMBOL|STRING "A format's name, from (Table formats)")
                       . (param separator STRING "Optional, for csv: the character between fields, a comma by default"))
