@@ -527,3 +527,47 @@ holds 32, and the 12 from the 20th on are left as settings found them.
 ```
 ---
     (() #f)
+
+## Modem lines and break
+
+A pseudo-terminal has no modem lines, on Darwin or Linux, so lines answers
+nil there and line! declines; a break on it is taken.  A serial port's lines
+are checked against a board, outside the suite.
+
+### a pseudo-terminal: no lines, none set, a break taken
+
+```x
+(do (import x/repl/term) (import x/sys/pty) (import x/sys/file)
+    (def p (Pty open))
+    (def s (File open (rest p) (list 'rdwr 'noctty)))
+    (def r (list (Term lines s) (Term line! s 'dtr #t) (Term line! s 'rts #f) (Term break! s)))
+    (File close s) (File close (first p))
+    r)
+```
+---
+    (() #f #f #t)
+
+### a pipe: no lines, none set, no break
+
+```x
+(do (import x/repl/term)
+    (def fds (Sys pipe))
+    (def r (list (Term lines (first fds)) (Term line! (first fds) 'dtr #t) (Term break! (first fds))))
+    (Sys close (first fds)) (Sys close (rest fds))
+    r)
+```
+---
+    (() #f #f)
+
+### only dtr and rts are set: an input line or another name is declined
+
+```x
+(do (import x/repl/term) (import x/sys/pty) (import x/sys/file)
+    (def p (Pty open))
+    (def s (File open (rest p) (list 'rdwr 'noctty)))
+    (def r (list (Term line! s 'cts #t) (Term line! s 'ri #f) (Term line! s 'nope #t)))
+    (File close s) (File close (first p))
+    r)
+```
+---
+    (#f #f #f)

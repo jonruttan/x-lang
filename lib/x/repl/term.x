@@ -38,7 +38,8 @@
     (note "raw! returns a saved-state token to hand back to restore!; the pair is meant to bracket one line read, so evaluated code runs in a cooked terminal.")
     (note "key decodes one keystroke from a byte-reading function, so it is testable against a canned byte source with no terminal present.")
     (example "(Term key (fn (_) 9))" "'complete")
-    (see raw!) (see raw-with-signals!) (see restore!) (see key) (see window) (see measure) (see window!) (see modes))
+    (see raw!) (see raw-with-signals!) (see restore!) (see key) (see window) (see measure) (see window!) (see modes)
+    (see lines) (see line!) (see break!))
 
   (static
     ; --- libc, resolved once ------------------------------------------------
@@ -52,6 +53,7 @@
     (c-ogetsp  ()  "cfgetospeed")
     (c-isetsp  ()  "cfsetispeed")
     (c-osetsp  ()  "cfsetospeed")
+    (c-brk     ()  "tcsendbreak")
     (mode-rows ()  "The named modes this OS has, as (NAME WHERE VALUE): WHERE a flag word 0-3 and VALUE its bits, 'cc and VALUE the character's index, 'field and VALUE (WORD MASK SETTING), or 'byte and VALUE the byte's offset")
 
     ; TCSADRAIN: apply the change once pending output has drained, and keep
@@ -76,6 +78,18 @@
     (tiocswinsz () "The TIOCSWINSZ ioctl request for this OS")
     (ioctl-id  () "The ioctl syscall number for this OS, from the platform table")
 
+    ; The modem-line requests differ the same way: Darwin's sys/ttycom.h
+    ; has TIOCMGET _IOR('t', 106, int), TIOCMBIS _IOW('t', 108, int) and
+    ; TIOCMBIC _IOW('t', 107, int); Linux's asm-generic/ioctls.h has
+    ; 0x5415, 0x5416 and 0x5417.  The line bits are the same on both:
+    ; ttycom.h's TIOCM_DTR 0002, TIOCM_RTS 0004, TIOCM_CTS 0040, TIOCM_CAR
+    ; 0100, TIOCM_RNG 0200 and TIOCM_DSR 0400, octal, as asm-generic/termios.h
+    ; has them in hex.
+    (tiocmget  () "The TIOCMGET ioctl request for this OS")
+    (tiocmbis  () "The TIOCMBIS ioctl request for this OS")
+    (tiocmbic  () "The TIOCMBIC ioctl request for this OS")
+    (modem-bits () "The modem lines as (NAME . BIT): dtr, rts, cts, dsr, cd and ri")
+
     (method %resolve! (self)
       (doc "Resolve the libc entry points this class rides. Called at class definition, and again from the image recache hook -- a dlopen handle is a fact of the PROCESS, and a state image carries the heap of whichever process wrote it."
         (returns NIL "Nothing; the handles are installed as a side effect")
@@ -90,10 +104,17 @@
           (Term c-igetsp (dlsym L "cfgetispeed"))
           (Term c-ogetsp (dlsym L "cfgetospeed"))
           (Term c-isetsp (dlsym L "cfsetispeed"))
-          (Term c-osetsp (dlsym L "cfsetospeed"))))
+          (Term c-osetsp (dlsym L "cfsetospeed"))
+          (Term c-brk (dlsym L "tcsendbreak"))))
       (Term mode-rows (Term %mode-rows))
       (Term tiocgwinsz (if os-darwin? 0x40087468 0x5413))
       (Term tiocswinsz (if os-darwin? 0x80087467 0x5414))
+      (Term tiocmget (if os-darwin? 0x4004746a 0x5415))
+      (Term tiocmbis (if os-darwin? 0x8004746c 0x5416))
+      (Term tiocmbic (if os-darwin? 0x8004746b 0x5417))
+      (Term modem-bits
+        (list (pair (lit dtr) 0x2) (pair (lit rts) 0x4) (pair (lit cts) 0x20)
+              (pair (lit dsr) 0x100) (pair (lit cd) 0x40) (pair (lit ri) 0x80)))
       ; -1 when this platform's table has no ioctl, which `size` reads as
       ; "ask the environment instead".
       (Term ioctl-id (syscall-id (lit ioctl)))
@@ -469,6 +490,54 @@
         (if (null? s) #f
           (do (List for-each (fn (_ m) (Term setting! s (first m) (rest m))) modes)
               (Term apply! fd s)))))
+
+    ; --- modem lines ----------------------------------------------------------
+    ; A serial port's lines, read and set by ioctl, which goes as a syscall
+    ; for the reason measure's does.  Opening a port raises DTR and RTS, as
+    ; the kernel does for every open; these set them after.
+
+    (method lines (self (param fd INTEGER "A terminal's descriptor"))
+      (doc "The modem lines that are on, from TIOCMGET: a list of dtr, rts, cts, dsr, cd and ri, in that order. Answers nil when fd is not a terminal or has no modem lines, as a pseudo-terminal has none."
+        (returns ANY "The lines that are on, or nil")
+        (see line!) (see break!)
+        (example "(Term lines -1)" "")
+        (sample "(Term lines port)" "('dtr 'rts 'cts), at a serial port"))
+      (let ((w ((prim-ref (lit str) (lit make)) 8)))
+        (do (mem-set ((prim-ref (lit str) (lit ->ptr)) w) 0 8)
+            (if (< (Term ioctl-id) 0) ()
+              (if (< (Sys %sign-fold (syscall (Term ioctl-id) fd (Term tiocmget) w)) 0) ()
+                (let ((bits ((prim-ref (lit ptr) (lit ref)) ((prim-ref (lit str) (lit ->ptr)) w) 0 4)))
+                  (List map (fn (_ b) (first b))
+                    (List filter (fn (_ b) (not (= 0 (& bits (rest b))))) (Term modem-bits)))))))))
+
+    (method line! (self (param fd INTEGER "A terminal's descriptor")
+                        (param line SYMBOL "dtr or rts")
+                        (param on BOOL "#t to raise the line, #f to drop it"))
+      (doc "Raise or drop the output line LINE, dtr or rts, with TIOCMBIS or TIOCMBIC; the other lines are left as they are. Answers #f when LINE is another name, fd is not a terminal, or the change is refused."
+        (returns BOOL "Whether the line was set")
+        (see lines)
+        (example "(Term line! -1 'dtr #t)" "#f")
+        (example "(Term line! -1 'cts #t)" "#f")
+        (sample "(Term line! port 'rts #f)" "#t, at a serial port, which then has no rts in (Term lines port)"))
+      (let ((b (if (if (eq? line (lit dtr)) #t (eq? line (lit rts)))
+                 (List find (fn (_ r) (eq? (first r) line)) (Term modem-bits))
+                 ()))
+            (w ((prim-ref (lit str) (lit make)) 8)))
+        (if (null? b) #f
+          (if (< (Term ioctl-id) 0) #f
+            (do (mem-set ((prim-ref (lit str) (lit ->ptr)) w) 0 8)
+                ((prim-ref (lit ptr) (lit set!)) ((prim-ref (lit str) (lit ->ptr)) w) 0 (rest b) 4)
+                (>= (Sys %sign-fold (syscall (Term ioctl-id) fd (if on (Term tiocmbis) (Term tiocmbic)) w)) 0))))))
+
+    (method break! (self (param fd INTEGER "A terminal's descriptor"))
+      (doc "Send a break: the line held at zero for tcsendbreak's default time, at least a quarter of a second and at most half of one. Answers #f when fd is not a terminal or the break is refused."
+        (returns BOOL "Whether the break was sent")
+        (see lines)
+        (example "(Term break! -1)" "#f")
+        (sample "(Term break! port)" "#t, at a serial port"))
+      (if (not (Term tty? fd)) #f
+        (if (null? (Term c-brk)) #f
+          (>= (Sys %sign-fold ((prim-ref (lit ptr) (lit call)) (Term c-brk) fd 0)) 0))))
 
     ; --- geometry -----------------------------------------------------------
     ; Named `window`, not `size`: `size` is a retired spelling in this tree,
