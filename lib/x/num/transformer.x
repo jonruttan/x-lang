@@ -58,7 +58,8 @@
 ; attends to every row up to each, so generate works out the prompt once
 ; and then one position for each new id.  The pure-x steps between the
 ; kernels leave garbage, and nothing collects it during a call, so the
-; heap is collected every %tf-collect-every blocks.
+; heap is collected every %tf-collect-every blocks, and on the GPU after
+; each position.
 ;
 ; A tensor operation's cost is mostly its making, and a run on the GPU
 ; costs its command buffer and its wait whatever it works out.  Where
@@ -812,14 +813,17 @@
             (let ((step (first (%tf-work-for m (int- (int+ count n) 1)))))
               ; the ids not yet worked out, the position of the first of
               ; them, the ids generated so far, last first, and how many
-              ; are still to be generated
+              ; are still to be generated; a position leaves garbage, the
+              ; pick's above all, so the heap is collected after each
               ((fn (go todo from made k)
                  (if (null? (rest todo))
                    (let ((id (step (first todo) from pick)))
+                     (Heap collect)
                      (each id)
                      (if (int= k 1) (List append ids (List reverse (pair id made)))
                        (go (list id) (int+ from 1) (pair id made) (int- k 1))))
                    (do (step (first todo) from ())
+                       (Heap collect)
                        (go (rest todo) (int+ from 1) made k))))
                 ids 0 () n)))
           ; with no GPU the first prediction works out every position of
