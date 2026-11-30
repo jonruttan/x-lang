@@ -562,6 +562,53 @@ samples that differ from it is 0.
 ---
     (0 0 0 0)
 
+### an effect put again as it is is left as it is: a convolve rings on
+
+The click at frame 20 rings on from the second block. Put again as it is
+after the first block, the four blocks are the ones never put again,
+byte for byte; put again at another wet, it is made again, its ring
+lost, and they differ.
+
+```x
+(do (import x/audio/mixer) (import x/core/doors mem-cmp mem-copy mem-set ptr-set! str->ptr str-make)
+  (def keep (fn (_ r) (def c (str-make 64)) (mem-copy (str->ptr c) (str->ptr r) 64) c))
+  (def pcm (str-make 60))
+  (mem-set (str->ptr pcm) 0 60)
+  (ptr-set! (str->ptr pcm) 40 64 1)
+  (Mixer sample! (lit spec-again) pcm 30 8000 "C4")
+  (def tone (list (list (list (lit hz) 440) (list (lit env) (list 0 50) (list 40 0)))))
+  (def run (fn (_ again)
+    (def m (Mixer make 8000 16))
+    (Mixer effect! m (lit hall) (list (lit convolve) (lit spec-again) 100))
+    (Mixer play! m tone 0 100)
+    (def b0 (keep (Mixer block! m)))
+    (unless (null? again) (Mixer effect! m (lit hall) again))
+    (pair b0 ((fn (self k acc) (if (< k 3) (self (+ k 1) (pair (keep (Mixer block! m)) acc)) (List reverse acc))) 0 ()))))
+  (def same (fn (_ a b) (List all? (fn (_ k) (= 0 (mem-cmp (str->ptr (List ref k a)) (str->ptr (List ref k b)) 64))) (list 0 1 2 3))))
+  (def never (run ()))
+  (list (same never (run (list (lit convolve) (lit spec-again) 100)))
+        (same never (run (list (lit convolve) (lit spec-again) 99)))))
+```
+---
+    (#t #f)
+
+### a song's convolve goes over the mixer with the sample it names
+
+```x
+(do (import x/audio/tracker) (import x/audio/mixer) (import x/core/doors mem-set ptr-set! str->ptr str-make)
+  (def pcm (str-make 32))
+  (mem-set (str->ptr pcm) 0 32)
+  (ptr-set! (str->ptr pcm) 1 64 1)
+  (Mixer sample! (lit spec-room) pcm 16 8000 "C4")
+  (def m (Mixer make 8000 16))
+  (def t (Tracker make (lit (song "wet" (bpm 600) (rows 4) (convolve spec-room 30 2) (limit 90 100)
+                                  (instrument a) (pattern p (a "A3")) (order p)))))
+  (Tracker play! t m)
+  (List map rest (Mixer effects m)))
+```
+---
+    (('convolve 'spec-room 30 2) ('limit 90 100))
+
 ### a convolve names a sample, takes a block of a power of two, and an impulse that is not silent
 
 ```x
