@@ -64,14 +64,23 @@ decode) and (Entity at) read character references for both codecs.
 
 ## inlines
 
-### links with titles, strong, emphasis, code, a line break, an image's alt text; an anchor with no href is its text
+### links with titles, strong, emphasis, code, a line break, an image; an anchor with no href is its text
 
 ```x
 (do (import x/codec/html)
   (Html parse "<p>see <a href=\"/u\" title=\"t\">the <b>bold <i>both</i></b> page</a>, <code> a  b </code><br>\n<img src=x.png alt=\"an image\"> and <a name=top>anchor</a> <em>e</em>.</p>"))
 ```
 ---
-    (('paragraph ("see " ('link "/u" "t" ("the " ('strong ("bold " ('emph ("both")))) " page")) ", " ('code "a b") ('hardbreak) "an image and anchor " ('emph ("e")) ".")))
+    (('paragraph ("see " ('link "/u" "t" ("the " ('strong ("bold " ('emph ("both")))) " page")) ", " ('code "a b") ('hardbreak) ('image "x.png" () ("an image")) " and anchor " ('emph ("e")) ".")))
+
+### an img is an image: its src, its title or nil, its alt text collapsed or no inlines; one inside a link, one alone in a paragraph
+
+```x
+(do (import x/codec/html)
+  (Html parse "<p>a <img src=\"p.png\" title=\"The &amp; title\" alt=\"  two\n  words \">b</p><p><img src=\"q.gif\"> <img alt=\"no src\"></p><p><a href=\"/u\"><img src=\"r.png\" alt=\"linked\"></a></p><p><img src=\"s.png\" alt=\"\"></p>"))
+```
+---
+    (('paragraph ("a " ('image "p.png" "The & title" ("two words")) "b")) ('paragraph (('image "q.gif" () ()) " " ('image "" () ("no src")))) ('paragraph (('link "/u" () (('image "r.png" () ("linked")))))) ('paragraph (('image "s.png" () ()))))
 
 ### entities decode in text and attributes; a < that starts no tag is text; a trailing br and spaces come off
 
