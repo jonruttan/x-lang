@@ -5,6 +5,203 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+## [0.68.0] - 2026-11-29
+
+**`Table` finds rows by key, reads and writes json, and joins on
+numbers for half the cost.** ([#1556], [#1551], [#1570])
+`((t keys 'name) get "Bo")` answers the first row whose name is "Bo",
+as `row` answers it, or nil where no row has it; `(t keys)` answers
+the keys' column, or nil. A missing value finds no row. The first
+`get` reads the column once, and where its values are strings,
+symbols, integers or whole Floats each `get` after is one lookup.
+`select`, `filter`, `sort`, `put`, `derive`, `remove`, `rename` and
+`split` keep the keys where they keep the column; `aggregate` and
+`join` answer tables with none. A value of another type than the
+column's finds no row on every platform.
+
+`(t write 'json)` answers an array of columns, each a name and its
+values, such as `[["name",["Ann","Bo"]],["age",[31.5,45.0]]]`, and
+`(Table read 'json text)` reads it back with the columns in the order
+written. `read` also takes an array of objects, a row each; an object
+keeps no order for its names, so those columns come sorted by name,
+with a missing value where a row lacks one. A missing value writes as
+`null` and a `null` reads as missing. `(Table formats)` now answers
+`('csv 'json)`.
+
+A key column of numbers is parted by Tensor's order and runs kernels,
+and each row's partners are found by id in a Vector. Joining 200 rows
+to 50 on an f64 key: 1,648,285 -> 771,174 objects; on a string key
+1,092,362 -> 965,729. The kernels compile once Tensor has sorted
+enough elements, so a small table's first joins take the walk. The
+loops over rows collect the heap every 1024 rows.
+
+**`Html parse` reads an `<img>` as `(image SRC TITLE INLINES)`.**
+([#1569]) It was its alt text, so the picture and its source were
+lost; it is now the node Markdown's `![ALT](SRC "TITLE")` gives, the
+alt text collapsed to one line as its inlines, none with no alt. A
+page converted to Markdown or HTML keeps its images, and x-browse can
+show an HTML page's pictures as it shows a Markdown page's.
+
+**`PdfWrite` and `PdfText` keep a link's title and a code block's info
+string.** ([#1550]) A link's title is its annotation's `/Contents`; a
+code block's lines are each a `/Code` marked-content sequence with its
+info string as `/Info`. `PdfText` reads both back, and lines of two
+info strings are two code blocks. A link's title was read as nil and
+every info string as `""`. A PDF's title, `/Alt`, link title and info
+string are UTF-16 past ASCII. They were written in WinAnsi, which a
+reader takes as PDFDocEncoding: a dash, a curly quote or € came back
+as another character, and a character outside WinAnsi was `?`.
+`PdfText` reads a surrogate pair as one character.
+
+**`Unlzo` decodes .lzo.** ([#1549]) As busybox's `lzop -d`, `lzopcat`
+and `unlzop` read it. `(Unlzo decode s start n)` answers
+`(OUT N USED)`; `stream`, `feed`, `finish`, `done?` and `rest` decode
+a piece at a time, holding at most one block; `(Unlzo stream #f)`
+leaves the checksums unverified, as `lzop -F` does;
+`(Unlzo block s start n size)` decodes one LZO1X block. A raise names
+its kind (`format`, `header` with busybox's `header_error` number,
+`split`, `data`, `checksum`, `short`) and carries the output decoded
+before it. `Inflate adler32` takes an optional start.
+
+**`Snappy raw` decompresses the raw Snappy block format.** ([#1554])
+`x/codec/snappy` reads a byte region, a start and a length, and
+answers `(OUT N USED)` as `Inflate raw` does: the output region, its
+byte count and the input bytes used. A malformed block -- a copy
+offset of 0 or before the start, output longer or shorter than the
+declared length, the input ending inside an element -- raises a label
+`'value` naming the fault.
+
+**`Wav encode` writes a sound as a WAV file.** ([#1566]) It takes what
+`Wav decode` answers, `(RATE FRAMES PCM LOOP ROOT)`, and answers the
+file's bytes as a region: one channel of 16-bit integer PCM, or with
+`'float` 32-bit floating point, each sample over 32768; a loop or root
+note goes in a `smpl` chunk. Decoding the file gives back the same
+sound.
+
+**A song's `(convolve WAVE WET [MS])` goes over the mixer, and rings on
+from one song to the next.** ([#1565]) `Tracker` passes `convolve` to
+`Mixer effect!` with the song's other effects, WAVE a sample made by
+`Mixer sample!`. `Mixer effect!` leaves an effect put again as it is
+as it is, where a convolve was made again and its ring cut off at each
+song a tracker took. A convolve keeps the impulse it was made from: a
+sample made again under its name is heard once the convolve is changed
+or taken off and put back.
+
+**`Bytes of-file` reads every byte of a file, NULs included.** ([#1564])
+It answers a region (BUF 0 LEN) whose length is the file's, where
+`File read-all`'s string measures only to its first NUL.
+
+**`Decimal pi`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and
+`atan2`; `fixed-sqrt` and `fixed-atan2`.** ([#1562]) The Decimal
+functions are correct to the precision set by `Decimal precision!`,
+however near the argument is to a multiple of pi/2. In `x/num/fixed`,
+the square root of a fixed-point value, rounded down, and the angle of
+a point by CORDIC, both exact by their definitions on any word.
+
+**Sdl and Web poll answer the mouse wheel.** ([#1567]) A wheel or
+trackpad scroll comes back as `(mouse-wheel DX DY X Y)` in whole
+steps, DY positive away from the user, from both front ends.
+
+**`compile-fn!` compiles a call whose head is a form.** ([#1560])
+`((first fs) x)`, `((self reader) text)` and the like were refused as
+calls whose head is not a name. The head's value is now held in a
+local and called as a parameter or local is: a closure or a primitive
+with values, any other value with its first operand as its selector
+when that is a name.
+
+**A compiled bundle image carries the root's hot closures compiled.**
+([#1548]) `compile-root!`, which a bundle with `(image compiled)` runs
+before its state image is written, now also compiles `str=?`,
+`%rev-onto`, `%fold-go` and the class table's lookup `%tab-find!`.
+These are defined where no `(def image-compiled #t)` mark can reach
+them. They compile again as the image loads rather than at their first
+call. x-awk's amalgamation benchmark runs in about 9.5 s instead of
+11 s.
+
+**`x/tui/page` is compiled into an `(image compiled)` image.**
+([#1552]) A Markdown page lays out about three times as fast: 2,000
+paragraphs wrapped to 9,999 lines in 1.65 s, 4.9 s interpreted.
+
+**`Str8 upcase` and `Str8 downcase` are about 15 times faster.**
+([#1563]) They walk the string's bytes directly instead of building a
+list of characters and mapping `Char upcase` or `Char downcase` over
+it. Measured with `(Sys clock)` over 500 calls after a
+`(Heap collect)`, helium, engine v0.2.32: `(Str8 upcase "foo_bar")`
+went from 578 to 38 µs a call, `(Str8 downcase "FOO_BAR")` from 578 to
+26 µs, and a 58-byte assembler line from 2,721 to 124 µs. ASCII
+letters only, as before; other bytes, UTF-8 included, pass through.
+
+**Metal starts a GPU step for less.** ([#1559]) The loop that encodes
+a run's steps is compiled when `x/sys/darwin/metal` loads in a dialect
+that has the compiler, so each step costs about a quarter of the CPU
+time it did; GPT-2 small runs about 20% faster a token.
+
+**A held note's rows are placed at the cost of one row.** ([#1558]) A
+note's start found the pattern playing again for each row it is held
+over, and counted each row's ticks one at a time; it finds the pattern
+once and counts the ticks with one product. x-tracker's demo song
+lantern, 200 blocks at tension 50: 0.54 s on v0.67.0, 0.50 s with
+this, 0.49 s on v0.64.0.
+
+**A state image of a library that reads a float from text at load is
+written again.** ([#1555]) v0.67.0 refused it with four unnameable
+words: the text reader's handler lists held the tower's compiled entry
+tests past the writer's switch to their interpreted twins.
+
+**A compiled bundle image no longer crashes when its first compile
+happens inside another.** ([#1547]) After a state image load,
+`compile-fn!` entries compile at their first call, and the first of
+those compiles also puts a routine in the base's `callable-apply`
+slot. When that first compile was itself reached from inside another
+entry's first call, the slot was set up twice and the routine ended up
+calling itself, so the process died with a segmentation fault. x-awk
+on v0.67.0 crashed this way on `printf`, `sprintf` and `print 1.5`.
+The slot is now set up once.
+
+**A connection that sends nothing no longer stops a `Web` program.**
+([#1561]) A browser opens spare connections and may send nothing on
+them. `Web` read each new connection's request with a blocking `recv`
+until the blank line, so one silent connection held up `poll`, `show!`
+and every other call for good. A connection is now kept pending with
+what it has sent so far, read only when `poll` says it has bytes, and
+answered once its request is whole; one that sends no whole request
+within ten seconds is closed unanswered.
+
+**A long generate on the GPU no longer grows without bound.** ([#1568])
+`Transformer generate` and the picks built on it collected nothing
+between positions where the weights are held on the GPU; the heap is
+now collected after each one.
+
+**`bundle-bump.yml` keeps a bundle on the latest release.** ([#1546])
+Called on a schedule, `.github/workflows/bundle-bump.yml` opens a pull
+request that moves `(requires-release ...)` with `x -l bundle --
+bump`, and approves the checks GitHub holds on it so the bundle's CI
+runs.
+
+[#1546]: https://github.com/jonruttan/x-lang/pull/1546
+[#1547]: https://github.com/jonruttan/x-lang/pull/1547
+[#1548]: https://github.com/jonruttan/x-lang/pull/1548
+[#1549]: https://github.com/jonruttan/x-lang/pull/1549
+[#1550]: https://github.com/jonruttan/x-lang/pull/1550
+[#1551]: https://github.com/jonruttan/x-lang/pull/1551
+[#1552]: https://github.com/jonruttan/x-lang/pull/1552
+[#1554]: https://github.com/jonruttan/x-lang/pull/1554
+[#1555]: https://github.com/jonruttan/x-lang/pull/1555
+[#1556]: https://github.com/jonruttan/x-lang/pull/1556
+[#1558]: https://github.com/jonruttan/x-lang/pull/1558
+[#1559]: https://github.com/jonruttan/x-lang/pull/1559
+[#1560]: https://github.com/jonruttan/x-lang/pull/1560
+[#1561]: https://github.com/jonruttan/x-lang/pull/1561
+[#1562]: https://github.com/jonruttan/x-lang/pull/1562
+[#1563]: https://github.com/jonruttan/x-lang/pull/1563
+[#1564]: https://github.com/jonruttan/x-lang/pull/1564
+[#1565]: https://github.com/jonruttan/x-lang/pull/1565
+[#1566]: https://github.com/jonruttan/x-lang/pull/1566
+[#1567]: https://github.com/jonruttan/x-lang/pull/1567
+[#1568]: https://github.com/jonruttan/x-lang/pull/1568
+[#1569]: https://github.com/jonruttan/x-lang/pull/1569
+[#1570]: https://github.com/jonruttan/x-lang/pull/1570
+
 ## [0.67.0] - 2026-11-28
 
 **`Gpu` reaches a Vulkan device, and a GPU kernel is a grid form
