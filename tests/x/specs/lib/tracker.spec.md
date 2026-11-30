@@ -249,23 +249,6 @@ reached and what is sounding.
 ---
     ((('echo 30 40 20) ('phase 1 3 500 40 50) ('drive 200 50)) "two" (('reverb 100 70 30) ('limit 90 100)))
 
-### a song's convolve goes over the mixer with the sample it names
-
-```x
-(do (import x/audio/tracker) (import x/audio/mixer) (import x/core/doors mem-set ptr-set! str->ptr str-make)
-  (def pcm (str-make 32))
-  (mem-set (str->ptr pcm) 0 32)
-  (ptr-set! (str->ptr pcm) 1 64 1)
-  (Mixer sample! (lit spec-room) pcm 16 8000 "C4")
-  (def m (Mixer make 8000 16))
-  (def t (Tracker make (lit (song "wet" (bpm 600) (rows 4) (convolve spec-room 30 2) (limit 90 100)
-                                  (instrument a) (pattern p (a "A3")) (order p)))))
-  (Tracker play! t m)
-  (List map rest (Mixer effects m)))
-```
----
-    (('convolve 'spec-room 30 2) ('limit 90 100))
-
 ## names
 
 ### a song's own names follow its tempo, tension and pace, and its lets are worked out from them in order

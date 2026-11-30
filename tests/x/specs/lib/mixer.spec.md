@@ -592,6 +592,23 @@ lost, and they differ.
 ---
     (#t #f)
 
+### a song's convolve goes over the mixer with the sample it names
+
+```x
+(do (import x/audio/tracker) (import x/audio/mixer) (import x/core/doors mem-set ptr-set! str->ptr str-make)
+  (def pcm (str-make 32))
+  (mem-set (str->ptr pcm) 0 32)
+  (ptr-set! (str->ptr pcm) 1 64 1)
+  (Mixer sample! (lit spec-room) pcm 16 8000 "C4")
+  (def m (Mixer make 8000 16))
+  (def t (Tracker make (lit (song "wet" (bpm 600) (rows 4) (convolve spec-room 30 2) (limit 90 100)
+                                  (instrument a) (pattern p (a "A3")) (order p)))))
+  (Tracker play! t m)
+  (List map rest (Mixer effects m)))
+```
+---
+    (('convolve 'spec-room 30 2) ('limit 90 100))
+
 ### a convolve names a sample, takes a block of a power of two, and an impulse that is not silent
 
 ```x
