@@ -18,8 +18,9 @@
 ;
 ; and inlines: a (link HREF TITLE INLINES), b and strong (strong INLINES),
 ; i, em, cite, dfn and var (emph INLINES), code, kbd, samp and tt (code
-; TEXT), br (hardbreak), img its alt text.  A form's fields are inlines
-; too, each (field TYPE NAME VALUE ON OPTIONS FORM):
+; TEXT), br (hardbreak), img (image SRC TITLE INLINES), INLINES its alt
+; text.  A form's fields are inlines too, each (field TYPE NAME VALUE ON
+; OPTIONS FORM):
 ;
 ;   input                     TYPE text, search, password, email, url,
 ;                             number, hidden, checkbox, radio, file or
@@ -642,6 +643,14 @@
            (#t (do (unless (eq? (%ht-nth 1 f) (lit hidden)) (%set-first! sp #f))
                    (pair f out))))))
 
+; An img as (image SRC TITLE INLINES): SRC its src or "", TITLE its title or
+; nil, INLINES its alt text collapsed to one line, none for no alt.
+(def %ht-image
+  (fn (_ x)
+    ((fn (_ alt)
+       (list (lit image) (%ht-attr-or x "src" "") (%ht-attr x "title") (match ((str=? alt "") ()) (#t (list alt)))))
+     (%ht-rtrim (first (%ht-collapse (%ht-attr-or x "alt" "") #t))))))
+
 ; KIDS, in order, as inlines onto OUT, last first; SP a cell holding whether
 ; a space is pending.
 (def %ht-inlines
@@ -657,7 +666,7 @@
                         (match
                           ((%ht-in? (%ht-flags x) %ht-dropped) out)
                           ((eq? name (lit br)) (do (%set-first! sp #t) (pair (list (lit hardbreak)) (%ht-trim-end out))))
-                          ((eq? name (lit img)) (%ht-text-onto (collapsed! (%ht-attr-or x "alt" "")) out))
+                          ((eq? name (lit img)) (do (%set-first! sp #f) (pair (%ht-image x) out)))
                           ((eq? name (lit input)) (%ht-field-onto (%ht-input x) sp out))
                           ((eq? name (lit textarea)) (%ht-field-onto (%ht-textarea x) sp out))
                           ((eq? name (lit select)) (%ht-field-onto (%ht-select x) sp out))
@@ -857,7 +866,7 @@
     (see parse) (see title))
   (static
     (method parse (self (param text STRING "HTML text"))
-      (doc "Parse HTML into a list of blocks as (Markdown parse) answers them: (heading LEVEL INLINES), (paragraph INLINES), (code-block INFO TEXT), (block-quote BLOCKS), (list ORDERED? START TIGHT? ITEMS) with each item a list of blocks, (thematic-break), (table HEADER? ALIGNS ROWS) with each row a list of cells and each cell its inlines, a caption a paragraph before it.  Inlines are strings and (emph INLINES), (strong INLINES), (code TEXT), (link HREF TITLE INLINES), (hardbreak), and a form's fields, (field TYPE NAME VALUE ON OPTIONS FORM): TYPE text, search, password, email, url, number, hidden, file, textarea, checkbox, radio, select or submit, ON whether a box is checked, OPTIONS a select's (VALUE . LABEL) options or a button element's one, FORM the form's (INDEX ACTION METHOD ENCODING), ENCODING multipart or urlencoded, or nil.  Tolerant of unclosed p, li, td and th, attributes in either quote or none, and names in any case; head, script, style and comments are dropped, entities decoded, white space collapsed."
+      (doc "Parse HTML into a list of blocks as (Markdown parse) answers them: (heading LEVEL INLINES), (paragraph INLINES), (code-block INFO TEXT), (block-quote BLOCKS), (list ORDERED? START TIGHT? ITEMS) with each item a list of blocks, (thematic-break), (table HEADER? ALIGNS ROWS) with each row a list of cells and each cell its inlines, a caption a paragraph before it.  Inlines are strings and (emph INLINES), (strong INLINES), (code TEXT), (link HREF TITLE INLINES), (image SRC TITLE INLINES) for an img, INLINES its alt text, (hardbreak), and a form's fields, (field TYPE NAME VALUE ON OPTIONS FORM): TYPE text, search, password, email, url, number, hidden, file, textarea, checkbox, radio, select or submit, ON whether a box is checked, OPTIONS a select's (VALUE . LABEL) options or a button element's one, FORM the form's (INDEX ACTION METHOD ENCODING), ENCODING multipart or urlencoded, or nil.  Tolerant of unclosed p, li, td and th, attributes in either quote or none, and names in any case; head, script, style and comments are dropped, entities decoded, white space collapsed."
         (returns LIST "The page's blocks")
         (example "(Html parse \"<UL><li>one<li><a href=/u title='t'>two</a></UL>\")" "(('list #f () #t ((('paragraph (\"one\"))) (('paragraph (('link \"/u\" \"t\" (\"two\"))))))))")
         (example "(Html parse \"<pre>\\nx &lt; y\\n</pre><hr><blockquote>q</blockquote>\")" "(('code-block \"\" \"x < y\\n\") ('thematic-break) ('block-quote (('paragraph (\"q\")))))")
