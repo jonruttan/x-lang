@@ -42,6 +42,17 @@ on port 0 and reads the port back with local-port.
 ---
     (('mouse-down 'left 3 4) ('mouse-up 'right -1 9) ('mouse-motion 12 5 ('left 'right)) ('mouse-motion 0 0 ()))
 
+### the wheel's message makes Sdl's mouse-wheel, its steps signed
+
+```x
+(do (import x/sys/web) (import x/core/doors char->int)
+  (def w-msg (fn (_ s) (Web %event (List map char->int (Str8 ->list s)))))
+  (list (w-msg "mouse-wheel 0 1 12 5")
+        (w-msg "mouse-wheel -2 -3 0 -1")))
+```
+---
+    (('mouse-wheel 0 1 12 5) ('mouse-wheel -2 -3 0 -1))
+
 ### a mask comes off four bytes round
 
 ```x
