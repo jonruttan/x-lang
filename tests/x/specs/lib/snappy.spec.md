@@ -21,7 +21,7 @@ region and `%sn-bytes` reads one back.
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 5 16 104 101 108 108 111))
   (def %sn-want (list 104 101 108 108 111))
-  (def %sn-r (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))
+  (def %sn-r (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))
   (write (list (equal? (%sn-bytes (first %sn-r) (first (rest %sn-r))) %sn-want)
                (first (rest %sn-r)) (first (rest (rest %sn-r))))))
 ```
@@ -45,7 +45,7 @@ region and `%sn-bytes` reads one back.
     129 136 143 150 157 164 171 178 185 192 199 206 213 220 227 234 241 248
     255 6 13 20 27 34 41 48 55 62 69 76 83 90 97 104 111 118 125 132 139 146
     153 160 167 174 181 188))
-  (def %sn-r (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))
+  (def %sn-r (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))
   (write (list (equal? (%sn-bytes (first %sn-r) (first (rest %sn-r))) %sn-want)
                (first (rest %sn-r)) (first (rest (rest %sn-r))))))
 ```
@@ -89,7 +89,7 @@ region and `%sn-bytes` reads one back.
     66 77 88 99 110 121 132 143 154 165 176 187 198 209 220 231 242 253 8 19
     30 41 52 63 74 85 96 107 118 129 140 151 162 173 184 195 206 217 228 239
     250 5 16 27 38 38 49 60 71))
-  (def %sn-r (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))
+  (def %sn-r (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))
   (write (list (equal? (%sn-bytes (first %sn-r) (first (rest %sn-r))) %sn-want)
                (first (rest %sn-r)) (first (rest (rest %sn-r))))))
 ```
@@ -107,7 +107,7 @@ region and `%sn-bytes` reads one back.
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 6 248 5 0 0 1 14 27 40 53 66))
   (def %sn-want (list 1 14 27 40 53 66))
-  (def %sn-r (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))
+  (def %sn-r (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))
   (write (list (equal? (%sn-bytes (first %sn-r) (first (rest %sn-r))) %sn-want)
                (first (rest %sn-r)) (first (rest (rest %sn-r))))))
 ```
@@ -125,7 +125,7 @@ region and `%sn-bytes` reads one back.
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 7 252 6 0 0 0 2 19 36 53 70 87 104))
   (def %sn-want (list 2 19 36 53 70 87 104))
-  (def %sn-r (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))
+  (def %sn-r (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))
   (write (list (equal? (%sn-bytes (first %sn-r) (first (rest %sn-r))) %sn-want)
                (first (rest %sn-r)) (first (rest (rest %sn-r))))))
 ```
@@ -143,7 +143,7 @@ region and `%sn-bytes` reads one back.
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 12 12 97 98 99 100 17 4))
   (def %sn-want (list 97 98 99 100 97 98 99 100 97 98 99 100))
-  (def %sn-r (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))
+  (def %sn-r (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))
   (write (list (equal? (%sn-bytes (first %sn-r) (first (rest %sn-r))) %sn-want)
                (first (rest %sn-r)) (first (rest (rest %sn-r))))))
 ```
@@ -161,7 +161,7 @@ region and `%sn-bytes` reads one back.
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 9 8 120 121 122 22 3 0))
   (def %sn-want (list 120 121 122 120 121 122 120 121 122))
-  (def %sn-r (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))
+  (def %sn-r (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))
   (write (list (equal? (%sn-bytes (first %sn-r) (first (rest %sn-r))) %sn-want)
                (first (rest %sn-r)) (first (rest (rest %sn-r))))))
 ```
@@ -179,7 +179,7 @@ region and `%sn-bytes` reads one back.
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 6 4 112 113 15 2 0 0 0))
   (def %sn-want (list 112 113 112 113 112 113))
-  (def %sn-r (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))
+  (def %sn-r (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))
   (write (list (equal? (%sn-bytes (first %sn-r) (first (rest %sn-r))) %sn-want)
                (first (rest %sn-r)) (first (rest (rest %sn-r))))))
 ```
@@ -197,7 +197,7 @@ region and `%sn-bytes` reads one back.
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 10 0 97 21 1))
   (def %sn-want (list 97 97 97 97 97 97 97 97 97 97))
-  (def %sn-r (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))
+  (def %sn-r (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))
   (write (list (equal? (%sn-bytes (first %sn-r) (first (rest %sn-r))) %sn-want)
                (first (rest %sn-r)) (first (rest (rest %sn-r))))))
 ```
@@ -216,7 +216,7 @@ region and `%sn-bytes` reads one back.
   (def %sn-in (list 42 4 97 98 158 2 0))
   (def %sn-want (list 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97
     98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98))
-  (def %sn-r (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))
+  (def %sn-r (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))
   (write (list (equal? (%sn-bytes (first %sn-r) (first (rest %sn-r))) %sn-want)
                (first (rest %sn-r)) (first (rest (rest %sn-r))))))
 ```
@@ -232,7 +232,7 @@ region and `%sn-bytes` reads one back.
       (do ((fn (self i l) (unless (null? l) (do ((prim-ref (lit ptr) (lit set!)) p i (first l) 1) (self (+ i 1) (rest l))))) 0 bs) r)))))
   (def %sn-bytes (fn (_ r n) (let ((p ((prim-ref (lit str) (lit ->ptr)) r)))
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
-  (def %sn-r (Snappy raw (%sn-region (list 0)) 0 1))
+  (def %sn-r (Snappy decode (%sn-region (list 0)) 0 1))
   (write (rest %sn-r)))
 ```
 ---
@@ -250,7 +250,7 @@ region and `%sn-bytes` reads one back.
   (def %sn-bytes (fn (_ r n) (let ((p ((prim-ref (lit str) (lit ->ptr)) r)))
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 8 12 97 98 99 100 1 0))
-  (write (guard (e (list (Err label e) (e msg))) (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))))
+  (write (guard (e (list (Err label e) (e msg))) (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))))
 ```
 ---
     ('value "Snappy: a copy offset of 0")
@@ -265,7 +265,7 @@ region and `%sn-bytes` reads one back.
   (def %sn-bytes (fn (_ r n) (let ((p ((prim-ref (lit str) (lit ->ptr)) r)))
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 8 12 97 98 99 100 14 5 0))
-  (write (guard (e (list (Err label e) (e msg))) (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))))
+  (write (guard (e (list (Err label e) (e msg))) (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))))
 ```
 ---
     ('value "Snappy: a copy offset before the start of the output")
@@ -280,7 +280,7 @@ region and `%sn-bytes` reads one back.
   (def %sn-bytes (fn (_ r n) (let ((p ((prim-ref (lit str) (lit ->ptr)) r)))
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 3 12 97 98 99 100))
-  (write (guard (e (list (Err label e) (e msg))) (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))))
+  (write (guard (e (list (Err label e) (e msg))) (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))))
 ```
 ---
     ('value "Snappy: the output runs past the declared length")
@@ -295,7 +295,7 @@ region and `%sn-bytes` reads one back.
   (def %sn-bytes (fn (_ r n) (let ((p ((prim-ref (lit str) (lit ->ptr)) r)))
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 6 12 97 98 99 100))
-  (write (guard (e (list (Err label e) (e msg))) (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))))
+  (write (guard (e (list (Err label e) (e msg))) (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))))
 ```
 ---
     ('value "Snappy: the output is shorter than the declared length")
@@ -310,7 +310,7 @@ region and `%sn-bytes` reads one back.
   (def %sn-bytes (fn (_ r n) (let ((p ((prim-ref (lit str) (lit ->ptr)) r)))
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 5 16 97 98 99))
-  (write (guard (e (list (Err label e) (e msg))) (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))))
+  (write (guard (e (list (Err label e) (e msg))) (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))))
 ```
 ---
     ('value "Snappy: the input ends inside a literal")
@@ -325,7 +325,7 @@ region and `%sn-bytes` reads one back.
   (def %sn-bytes (fn (_ r n) (let ((p ((prim-ref (lit str) (lit ->ptr)) r)))
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in (list 8 12 97 98 99 100 14 4))
-  (write (guard (e (list (Err label e) (e msg))) (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))))
+  (write (guard (e (list (Err label e) (e msg))) (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))))
 ```
 ---
     ('value "Snappy: the input ends inside an element")
@@ -340,7 +340,7 @@ region and `%sn-bytes` reads one back.
   (def %sn-bytes (fn (_ r n) (let ((p ((prim-ref (lit str) (lit ->ptr)) r)))
     ((fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (& ((prim-ref (lit ptr) (lit ref)) p i 1) 255) acc)))) (- n 1) ()))))
   (def %sn-in ())
-  (write (guard (e (list (Err label e) (e msg))) (Snappy raw (%sn-region %sn-in) 0 (List length %sn-in)))))
+  (write (guard (e (list (Err label e) (e msg))) (Snappy decode (%sn-region %sn-in) 0 (List length %sn-in)))))
 ```
 ---
     ('value "Snappy: the input ends inside the declared length")
@@ -351,8 +351,143 @@ region and `%sn-bytes` reads one back.
 
 ```x
 (do (import x/codec/snappy)
-  (let ((d (Snappy raw "\x05\x10hello")))
+  (let ((d (Snappy decode "\x05\x10hello")))
     (write (list (Str8 sub 0 (first (rest d)) (first d)) (first (rest (rest d)))))))
 ```
 ---
     ("hello" 7)
+
+## encoding
+
+Each block below is what `Snappy encode` writes, checked against the input
+by a reference decoder outside x-lang, and read back here by `Snappy decode`.
+
+### nothing: a declared length of 0 and no elements
+
+```x
+(do (import x/codec/snappy) (import x/codec/bytes)
+  (def %sn-in (Bytes of-hex ""))
+  (def %sn-c (Snappy encode (first %sn-in) 0 (Bytes length %sn-in)))
+  (def %sn-d (Snappy decode (first %sn-c) 0 (first (rest %sn-c))))
+  (write (list (Bytes same? (Bytes region (first %sn-d) 0 (first (rest %sn-d))) %sn-in)
+               (first (rest %sn-c)) (Bytes hex (Bytes region (first %sn-c) 0 (first (rest %sn-c)))))))
+```
+---
+    (#t 1 "00")
+
+### a short input: one literal
+
+```x
+(do (import x/codec/snappy) (import x/codec/bytes)
+  (def %sn-in (Bytes of-hex "68656c6c6f"))
+  (def %sn-c (Snappy encode (first %sn-in) 0 (Bytes length %sn-in)))
+  (def %sn-d (Snappy decode (first %sn-c) 0 (first (rest %sn-c))))
+  (write (list (Bytes same? (Bytes region (first %sn-d) 0 (first (rest %sn-d))) %sn-in)
+               (first (rest %sn-c)) (Bytes hex (Bytes region (first %sn-c) 0 (first (rest %sn-c)))))))
+```
+---
+    (#t 7 "051068656c6c6f")
+
+### a run: one literal, then a copy one byte back
+
+```x
+(do (import x/codec/snappy) (import x/codec/bytes)
+  (def %sn-in (Bytes of-hex "6161616161616161616161616161616161616161"))
+  (def %sn-c (Snappy encode (first %sn-in) 0 (Bytes length %sn-in)))
+  (def %sn-d (Snappy decode (first %sn-c) 0 (first (rest %sn-c))))
+  (write (list (Bytes same? (Bytes region (first %sn-d) 0 (first (rest %sn-d))) %sn-in)
+               (first (rest %sn-c)) (Bytes hex (Bytes region (first %sn-c) 0 (first (rest %sn-c)))))))
+```
+---
+    (#t 6 "1400614a0100")
+
+### a long copy: split in pieces of 64, the last in the 1-byte-offset form
+
+```x
+(do (import x/codec/snappy) (import x/codec/bytes)
+  (def %sn-in (Bytes of-hex "6162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"))
+  (def %sn-c (Snappy encode (first %sn-in) 0 (Bytes length %sn-in)))
+  (def %sn-d (Snappy decode (first %sn-c) 0 (first (rest %sn-c))))
+  (write (list (Bytes same? (Bytes region (first %sn-d) 0 (first (rest %sn-d))) %sn-in)
+               (first (rest %sn-c)) (Bytes hex (Bytes region (first %sn-c) 0 (first (rest %sn-c)))))))
+```
+---
+    (#t 16 "c801046162fe0200fe0200fe02000902")
+
+### a repeat 100 bytes back between two literals of the 60 form
+
+```x
+(do (import x/codec/snappy) (import x/codec/bytes)
+  (def %sn-in (Bytes of-hex "d7232b2e4146d5978920446ca35bc53b1b3e4843b131957b0d4fc4eb0ea4734bc72135d87ad8b859e6ef81149bb3ff9b082e512d4337bda368cb7a29a78c0d0478d6de5ecda9b9b9383c30cb49aa0ab2f5a49d2449f8b845161e737cc91740b0e5458674d7232b2e4146d5978920446ca35bc53b1b3e4843b131957b0d4fc4eb0ea4734bc72135d87ad8b859e6ef81149bb3ff9b082e512d4337bda368cb7a29a78c0d0478d6de5ecda9b9b9383c30cb49aa0ab2f5a49d2449f8b845161e737cc91740b0e5458674a6ec4042d27e070a83633c99c73ddd4e1204970f4f39ff48eb4455fa42c923f0f5c8d55bff2953a7d47708ad2a748f76a3c557d97e2fe6af9424a163746a3d329671ee6ab67dc4f4db8ba4d64a2dddf72fe50bb86b5119fd238c89000b93ca0344b40a87"))
+  (def %sn-c (Snappy encode (first %sn-in) 0 (Bytes length %sn-in)))
+  (def %sn-d (Snappy decode (first %sn-c) 0 (first (rest %sn-c))))
+  (write (list (Bytes same? (Bytes region (first %sn-d) 0 (first (rest %sn-d))) %sn-in)
+               (first (rest %sn-c)) (Bytes hex (Bytes region (first %sn-c) 0 (first (rest %sn-c)))))))
+```
+---
+    (#t 212 "ac02f063d7232b2e4146d5978920446ca35bc53b1b3e4843b131957b0d4fc4eb0ea4734bc72135d87ad8b859e6ef81149bb3ff9b082e512d4337bda368cb7a29a78c0d0478d6de5ecda9b9b9383c30cb49aa0ab2f5a49d2449f8b845161e737cc91740b0e5458674fe64008e6400f063a6ec4042d27e070a83633c99c73ddd4e1204970f4f39ff48eb4455fa42c923f0f5c8d55bff2953a7d47708ad2a748f76a3c557d97e2fe6af9424a163746a3d329671ee6ab67dc4f4db8ba4d64a2dddf72fe50bb86b5119fd238c89000b93ca0344b40a87")
+
+### text: literals and copies of both forms
+
+```x
+(do (import x/codec/snappy) (import x/codec/bytes)
+  (def %sn-in (Bytes of-hex "536e61707079206973206120636f6d7072657373696f6e20666f726d61743b20536e6170707920626c6f636b73206172652077686174205061727175657420706167657320686f6c642c20616e64205061727175657420706167657320617265207768617420536e6170707920626c6f636b7320686f6c642e"))
+  (def %sn-c (Snappy encode (first %sn-in) 0 (Bytes length %sn-in)))
+  (def %sn-d (Snappy decode (first %sn-c) 0 (first (rest %sn-c))))
+  (write (list (Bytes same? (Bytes region (first %sn-d) 0 (first (rest %sn-d))) %sn-in)
+               (first (rest %sn-c)) (Bytes hex (Bytes region (first %sn-c) 0 (first (rest %sn-c)))))))
+```
+---
+    (#t 88 "797c536e61707079206973206120636f6d7072657373696f6e20666f726d61743b200d2098626c6f636b73206172652077686174205061727175657420706167657320686f6c642c20616e643a1800152f364600012f002e")
+
+### an input of two pieces: 70000 zeros
+
+```x
+(do (import x/codec/snappy) (import x/codec/bytes)
+  (def %sn-in (Bytes zeros 70000))
+  (def %sn-c (Snappy encode (first %sn-in) 0 70000))
+  (def %sn-d (Snappy decode (first %sn-c) 0 (first (rest %sn-c))))
+  (write (list (Bytes same? (Bytes region (first %sn-d) 0 (first (rest %sn-d))) %sn-in) (first (rest %sn-c)))))
+```
+---
+    (#t 3289)
+
+## collection inside the loops
+
+Each loop collects every 4096 turns; these run past that many, so the
+regions the loops write through their addresses are shown to stay put.
+
+### an encode of more positions than one window
+
+```x
+(do (import x/codec/snappy) (import x/codec/bytes)
+  (def %sn-in (Bytes random 5000))
+  (def %sn-c (Snappy encode (first %sn-in) 0 5000))
+  (def %sn-d (Snappy decode (first %sn-c) 0 (first (rest %sn-c))))
+  (write (list (Bytes same? (Bytes region (first %sn-d) 0 (first (rest %sn-d))) %sn-in) (first (rest %sn-d)))))
+```
+---
+    (#t 5000)
+
+### a decode of more elements than one window
+
+```x
+(do (import x/codec/snappy) (import x/codec/bytes) (import x/sys/gc)
+  (def %sn-w (Bytes writer))
+  (def %sn-want (Bytes writer))
+  ; 5000 as a varint, then 5000 literals of one byte each
+  (Bytes put-u8 %sn-w 136)
+  (Bytes put-u8 %sn-w 39)
+  ((fn (self k)
+     (when (< k 5000)
+       (Bytes put-u16 %sn-w (& k 255))
+       (Bytes put-u8 %sn-want (& k 255))
+       (when (= (& k 1023) 1023) (Heap collect))
+       (self (+ k 1))))
+   0)
+  (def %sn-in (Bytes written %sn-w))
+  (def %sn-d (Snappy decode (first %sn-in) (first (rest %sn-in)) (Bytes length %sn-in)))
+  (write (list (Bytes same? (Bytes region (first %sn-d) 0 (first (rest %sn-d))) (Bytes written %sn-want)) (first (rest %sn-d)))))
+```
+---
+    (#t 5000)
