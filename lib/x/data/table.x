@@ -1016,13 +1016,20 @@
   (method %join-ids (self other keys total)
     (let go ((left keys) (ids ()) (bound 1))
       (if (null? left) (pair bound (Vector from-list ids))
-        (let ((column (Column from (List append ((self column (first left)) ->list) ((other column (first left)) ->list)))))
+        (let ((column (self %join-column (self column (first left)) (other column (first left)))))
           (let ((numbered (self %join-numbers column total)))
             (go (rest left)
                 (if (null? ids) (rest numbered)
                   (List map (fn (_ a b) (if (if (< a 0) #t (< b 0)) -1 (+ (* a (first numbered)) b)))
                             ids (rest numbered)))
                 (* bound (first numbered))))))))
+
+  ; MINE's values then THEIRS' as one column: their tensors appended
+  ; where both hold numbers of one encoding, else from the values.
+  (method %join-column (self mine theirs)
+    (if (if (eq? (mine encoding) (theirs encoding)) (not (eq? (mine encoding) (lit any))) #f)
+      (Column from (Tensor append (mine tensor) (theirs tensor)))
+      (Column from (List append (mine ->list) (theirs ->list)))))
 
   ; (COUNT . NUMBERS): a number below COUNT for each of COLUMN's TOTAL
   ; values, the same for equal values, and -1 for a missing one.  A column
