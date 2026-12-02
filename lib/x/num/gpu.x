@@ -4,9 +4,9 @@
 ; no system: it asks the backends it knows for one that is available,
 ; x/sys/darwin/metal on macOS and x/sys/vulkan elsewhere.  A backend
 ; answers the same messages -- available?, buffer, pointer, run, release,
-; and %kernel, %step and %run-steps -- and a kernel is a grid form
-; (x/tool/grid-form), written once, which each backend turns into what its
-; device takes.
+; and %kernel, %step, %run-steps, %pass, %pass-run and %pass-done -- and
+; a kernel is a grid form (x/tool/grid-form), written once, which each
+; backend turns into what its device takes.
 ;
 ;   (Gpu available?)   -> #t when this host has a GPU a backend reaches
 ;   (Gpu hold t)       -> a copy of t, in f32, whose bytes the GPU holds
@@ -292,6 +292,27 @@
         (returns ANY "nil")
         (sample "(Gpu %steps-run (list step))" "nil"))
       ((Gpu %need-backend) %run-steps steps))
+
+    ; A caller that runs the same steps many times, over buffers whose
+    ; contents change between runs, records them once as a pass: a run of
+    ; the pass costs the backend a few calls, however many steps it holds.
+    (method %pass (self (param steps LIST "Steps from %step, at least one"))
+      (doc "The steps recorded once, to run in order each time %pass-run is asked. The steps' buffers must be held as long as the pass is."
+        (returns LIST "The pass; give it back with %pass-done")
+        (sample "(Gpu %pass (list step))" "a pass"))
+      ((Gpu %need-backend) %pass steps))
+
+    (method %pass-run (self (param pass LIST "A pass from %pass"))
+      (doc "Run the pass's steps in order and wait for them all, each step seeing what its buffers hold now."
+        (returns ANY "nil")
+        (sample "(Gpu %pass-run pass)" "nil"))
+      ((Gpu %need-backend) %pass-run pass))
+
+    (method %pass-done (self (param pass LIST "A pass from %pass"))
+      (doc "Give the pass back. Its steps' buffers stay the caller's."
+        (returns ANY "nil")
+        (sample "(Gpu %pass-done pass)" "nil"))
+      ((Gpu %need-backend) %pass-done pass))
 
     (method %words (self (param values LIST "Integers from 0, each below 2 to the 32nd"))
       (doc "A buffer holding the values as 32-bit words, in order; give it back with %words-done."

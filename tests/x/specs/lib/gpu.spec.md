@@ -311,6 +311,34 @@ into a third.
 ---
     (42 40)
 
+### a pass runs its steps in order, again for what their buffers hold now
+
+A pass is a list of steps recorded once and run as often as asked. Here
+one step writes the sum of two words into a third, and the next doubles
+that into a fourth, so it reads what the first wrote. Between the two
+runs a word is changed, and the second run sees it.
+
+```x
+(import x/num/gpu)
+(if (Gpu available?)
+  (let ((sum (lit (fn (_ w) (i32-set! w 2 (+ (i32-ref w 0) (i32-ref w 1))))))
+        (twice (lit (fn (_ w) (i32-set! w 3 (+ (i32-ref w 2) (i32-ref w 2))))))
+        (w (Gpu %words (list 40 2 0 0))))
+    (let ((pass (Gpu %pass (list (Gpu %step (lit pass-sum) sum (list w) 1 1)
+                                 (Gpu %step (lit pass-twice) twice (list w) 1 1)))))
+      (Gpu %pass-run pass)
+      (let ((first-run (Gpu %word w 3)))
+        (Gpu %word! w 0 8)
+        (Gpu %pass-run pass)
+        (let ((r (list first-run (Gpu %word w 3))))
+          (Gpu %pass-done pass)
+          (Gpu %words-done w)
+          r))))
+  (list 84 20))
+```
+---
+    (84 20)
+
 ### a team's members each take a share, and team-sum adds the shares up
 
 A kernel that names a team is run by one at each grid point. Here a point

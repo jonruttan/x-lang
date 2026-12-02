@@ -489,8 +489,8 @@
 ; --- one new position, on the GPU -------------------------------------------------
 ; A run on the GPU costs its command buffer and its wait whatever it works
 ; out, and a position's work is about 130 small steps.  Where the weights
-; are held, generate makes the work for one position once (%tf-work) and
-; runs it as one command buffer for each position (Gpu %steps-run): a
+; are held, generate makes the work for one position once (%tf-work),
+; records it as a pass and runs the pass for each position (Gpu %pass): a
 ; kernel for each kind of step, over buffers made once.  The rows worked
 ; in are shared by every block, since the steps run in order.
 ;
@@ -754,22 +754,26 @@
                                      (Gpu %step (lit best) %tf-best-form
                                        (list (buf best-values) best-places best best-dims) 1 1))))
                         (at-scores ((obj-ref f 13) (scores %st))))
+                  ; each recorded once, and run for each position
+                  (let ((no-scores (Gpu %pass body)) (with-scores (Gpu %pass all)))
                     (pair
                       (fn (_ id from pick)
                         (Gpu %word! place 0 from)
                         (Gpu %word! place 1 id)
-                        (Gpu %steps-run (if (null? pick) body all))
+                        (Gpu %pass-run (if (null? pick) no-scores with-scores))
                         ; the greatest is found on the GPU as the scores are
                         (let ((next (if (null? pick) ()
                                       (if (eq? pick %tf-max-at) (Gpu %word best 0) (pick at-scores many)))))
                           ; the scores are held to here, so their address stayed good
                           (do scores next)))
                       (fn (_)
+                        (Gpu %pass-done no-scores)
+                        (Gpu %pass-done with-scores)
                         (List for-each (fn (_ b) (Gpu %words-done b)) (first words))
                         (%set-first! words ())
                         (List for-each (fn (_ r) (Gpu release r)) (first holds))
                         (%set-first! holds ())
-                        ()))))))))))))
+                        ())))))))))))))
 
 ; M's work for ROWS positions: the one it keeps when that has room, else
 ; one made now and kept, the last given back.  Making the work costs
