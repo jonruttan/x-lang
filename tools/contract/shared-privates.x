@@ -177,6 +177,8 @@
 (shared "lib/x/type/class.x" %find-form "the tail of the form with a given head in a class body")
 (shared "lib/x/type/class.x" %obj-fields "an instance's fields")
 (shared "lib/x/type/class.x" %object "the OBJECT type")
+(shared "lib/x/type/class.x" %positional->store "a new's operands as a store, split with a class's fields; read by fn-compile")
+(shared "lib/x/type/class.x" %check-init-keys "raises for a store key that names no field; read by fn-compile")
 
 ; --- doc/doc.x: the registry's parts, and the colour stubs ansi.x sets --------
 (shared "lib/x/doc/doc.x" %doc-commit! "files the documentation that is pending")
