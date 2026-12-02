@@ -9,7 +9,8 @@
 ; what it decodes to.  Streams can follow one another, zero bytes between.
 ;
 ; The one filter is LZMA2, as busybox builds it: no BCJ filter, so a block
-; asking for one is refused.  LZMA2 frames LZMA as chunks of at most 64KB
+; asking for one is refused, as is a window past busybox's 64MB.  LZMA2
+; frames LZMA as chunks of at most 64KB
 ; packed: a control byte says whether the chunk is a copy or a run of
 ; decisions, and whether the window, the state or the properties are reset
 ; first.  The decisions are Unlzma's own coder, held across chunks by
@@ -22,8 +23,8 @@
 ;
 ; A stream fed a piece at a time decodes a chunk once all of it is held, so
 ; what is held between pieces is under a chunk's framing and 64KB.  A
-; stream that ends inside a chunk decodes what of the chunk it has before
-; it raises, as busybox writes it.
+; stream that ends inside a chunk decodes what of the chunk busybox does
+; before it raises: its decisions while 21 bytes are left.
 (module x/codec/unxz)
 
 (import x/type/vector)
@@ -38,6 +39,7 @@
 (def %lz-state-reset! (%chunk (lit state-reset!)))
 (def %lz-props! (%chunk (lit props!)))
 (def %lz-lzma! (%chunk (lit lzma!)))
+(def %lz-lzma-cut! (%chunk (lit lzma-cut!)))
 (def %lz-copy! (%chunk (lit copy!)))
 (def %lz-take! (%chunk (lit take!)))
 (def %lz-error? (%chunk (lit error?)))
@@ -200,6 +202,10 @@
 ; filter must be LZMA2, 0x21, with one byte of properties: the window's
 ; size, 2 or 3 times a power of two from 4KB.
 
+; busybox's unpack_xz_stream limits the window to 64MB (xz_dec_init's
+; 64*1024*1024); a larger one is its XZ_MEMLIMIT_ERROR.
+(def %WINDOW-MAX (* 64 (* 1024 1024)))
+
 (def %block-header!
   (fn (_ z size)
     (def flags (%b z 1))
@@ -220,8 +226,10 @@
     (if (int< 39 props) (%fail (lit options) "a block's window is past 3GB") ())
     ((fn (self i) (if (int< i body) (if (int= 0 (%b z i)) (self (int+ i 1)) (%fail (lit options) "a block header's padding is not zero")) ()))
      (int+ f 3))
-    (obj-set! z %DEC (%lz-decoder ((fn (self v k) (if (int< k 1) v (self (* v 2) (int- k 1))))
-                                   (int+ 2 (int& props 1)) (int+ (int>> props 1) 11))))
+    (def window ((fn (self v k) (if (int< k 1) v (self (* v 2) (int- k 1))))
+                 (int+ 2 (int& props 1)) (int+ (int>> props 1) 11)))
+    (if (< %WINDOW-MAX window) (%fail (lit options) "a block's window is past 64MB, the most busybox's unxz allows") ())
+    (obj-set! z %DEC (%lz-decoder window))
     (obj-set! z %NEEDDICT #t)
     (obj-set! z %NEEDPROPS #t)
     (obj-set! z %BHSIZE size)
@@ -255,8 +263,14 @@
     (if (if (int< (obj-ref z %BDUNC) 0) #f (< (obj-ref z %BDUNC) (obj-ref z %BUNC)))
       (%fail (lit data) "a block decodes to more than its header says") ())))
 
+; busybox's LZMA2 decoder (xz_dec_lzma2.c) decodes a symbol only while
+; LZMA_IN_REQUIRED bytes, the most one can read, are left of what it holds;
+; of a chunk the input ends inside, the last are never decoded.
+(def %LZMA-IN-REQUIRED 21)
+
 ; One chunk once all of it is held; #f when it is not held whole yet.  With
-; final?, a chunk cut short decodes what it holds and raises.
+; final?, a chunk cut short decodes what it holds as busybox does and
+; raises.
 (def %chunk!
   (fn (_ z final?)
     (def c (%b z 0))
@@ -302,7 +316,7 @@
                         (%sizes-ok! z)
                         #t)
                     (do (if (int< c 3) (%lz-copy! d (obj-ref z %IN) at avail)
-                          (%lz-lzma! d (obj-ref z %IN) at avail unpacked))
+                          (%lz-lzma-cut! d (obj-ref z %IN) at avail unpacked %LZMA-IN-REQUIRED))
                         (%fail (lit short) "the stream ends inside a chunk"))))
               #f)))))))
 
@@ -435,6 +449,16 @@
     (obj-set! z %PHASE (lit done))
     (Err raise (lit value) msg (list (pair (lit xz) kind) (pair (lit out) out)))))
 
+; A raise from finish after feed decoded a: the same raise, its output a's
+; bytes then its own, so decode's raise carries all that decode decoded.
+(def %raise-after
+  (fn (_ z a e)
+    (def o (rest (List find (fn (_ p) (and (pair? p) (eq? (first p) (lit out)))) (e data))))
+    (obj-set! z %PIECES (list (pair (first o) (first (rest o))) (pair (first a) (first (rest a)))))
+    (def out (%joined z))
+    (Err raise (lit value) (e msg)
+      (List map (fn (_ p) (if (and (pair? p) (eq? (first p) (lit out))) (pair (lit out) out) p)) (e data)))))
+
 (def %stream-new
   (fn (_)
     (def z (Vector make %NSLOTS 0))
@@ -475,7 +499,7 @@
       (def sp (%span s span))
       (def z (%stream-new))
       (def a (%feed z s (first sp) (first (rest sp))))
-      (def b (%finish z))
+      (def b (guard (e (if (%xz-error? e) (%raise-after z a e) (error e))) (%finish z)))
       (obj-set! z %PIECES (list (pair (first b) (first (rest b))) (pair (first a) (first (rest a)))))
       (def out (%joined z))
       (list (first out) (first (rest out)) (int- (first (rest sp)) (%have z))))
