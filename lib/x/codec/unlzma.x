@@ -828,6 +828,20 @@
     (if (if (int= packed (obj-ref d %INCNT)) (int= 0 (obj-ref d %CODE)) #f) ()
       (%fail (lit data) "a chunk's coder does not end with its bytes"))))
 
+; An LZMA chunk the input ends inside: the packed bytes of s held from
+; start, the coder's first five among them.  Decisions run while at least
+; wait bytes are unread, and the chunk's end is not looked for.
+(def %chunk-lzma-cut!
+  (fn (_ d s start packed unpacked wait)
+    (obj-set! d %IN (%at (str->ptr s) start))
+    (obj-set! d %INLEN packed)
+    (obj-set! d %INCNT 0)
+    (obj-set! d %INWAIT wait)
+    (obj-set! d %DONE #f)
+    (obj-set! d %DSTSIZE (int+ unpacked (int+ (obj-ref d %GLOBALPOS) (obj-ref d %DICTPOS))))
+    (%rc-init! d)
+    ((%engine-for (if (int< packed unpacked) unpacked packed)) d)))
+
 ; n bytes of s from start into the window as they are, and onto the output.
 (def %chunk-copy!
   (fn (self d s start n)
@@ -864,7 +878,7 @@
 (def unlzma-chunks
   (list (pair (lit decoder) %chunk-decoder) (pair (lit dict-reset!) %chunk-dict-reset!)
         (pair (lit state-reset!) %chunk-state-reset!) (pair (lit props!) %chunk-props!)
-        (pair (lit lzma!) %chunk-lzma!) (pair (lit copy!) %chunk-copy!)
+        (pair (lit lzma!) %chunk-lzma!) (pair (lit lzma-cut!) %chunk-lzma-cut!) (pair (lit copy!) %chunk-copy!)
         (pair (lit take!) %chunk-take!) (pair (lit error?) %lzma-error?)))
 
 ; --- The compiled engine (JIT), adopted only when it proves out --------------
@@ -1052,5 +1066,5 @@
 
 (doc (provide x/codec/unlzma Unlzma unlzma-chunks)
   (example "(do (import x/codec/bytes) (def z (Bytes of-hex \"5d00000004ffffffffffffffff00341949ee8def8c80b1e6f35b7bffffb5c80000\")) (first (rest (rest (Unlzma decode (first z) 0 (Bytes length z))))))" "33")
-  (example "(do (import x/codec/unlzma unlzma-chunks) (List map first unlzma-chunks))" "('decoder 'dict-reset! 'state-reset! 'props! 'lzma! 'copy! 'take! 'error?)")
+  (example "(do (import x/codec/unlzma unlzma-chunks) (List map first unlzma-chunks))" "('decoder 'dict-reset! 'state-reset! 'props! 'lzma! 'lzma-cut! 'copy! 'take! 'error?)")
   "lzma decompression in pure x-lang, the .lzma \"alone\" format: (Unlzma decode s start n) answers (OUT N USED); stream, feed, finish, done? and rest decode a piece at a time. unlzma-chunks is the same coder held across the chunks of LZMA2, by name, for x/codec/unxz.")
