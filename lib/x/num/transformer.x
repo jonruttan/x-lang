@@ -58,8 +58,8 @@
 ; attends to every row up to each, so generate works out the prompt once
 ; and then one position for each new id.  The pure-x steps between the
 ; kernels leave garbage, and nothing collects it during a call, so the
-; heap is collected every %tf-collect-every blocks, and on the GPU after
-; each position.
+; heap is collected every %tf-collect-every blocks, and on the GPU once
+; the positions worked out owe Tensor's window.
 ;
 ; A tensor operation's cost is mostly its making, and a run on the GPU
 ; costs its command buffer and its wait whatever it works out.  Where
@@ -791,6 +791,25 @@
         (do ((rest (rest (first cell))))
             (%set-first! cell ()))))))
 
+; A position on the GPU leaves garbage, and nothing collects it during
+; a call.  A collect walks the whole heap, the model's included, and
+; costs several positions' time, and so does asking the heap its count.
+; So a position owes the objects it is known to leave, as Tensor's lanes
+; do, and the heap is collected once the debt passes Tensor's window.
+; %tf-position-cost is what a position of GPT-2 small leaves, rounded
+; up; a pick that reads the scores in x, any but %tf-max-at, which finds
+; the greatest on the GPU, leaves about %tf-pick-cost more.
+(def %tf-position-cost 16000)
+(def %tf-pick-cost 400000)
+(def %tf-debt (pair 0 ()))
+(def %tf-collect-due
+  (fn (_ pick)
+    (let ((d (int+ (first %tf-debt)
+               (if (if (null? pick) #t (eq? pick %tf-max-at)) %tf-position-cost
+                 (int+ %tf-position-cost %tf-pick-cost)))))
+      (if (int< d (Tensor %window)) (%set-first! %tf-debt d)
+        (do (%set-first! %tf-debt 0) (Heap collect))))))
+
 ; IDS and N more, each one PICK takes from the scores after those before
 ; it; EACH is called with each as it is made.
 (def %tf-generate
@@ -813,17 +832,16 @@
             (let ((step (first (%tf-work-for m (int- (int+ count n) 1)))))
               ; the ids not yet worked out, the position of the first of
               ; them, the ids generated so far, last first, and how many
-              ; are still to be generated; a position leaves garbage, the
-              ; pick's above all, so the heap is collected after each
+              ; are still to be generated
               ((fn (go todo from made k)
                  (if (null? (rest todo))
                    (let ((id (step (first todo) from pick)))
-                     (Heap collect)
+                     (%tf-collect-due pick)
                      (each id)
                      (if (int= k 1) (List append ids (List reverse (pair id made)))
                        (go (list id) (int+ from 1) (pair id made) (int- k 1))))
                    (do (step (first todo) from ())
-                       (Heap collect)
+                       (%tf-collect-due ())
                        (go (rest todo) (int+ from 1) made k))))
                 ids 0 () n)))
           ; with no GPU the first prediction works out every position of
