@@ -370,10 +370,24 @@
     ; long as the pass is.  A pass is (COMMANDS QUEUE RESOURCES COUNT SIZE):
     ; the indirect command buffer, the queue to run it on, the buffers it
     ; reads and writes as an array of COUNT words, and its SIZE commands.
+    ; On a device that cannot run indirect commands a pass is (() STEPS),
+    ; and each run encodes the steps again, as %run-steps does.
+    (method %indirect? (self)
+      (doc "Whether the device runs indirect compute commands. Apple's paravirtual device, the GPU of a macOS virtual machine, makes an indirect command buffer but stops the process with a failed assertion inside Metal when one runs, so it answers #f."
+        (returns BOOL "#f on a paravirtual device, #t otherwise")
+        (sample "(Metal %indirect?)" "#t on an Apple silicon Mac"))
+      (null? (Str8 index-of "Paravirtual" (Metal device-name))))
+
     (method %pass (self (param steps LIST "Steps from %step, at least one"))
-      (doc "The steps recorded once, to run in order each time %pass-run is asked. Raises a label 'io when the device makes no indirect command buffer."
+      (doc "The steps recorded once, to run in order each time %pass-run is asked. On a device that does not run indirect commands, the pass holds the steps and each run encodes them again. Raises a label 'io when the device makes no indirect command buffer."
         (returns LIST "The pass; give it back with %pass-done")
         (sample "(Metal %pass (list step))" "a pass"))
+      (if (Metal %indirect?) (Metal %pass-record steps) (list () steps)))
+
+    (method %pass-record (self (param steps LIST "Steps from %step, at least one"))
+      (doc "The steps recorded into an indirect command buffer: the pass %pass answers on a device that runs indirect commands. Raises a label 'io when the device makes none."
+        (returns LIST "The pass, (COMMANDS QUEUE RESOURCES COUNT SIZE)")
+        (sample "(Metal %pass-record (list step))" "a pass"))
       (def device (Metal %need-device))
       (def size (List length steps))
       (def binds (List fold (fn (_ most s) (let ((k (List length (List ref 2 s)))) (if (< most k) k most))) 1 steps))
@@ -415,6 +429,12 @@
       (doc "Run the pass's steps in order in one command buffer, and wait until the GPU has finished them all. Raises a label 'io with Metal's message when the run fails."
         (returns ANY "nil")
         (sample "(Metal %pass-run pass)" "nil, every step's kernel run"))
+      (if (null? (first pass)) (Metal %run-steps (List ref 1 pass)) (Metal %pass-execute pass)))
+
+    (method %pass-execute (self (param pass LIST "A pass from %pass-record"))
+      (doc "Run a recorded pass's indirect commands in one command buffer and wait until they have finished. Raises a label 'io with Metal's message when the run fails."
+        (returns ANY "nil")
+        (sample "(Metal %pass-execute pass)" "nil"))
       (def failure
         (Metal %pooled
           (fn (_)
@@ -433,7 +453,7 @@
       (doc "Give the pass's indirect command buffer back to Metal. The pass must not be run afterwards; its buffers are the caller's still."
         (returns ANY "nil")
         (sample "(Metal %pass-done pass)" "nil"))
-      (%mt-send (first pass) "release")
+      (unless (null? (first pass)) (%mt-send (first pass) "release"))
       ())
 
     (method release (self (param x INTEGER|LIST "A buffer from buffer, or a pipeline from compile"))
