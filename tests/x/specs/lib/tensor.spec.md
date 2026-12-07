@@ -894,6 +894,43 @@ nearest single: 0.1 reads back as 0.100000001490116.
 ---
     (#t ('value 'type 'value) (30.0 10.0 30.0 10.0))
 
+## append
+
+### the tensors end to end along the first axis, in the order given
+
+```x
+(import x/num/tensor)
+(let ((a (Tensor from '(1 2) 'f64)) (b (Tensor from '(3) 'f64)) (m (Tensor from '((1 2)) 'f64)) (n (Tensor from '((3 4) (5 6)) 'f64)))
+  (list ((Tensor append a b a) ->list) ((Tensor append a) ->list)
+        ((Tensor append m n) ->list) ((Tensor append m n) extent)
+        (a ->list) ((Tensor append (Tensor from '(1.5 2.5) 'f32) (Tensor from '(3.5) 'f32)) encoding)))
+```
+---
+    ((1.0 2.0 3.0 1.0 2.0) (1.0 2.0) ((1.0 2.0) (3.0 4.0) (5.0 6.0)) (3 2) (1.0 2.0) 'f32)
+
+### a view that is not contiguous is appended as it reads, and an empty tensor adds nothing
+
+```x
+(import x/num/tensor)
+(let ((m (Tensor from '((1 2 3) (4 5 6)) 'f64)))
+  (list ((Tensor append (m transpose) (Tensor from '((9 9)) 'f64)) ->list)
+        ((Tensor append (Tensor from '(1 2) 'f64) ((Tensor from '(5 6) 'f64) slice 0 1 1)) ->list)))
+```
+---
+    (((1.0 4.0) (2.0 5.0) (3.0 6.0) (9.0 9.0)) (1.0 2.0))
+
+### none, a rank-0 tensor, another encoding and another extent are refused
+
+```x
+(import x/num/tensor)
+(list (guard (e (Err label e)) (Tensor append))
+      (guard (e (Err label e)) (Tensor append (Tensor from 1.5)))
+      (guard (e (Err label e)) (Tensor append (Tensor from '(1 2) 'f64) (Tensor from '(1 2) 'f32)))
+      (guard (e (Err label e)) (Tensor append (Tensor from '((1 2)) 'f64) (Tensor from '((1 2 3)) 'f64))))
+```
+---
+    ('value 'value 'value 'value)
+
 ## Other names
 
 ### extent, encoding and deviation carry the names other libraries use

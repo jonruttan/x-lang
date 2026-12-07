@@ -137,6 +137,42 @@
             (go 0))
           (self %make st))))
 
+    (method append (self . (param tensors Tensor "Tensors of one encoding, each of rank 1 or more, alike in every axis but the first"))
+      (doc "One tensor of the tensors given, end to end along the first axis, in the order given: the elements of rank-1 tensors one after another, the rows of matrices, and so on up. Every tensor has the first's encoding and its extent after the first axis; another is refused, as are none and a rank-0 tensor."
+        (known-as "concatenate" "concat" "vstack")
+        (returns Tensor "A fresh row-major tensor, its first axis the sum of theirs")
+        (example "((Tensor append (Tensor from '(1.0 2.0)) (Tensor from '(3.0))) ->list)" "(1.0 2.0 3.0)")
+        (example "((Tensor append (Tensor from '((1 2)) 'f64) (Tensor from '((3 4) (5 6)) 'f64)) ->list)" "((1.0 2.0) (3.0 4.0) (5.0 6.0))"))
+      (if (null? tensors) (Err raise (lit value) "Tensor append: no tensor is given" tensors) ())
+      (let ((f (self %fast)) (sts (List map (fn (_ t) (t %st)) tensors)))
+        (let ((enc (first (first sts))) (ext (List ref 1 (first sts))))
+          (if (null? ext) (Err raise (lit value) "Tensor append: a rank-0 tensor has no axis" (first tensors)) ())
+          (List map
+            (fn (_ st)
+              (match
+                ((not (eq? (first st) enc)) (Err raise (lit value) "Tensor append: every tensor has the first's encoding" (first st)))
+                ((null? (List ref 1 st)) (Err raise (lit value) "Tensor append: a rank-0 tensor has no axis" (List ref 1 st)))
+                ((not (equal? (rest (List ref 1 st)) (rest ext)))
+                  (Err raise (lit value) "Tensor append: every tensor has the first's extent after the first axis" (List ref 1 st)))
+                (#t ())))
+            sts)
+          (let ((bytes (int* ((obj-ref f 1) (rest ext)) (match ((eq? enc (lit c128)) 16) ((eq? enc (lit f32)) 4) (#t 8))))
+                (n (List fold (fn (_ acc st) (int+ acc (first (List ref 1 st)))) 0 sts)))
+            (let ((out ((obj-ref f 4) enc (pair n (rest ext)))))
+              (let ((to ((obj-ref f 13) out)))
+                ; each tensor made contiguous where it is not, and its bytes
+                ; copied after the ones before it; src is held to its copy
+                (def go
+                  (fn (go left at)
+                    (if (null? left) ()
+                      (let ((st (first left)))
+                        (let ((src (if ((obj-ref f 3) st) st ((obj-ref f 10) st enc)))
+                              (size (int* bytes (first (List ref 1 st)))))
+                          (if (int< 0 size) (mem-copy (int->ptr (int+ to at)) (int->ptr ((obj-ref f 13) src)) size) ())
+                          (go (rest left) (int+ at size)))))))
+                (go sts 0))
+              (self %make out))))))
+
     (method encodings (self)
       (doc "The encodings a tensor's elements can have."
         (returns LIST "The encoding symbols")
