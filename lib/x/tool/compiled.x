@@ -128,14 +128,28 @@
     (self %install! (self interpreted) (lit interpreted) ""))
 
   (method arm! (self)
-    (doc "Install a version that compiles the function at its first call, as compile! does, and makes that call with the version compile! left installed. The entry is pending until then."
+    (doc "Install a version that compiles the function at its first call, as compile! does, and makes that call with the version compile! left installed. The entry is pending until then. A call made while that compile runs, as when the compiler calls the function itself, runs the interpreted version."
       (returns SYMBOL "pending")
-      (example "(do (def cell (pair first ())) (def c (new Compiled name 'f interpreted first compile (fn (_) rest) install (Compiled into-cell cell))) (def armed (c arm!)) (list armed ((first cell) '(1 2)) (c state)))" "('pending (2) 'compiled)"))
-    (self %install!
-          (fn (_ . args)
-            (if (eq? (self state) (lit pending)) (self compile!) ())
-            (apply (if (null? (self compiled)) (self interpreted) (self compiled)) args))
-          (lit pending) ""))
+      (example "(do (def cell (pair first ())) (def c (new Compiled name 'f interpreted first compile (fn (_) rest) install (Compiled into-cell cell))) (def armed (c arm!)) (list armed ((first cell) '(1 2)) (c state)))" "('pending (2) 'compiled)")
+      (example "(do (def cell (pair first ())) (def c (new Compiled name 'f interpreted first compile (fn (_) ((first cell) '(7 8)) rest) install (Compiled into-cell cell))) (c arm!) (list ((first cell) '(1 2)) (c state)))" "((2) 'compiled)"))
+    ; STEP is armed, compiling or done, and is read with no send: a call
+    ; during the compile may come from the dispatch of a send the compile
+    ; makes, so a send there would reach this version again.
+    ((fn (_ interpreted step)
+       (self %install!
+             (fn (_ . args)
+               (if (eq? (first step) (lit compiling))
+                 (apply interpreted args)
+                 ((fn (_)
+                    (if (eq? (first step) (lit armed))
+                      ((fn (_)
+                         (obj-set! step 0 (lit compiling))
+                         (self compile!)
+                         (obj-set! step 0 (lit done))))
+                      ())
+                    (apply (if (null? (self compiled)) interpreted (self compiled)) args)))))
+             (lit pending) ""))
+     (self interpreted) (pair (lit armed) ())))
 
   (static
     ; A failed compile is quiet by default: on a host with no assembler
