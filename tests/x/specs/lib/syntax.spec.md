@@ -687,3 +687,52 @@ A < before a byte that starts no tag is text.
 ```
 ---
     ((2 1 'punct) (4 11 'name) (15 1 'punct) (19 1 'punct))
+
+### Go, Lua, TypeScript and git's files by name, suffix and interpreter
+
+```x
+(do (import x/tool/syntax)
+  (def name (fn (_ f) (let ((g (Syntax for-file f))) (if (null? g) () (g name)))))
+  (list (List map name (list "main.go" "a.lua" "a.ts" "x.mts" "c.cts" "x.tsx" ".gitignore" "a/.gitattributes" "COMMIT_EDITMSG" ".git/COMMIT_EDITMSG" "MERGE_MSG" ".gitconfig" "repo/.git/config" ".gitmodules" ".editorconfig" "a.js"))
+        (List map (fn (_ s) ((Syntax for-file "run" s) name)) (list "#!/usr/bin/env lua\n" "#!/usr/bin/env deno\n" "#!/usr/bin/env node\n"))))
+```
+---
+    (('go 'lua 'typescript 'typescript 'typescript () 'gitignore 'gitattributes 'gitcommit 'gitcommit 'gitcommit 'ini 'ini 'ini 'ini 'javascript) ('lua 'typescript 'javascript))
+
+### TypeScript: its keywords and types, and every word of a divide's operand
+
+```x
+(do (import x/tool/syntax)
+  ((Syntax named 'typescript) spans "interface P { readonly n: number; }\ntype T = keyof P;\nenum E { A }\nlet s: string = x as any / 2;\n"))
+```
+---
+    ((0 9 'keyword) (10 1 'class) (12 1 'punct) (14 8 'keyword) (24 1 'operator) (26 6 'class) (32 1 'punct) (34 1 'punct) (36 4 'keyword) (41 1 'class) (43 1 'operator) (45 5 'keyword) (51 1 'class) (52 1 'punct) (54 4 'keyword) (59 1 'class) (61 1 'punct) (63 1 'class) (65 1 'punct) (67 3 'keyword) (72 1 'operator) (74 6 'class) (81 1 'operator) (85 2 'keyword) (88 3 'class) (92 1 'operator) (94 1 'number) (95 1 'punct))
+
+### Go: runes, raw strings, types, built-ins, constants and imaginary numbers
+
+```x
+(do (import x/tool/syntax)
+  ((Syntax named 'go) spans "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tr := '\\n'\n\ts := `raw\nline`\n\tvar n int64 = 0x1F + 3i\n\tfmt.Println(len(s), nil, iota) // c\n}\n"))
+```
+---
+    ((0 7 'keyword) (14 6 'keyword) (21 5 'string) (28 4 'keyword) (37 1 'punct) (38 1 'punct) (40 1 'punct) (45 2 'operator) (48 4 'char) (56 2 'operator) (59 10 'string) (71 3 'keyword) (77 5 'class) (83 1 'operator) (85 4 'number) (90 1 'operator) (92 2 'number) (99 1 'operator) (107 1 'punct) (108 3 'name) (111 1 'punct) (113 1 'punct) (114 1 'punct) (116 3 'constant) (119 1 'punct) (121 4 'constant) (125 1 'punct) (127 4 'comment) (132 1 'punct))
+
+### Lua: long strings and comments, and a --[ that opens none
+
+```x
+(do (import x/tool/syntax)
+  ((Syntax named 'lua) spans "-- c\nlocal t = {[[a\nb]], 'q', 0x1F, 2e3} --[==[ long ]==] x\nif self ~= nil then return t end\n--[ not long\n--\nfoo()"))
+```
+---
+    ((0 4 'comment) (5 5 'keyword) (13 1 'operator) (15 1 'punct) (16 7 'string) (23 1 'punct) (25 3 'string) (28 1 'punct) (30 4 'number) (34 1 'punct) (36 3 'number) (39 1 'punct) (41 16 'comment) (60 2 'keyword) (63 4 'name) (68 2 'operator) (71 3 'constant) (75 4 'keyword) (80 6 'keyword) (89 3 'keyword) (93 12 'comment) (106 2 'comment) (112 1 'punct) (113 1 'punct))
+
+### git's files: ignore patterns, attributes and commit trailers
+
+```x
+(do (import x/tool/syntax)
+  (list ((Syntax named 'gitignore) spans "# c\n!/build/*.o\nlog?\\#x\n[ab]*\n")
+        ((Syntax named 'gitattributes) spans "# c\n*.x text eol=lf -diff !merge\n")
+        ((Syntax named 'gitcommit) spans "fix: a\n\nbody\n\nSigned-off-by: J <j@x>\nFixes: 1\n# Please enter\n")))
+```
+---
+    (((0 3 'comment) (4 1 'operator) (5 1 'punct) (11 1 'punct) (12 1 'operator) (19 1 'operator) (20 2 'escape) (24 4 'operator) (28 1 'operator)) ((0 3 'comment) (4 1 'operator) (8 4 'name) (13 3 'name) (16 1 'operator) (17 2 'string) (20 1 'operator) (21 4 'name) (26 1 'operator) (27 5 'name)) ((14 13 'name) (27 1 'punct) (46 14 'comment)))

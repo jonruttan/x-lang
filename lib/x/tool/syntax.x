@@ -428,10 +428,16 @@
         (grammar css (module x/tool/syntax/css) (files ".css"))
         (grammar yaml (module x/tool/syntax/yaml) (files ".yaml" ".yml"))
         (grammar toml (module x/tool/syntax/toml) (files ".toml"))
-        (grammar ini (module x/tool/syntax/toml) (files ".ini" ".cfg"))
+        (grammar ini (module x/tool/syntax/toml) (files ".ini" ".cfg" ".gitconfig" ".gitmodules" ".git/config" ".editorconfig"))
         (grammar diff (module x/tool/syntax/diff) (files ".diff" ".patch"))
         (grammar rust (module x/tool/syntax/rust) (files ".rs"))
         (grammar javascript (module x/tool/syntax/javascript) (files ".js" ".mjs" ".cjs") (interpreters "node"))
+        (grammar typescript (module x/tool/syntax/javascript) (files ".ts" ".mts" ".cts") (interpreters "deno" "ts-node" "tsx"))
+        (grammar go (module x/tool/syntax/go) (files ".go"))
+        (grammar lua (module x/tool/syntax/lua) (files ".lua") (interpreters "lua" "luajit"))
+        (grammar gitignore (module x/tool/syntax/git) (files ".gitignore"))
+        (grammar gitattributes (module x/tool/syntax/git) (files ".gitattributes"))
+        (grammar gitcommit (module x/tool/syntax/git) (names "COMMIT_EDITMSG" "MERGE_MSG" "TAG_EDITMSG" "SQUASH_MSG"))
         (grammar csv (module x/tool/syntax/csv) (files ".csv"))
         (grammar tsv (module x/tool/syntax/csv) (files ".tsv"))
         (grammar roff (module x/tool/syntax/roff) (files ".1" ".2" ".3" ".4" ".5" ".6" ".7" ".8" ".9" ".man" ".mdoc" ".roff" ".ms" ".me" ".mm" ".tr"))
@@ -913,7 +919,7 @@
       g)
 
     (method named (self (param name SYMBOL "A grammar's name"))
-      (doc "The grammar of that name: a registered one, else one a bundle's bundle.xon declares or x-lang ships (json, markdown, html, xml, css, yaml, toml, ini, diff, rust, javascript, csv, tsv, roff, containerfile), its module loaded now; nil for none."
+      (doc "The grammar of that name: a registered one, else one a bundle's bundle.xon declares or x-lang ships (json, markdown, html, xml, css, yaml, toml, ini, diff, rust, javascript, typescript, go, lua, csv, tsv, roff, containerfile, gitignore, gitattributes, gitcommit), its module loaded now; nil for none."
         (returns Syntax "The grammar, or nil")
         (example "(eq? (Syntax named 'x) (Syntax x))" "#t"))
       (Syntax x)

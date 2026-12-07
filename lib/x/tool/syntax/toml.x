@@ -1,9 +1,10 @@
 ; toml.x -- the TOML and INI highlighting grammars
 ;
 ; x/tool/syntax's catalogue names this module for .toml files (the toml
-; grammar) and .ini and .cfg files (the ini grammar), and imports it the
-; first time a file needs either.  The two read alike; each is registered
-; under its own name so a modeline can name either.
+; grammar) and .ini and .cfg files and git's and editorconfig's config files
+; (the ini grammar), and imports it the first time a file needs either.
+; The two read alike; each is registered under its own name so a modeline
+; can name either.
 ;
 ; A comment (# or ;) and a string (" ' """ ''') are tokens of their own,
 ; and the bytes between them a run.  In a run, a table's header ([t] or
@@ -107,10 +108,10 @@
 
 (Syntax register!
   (let ((g (Syntax make (lit ini) (%sxt-rules) %sxt-classes)))
-    (g files (list ".ini" ".cfg"))
+    (g files (list ".ini" ".cfg" ".gitconfig" ".gitmodules" ".git/config" ".editorconfig"))
     g))
 
 (doc (provide x/tool/syntax/toml)
-  (note "Imported by x/tool/syntax the first time a .toml, .ini or .cfg file needs a grammar; (Syntax named 'toml) and (Syntax named 'ini) load it.")
+  (note "Imported by x/tool/syntax the first time a .toml file, or a .ini, .cfg, git config or .editorconfig file, needs a grammar; (Syntax named 'toml) and (Syntax named 'ini) load it.")
   (example "((Syntax named 'toml) spans \"[t]\\nk = [1, true] # c\\n\")" "((0 3 'keyword) (4 1 'name) (6 1 'punct) (8 1 'punct) (9 1 'number) (10 1 'punct) (12 4 'constant) (16 1 'punct) (18 3 'comment))")
   "The TOML and INI highlighting grammars: table headers, keys, strings, numbers, constants and comments.")
