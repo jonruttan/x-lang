@@ -40,6 +40,18 @@ on:
           TIMEOUT_UNIT_SECS.
         type: string
         default: ""
+      setup:
+        description: >-
+          As bundle.yml's: a shell script in the bundle's repository, run
+          with sh before the platform is built.  Empty runs nothing.
+        type: string
+        default: ""
+      setup-cache:
+        description: >-
+          As bundle.yml's: a path the setup script fills, cached and keyed
+          on the script.  Empty caches nothing.
+        type: string
+        default: ""
 
 jobs:
   release:
@@ -109,6 +121,17 @@ jobs:
               printf '%s\n' "$version" > "../${repo##*/}/version"
             fi
           done
+
+      - name: Setup cache
+        if: inputs.setup != '' && inputs.setup-cache != ''
+        uses: actions/cache@v6
+        with:
+          path: ${{ inputs.setup-cache }}
+          key: bundle-setup-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.setup) }}
+
+      - name: Setup
+        if: inputs.setup != ''
+        run: sh "${{ inputs.setup }}"
 
       - name: Build the platform
         working-directory: .x-lang
