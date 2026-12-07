@@ -391,7 +391,7 @@ it.
 ---
     ('data 5)
 
-### the input ends inside an LZMA chunk: what of it decodes comes out before the raise
+### the input ends inside an LZMA chunk: its decisions while 21 bytes are left come out before the raise, as busybox writes them
 
 ```x
 (do (import x/codec/unxz) (import x/codec/bytes) (import x/codec/crc32)
@@ -411,10 +411,60 @@ it.
   (def %xz-refused (fn (_ hex) (let ((b (%xz-region hex)))
     (guard (e (list (rest (Assoc entry (lit xz) (e data))) (first (rest (rest (Assoc entry (lit out) (e data)))))))
       (do (Unxz decode (first b) 0 (Bytes length b)) (lit decoded))))))
-  (let ((r (%xz-refused "fd377a585a0000016922de3604c0bc09fdfd02210116000000000000a1969df8e0befc04b4240018884be74744a6b31e9ac72082d0e1da270f5b751584f506576d8d33a92268131cb38e2b38ba86c3cfbf2aba079cb800fde0d45bc6d865414ca3000756f0492603bb6a7f557d23b98e16142c77b396823c05d256d2129a304cdd549699a32b6cf7b241b34787083cf881c3cb56e73ad7cdac06831cb2d3882a5e4177bf7a4fa92e541cb12f9d7931a47af60ae05e3aa32ce961eba6bcd52a47bc8c4be2a50f20020212d0168eb3775e7166f97990d105c91ad07fe6056ec06bf43efa634da4cdea1af68e7f64b31c0bc74c020ef65296a8604cf49da17a72ae6d83f2b28386dc290d0f90eadcbd29cf30dd51159bdf1b1433cfd9c54fa0e5b5ba5d17cb4abf76c0ea6c3952f1b51f5875ecc4837ee628777ceaf7b681c01747cbb0550cf29804e881f3121f9489d0ff4afce6c69f5806be1cc07b29606f23ee41fe90739dc1dacbf084e05baa080a117d3520a850e8511bead118249747aad6bb56d4499f58a4c594918415d1a1669ccc56b005fba6e982c2c98c4442e4dc0c85a7d6c97b672a42f6f2ca281c7ffbc8017802f41cab2e59d1bf0bc15282d35f021e079ce63c82a2addf409cfc833035975a02811ca09611b4ef054798fb512c373beede2313bdcd3db48133969e5d03acdc2d73113f10f0bd927bbf84a2226be5af79d5a67b0c7034606830bfc0ff47d12e618894f07b508fe1e4f09b78c7c4c3f15144af140985aa81baffa53425e26fa1b9a2161d593f4427fd58a316b2c5fe109288cbf87fd44d67e46c05635ee6ae8968753a11ece9"))) (list (first r) (< 0 (first (rest r))) (< (first (rest r)) 48893))))
+  (let ((b (Bytes of-hex "fd377a585a0000016922de3604c0bc09fdfd02210116000000000000a1969df8e0befc04b4240018884be74744a6b31e9ac72082d0e1da270f5b751584f506576d8d33a92268131cb38e2b38ba86c3cfbf2aba079cb800fde0d45bc6d865414ca3000756f0492603bb6a7f557d23b98e16142c77b396823c05d256d2129a304cdd549699a32b6cf7b241b34787083cf881c3cb56e73ad7cdac06831cb2d3882a5e4177bf7a4fa92e541cb12f9d7931a47af60ae05e3aa32ce961eba6bcd52a47bc8c4be2a50f20020212d0168eb3775e7166f97990d105c91ad07fe6056ec06bf43efa634da4cdea1af68e7f64b31c0bc74c020ef65296a8604cf49da17a72ae6d83f2b28386dc290d0f90eadcbd29cf30dd51159bdf1b1433cfd9c54fa0e5b5ba5d17cb4abf76c0ea6c3952f1b51f5875ecc4837ee628777ceaf7b681c01747cbb0550cf29804e881f3121f9489d0ff4afce6c69f5806be1cc07b29606f23ee41fe90739dc1dacbf084e05baa080a117d3520a850e8511bead118249747aad6bb56d4499f58a4c594918415d1a1669ccc56b005fba6e982c2c98c4442e4dc0c85a7d6c97b672a42f6f2ca281c7ffbc8017802f41cab2e59d1bf0bc15282d35f021e079ce63c82a2addf409cfc833035975a02811ca09611b4ef054798fb512c373beede2313bdcd3db48133969e5d03acdc2d73113f10f0bd927bbf84a2226be5af79d5a67b0c7034606830bfc0ff47d12e618894f07b508fe1e4f09b78c7c4c3f15144af140985aa81baffa53425e26fa1b9a2161d593f4427fd58a316b2c5fe109288cbf87fd44d67e46c05635ee6ae8968753a11ece9"))) (guard (e (let ((o (rest (Assoc entry (lit out) (e data))))) (list (rest (Assoc entry (lit xz) (e data))) (first (rest o)) (Crc32 of (first o) 0 (first (rest o)))))) (do (Unxz decode (first b) 0 (Bytes length b)) (lit decoded)))))
 ```
 ---
-    ('short #t #t)
+    ('short 16310 3541451948)
+
+### the input ends inside a block's chunk after two whole blocks
+
+```x
+(do (import x/codec/unxz) (import x/codec/bytes) (import x/codec/crc32)
+  (def %xz-region (fn (_ hex) (Bytes of-hex hex)))
+  (def %xz-out-sum (fn (_ out n) (list n (Crc32 of out 0 n))))
+  (def %xz-sum (fn (_ hex) (let ((b (%xz-region hex))) (let ((r (Unxz decode (first b) 0 (Bytes length b))))
+    (List append (%xz-out-sum (first r) (first (rest r))) (list (first (rest (rest r)))))))))
+  (def %xz-add (fn (_ acc r) (list (+ (first acc) (first (rest r))) (Crc32 update (first (rest acc)) (first r) 0 (first (rest r))))))
+  (def %xz-fed (fn (_ hex step) (let ((b (%xz-region hex)))
+    (let ((z (Unxz stream)) (n (Bytes length b)))
+      (let ((acc ((fn (self off acc) (if (< off n)
+                    (let ((k (if (< (- n off) step) (- n off) step)))
+                      (self (+ off k) (%xz-add acc (Unxz feed z (first b) off k))))
+                    acc))
+                  0 (list 0 0))))
+        (%xz-add acc (Unxz finish z)))))))
+  (def %xz-refused (fn (_ hex) (let ((b (%xz-region hex)))
+    (guard (e (list (rest (Assoc entry (lit xz) (e data))) (first (rest (rest (Assoc entry (lit out) (e data)))))))
+      (do (Unxz decode (first b) 0 (Bytes length b)) (lit decoded))))))
+  (let ((b (Bytes of-hex "fd377a585a000004e6d6b44603c09a05c0b8022101160000683cbe49e09c3f02925d0018880a66e77183be95b9df7fda74bfd4f97366c325c009d729264e97d7e1b8d5abeffe767a26bb35cc4d96d4b19d0de6ac7a661006c0a7b2fd66b8d26029936ac8e4d3ee086f1d45fa654f142151b3e4fbb0a40d350b646f75c4b5c2178e44552dccdd14003fb028177b54dba2ac036dd52c0d3bb7c200f80e49427284a921b7c0020e987fb9246fb8e1632b4392eae6ebbf2363972d51ae7b33863f4ac6dc53fc7cf9ebd7badc4a1bbf88fb67db7aee5d1175f4e69a85680baf8e123a114dfeef8375a2cd746f17ca93b9ae996ad8b458ed291827cd0bc12fa658097cc4cc86fee27d59d15ba386412dc4ddfa94c6d6b99f39a7f3791a5132053d3f9880d313ffeb8fa54d1945155ff6b8f5e9cd342e3b1d0e68ac6666f7017223a4c8a7a19d42fe45a787c838e7a27d0b96b5bfe456d7e2150558c7322cb22f654ef4fb5feca14535e1c751c7ef5e7ba5184f5ff0b8a62e51f30393f9d8edb06aaed925a75c003a757a2bdcf9efb683e9b0fc60e5f243b4b4380c58412a9bee921c2bfca7c1ebd717ef0c7392acf24b7b1fd0a97322979ea8da79601bef7877369348d945833fe87daa9253899e216b2cdf557adaa70426110c8b1a5fad9ca89c2d2bb3a5219a491c48f6b313d23bd1eaf0d8dbf106bb9c30ad07fb3062eaa284588cabe64f532d7f0ccdf257c911a2596a71efefb796922c9374ccff9519bd6dcdb7bed04a8c2074db64f8bfa824b6990197508dc9b9562b1349ea082179b74d91eb7d5fc6018c1db04c1b351030b87b532656941fa6c60183fd04e91cfb04d92ecb3a68c9de41068f158c06fa8321df5b5ab81cc284318f75107e963df88859c1af770961af6f71f1d0f32128ed542572e09d6dc3fec5a223dfc09da59e6f9bdd322522cc91ef2ae447fa318767c8ce614959901532000000001e2c9de70fc4941b03c09404c0b802210116000098180c40e09c3f020c5d00160809a7f9f7525833b6043b44ca42f763a80ef425c84c16795b43934bde4433b1ea1b6312ff970d1b388331e8cf8155aa97d4822606f92229f2b5a359f583c31975ed82bcdf56babda00ac5513f2286b57ba0946ab0f1b7b8d8f92cb3ce4d2ce80510326d19a72ffc529a8c7122cf204a3cb7dd2184ede13268494e31a51f49dfe4592bbe4eee74ec3bc2d358deb34a362193a2eea0a7fc57c170f6630a4234e2db1122a842327815761279ed751de1bd7c6c4e6e2efabe930f1cb42ba0a503f969f75ee9cc1b6dbe31603a23cee5d3fd289fae59e18bb794e3895bd4fdf4977d5c0a2bc4e59ba0844bf414c1ccd47eee071bb72d37786ab550f65c3b2953685f831503d96a31f838ffce3af96462cc3f80873ec9d76ca39969881b4728c50d93d9daab6878fbb74a83f9151796a1b0ae1305c3e609a68c94aa6f32e4ff805cbf1c049f161541d00f44bc32dc856263e63f8cffd7fafd19fce066d7a2d8e3b6ce6bc6e5d4408086749ac851e3485375eae6b04c6cebe9c2073059af28b48f1a488151e1a9714cc5a46ea4ead3e2e4333c54039c2be6fe318d274b1cb48e19907bf4180ead6aac9aae6e2afbbdbdb4e140f8300d8ec6a3623ed04d253fde36b2b636ed933c99f5bda5443acd3979e5dc9b10c032348ecb016dae4ceb447c7f905b551d623404183e1105897465a94368cd615ff8ba5960fcc860ece374d9c78c2ade4079f24257e2bf582a0000daa2ff7c5192920b03c09406c0b80221011600001e30fa6ee09c3f030c5d00361a4a1f0ca43e"))) (guard (e (let ((o (rest (Assoc entry (lit out) (e data))))) (list (rest (Assoc entry (lit xz) (e data))) (first (rest o)) (Crc32 of (first o) 0 (first (rest o)))))) (do (Unxz decode (first b) 0 (Bytes length b)) (lit decoded)))))
+```
+---
+    ('short 80000 2515040040)
+
+### a window of 128MB, past the 64MB busybox allows
+
+```x
+(do (import x/codec/unxz) (import x/codec/bytes) (import x/codec/crc32)
+  (def %xz-region (fn (_ hex) (Bytes of-hex hex)))
+  (def %xz-out-sum (fn (_ out n) (list n (Crc32 of out 0 n))))
+  (def %xz-sum (fn (_ hex) (let ((b (%xz-region hex))) (let ((r (Unxz decode (first b) 0 (Bytes length b))))
+    (List append (%xz-out-sum (first r) (first (rest r))) (list (first (rest (rest r)))))))))
+  (def %xz-add (fn (_ acc r) (list (+ (first acc) (first (rest r))) (Crc32 update (first (rest acc)) (first r) 0 (first (rest r))))))
+  (def %xz-fed (fn (_ hex step) (let ((b (%xz-region hex)))
+    (let ((z (Unxz stream)) (n (Bytes length b)))
+      (let ((acc ((fn (self off acc) (if (< off n)
+                    (let ((k (if (< (- n off) step) (- n off) step)))
+                      (self (+ off k) (%xz-add acc (Unxz feed z (first b) off k))))
+                    acc))
+                  0 (list 0 0))))
+        (%xz-add acc (Unxz finish z)))))))
+  (def %xz-refused (fn (_ hex) (let ((b (%xz-region hex)))
+    (guard (e (list (rest (Assoc entry (lit xz) (e data))) (first (rest (rest (Assoc entry (lit out) (e data)))))))
+      (do (Unxz decode (first b) 0 (Bytes length b)) (lit decoded))))))
+  (%xz-refused "fd377a585a000004e6d6b44604c00a0621011e0000000000000000005e7059b501000568656c6c6f0a000000a56097f194f6fde0000126063a933b0a1fb6f37d010000000004595a"))
+```
+---
+    ('options 0)
 
 ### the input ends inside the stream header
 
