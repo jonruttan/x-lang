@@ -472,3 +472,43 @@ and true the second.
 ```
 ---
     (('stopped . "") 2)
+
+## a line that starts with text
+
+read-from leaves its text in `%start`, and read puts it in the buffer as it
+starts the line, the point at its end.  The loop is driven on such a buffer
+as the cases above drive it; the left arrow is `ESC [ D`.
+
+### Enter alone keeps the text, and keys edit it from its end
+
+```x
+(do (import x/repl/line) (import x/sys/file)
+    (let ((loop (eval (lit %ln-loop) (module x/repl/line)))
+          (fd (File open "/dev/null" 'wronly)))
+      (let ((run (fn (_ bytes)
+                   (let ((bs bytes) (ed (Edit make ())))
+                     (ed set-text! "10 PRIT X")
+                     (loop fd "" ed
+                           (fn (_) (if (null? bs) () (let ((b (first bs))) (set! bs (rest bs)) b))))))))
+        (let ((a (run (list 13)))
+              (b (run (list 27 91 68 27 91 68 27 91 68 78 13))))
+          (File close fd)
+          (list a b)))))
+```
+---
+    ("10 PRIT X" "10 PRINT X")
+
+### with no terminal to read, read-from answers eof and keeps no text
+
+```x
+(do (import x/repl/line) (import x/sys/file)
+    (let ((fd (File open "/dev/null" 'rdonly))
+          (was (Line fd)))
+      (Line fd fd)
+      (let ((r (Line read-from "" "10 PRIT X")))
+        (Line fd was)
+        (File close fd)
+        (list r (Line %start)))))
+```
+---
+    ('eof #f)
