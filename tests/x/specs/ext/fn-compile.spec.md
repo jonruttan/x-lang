@@ -485,6 +485,33 @@ through the same compiled closure.
 ---
     (('compiled 'compiled 'compiled 'compiled 'compiled) #t (3 5 9 15 (3 8 3) 9 "object: no such method fc-me"))
 
+
+### a send whose selector is a let local sends the name the function wrote
+
+```x
+(def-class FcPeg ()
+  (side 3)
+  (first 4)
+  (static (fc-n 6) (method fc-twice (self k) (int* 2 k))))
+(def %fc-pl (fn (_ g) (let ((side 0)) (g side))))
+(def %fc-pf (fn (_ g) (let ((first 1)) (list (g first) first))))
+(def %fc-pc (fn (_ gs) (let ((side 2)) ((first gs) side))))
+(def %fc-ps (fn (_ k) (let ((fc-twice 9) (fc-n 5)) (list (FcPeg fc-twice k) (FcPeg fc-n) fc-twice fc-n))))
+(def %fc-pv (fn (_ f) (let ((side 7)) (f side))))
+(def %fc-p-all
+  (fn (_)
+    (def p (FcPeg new))
+    (list (%fc-pl p) (%fc-pf p) (%fc-pc (list p)) (%fc-pc (list (fn (_ x) (int+ x 1))))
+          (%fc-ps 4) (%fc-pv (fn (_ x) x)) (%fc-pv first-of-pair))))
+(def first-of-pair (fn (_ x) (int* x 10)))
+(def %fc-p-before (%fc-p-all))
+(def %fc-states
+  (List map (fn (_ f) ((compile-fn! (lit f) f) state)) (list %fc-pl %fc-pf %fc-pc %fc-ps %fc-pv)))
+(write (list %fc-states (equal? %fc-p-before (%fc-p-all)) (%fc-p-all)))
+```
+---
+    (('compiled 'compiled 'compiled 'compiled 'compiled) #t (3 (4 1) 3 3 (8 6 9 5) 7 70))
+
 ### a guard runs its body and its handler as the interpreter does
 
 ```x
