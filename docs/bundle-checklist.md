@@ -19,7 +19,9 @@ REPL, a line filter) places its own `(Heap collect)`.
   level or a file, or every N lines or bytes (x-coreutils' `%cu-sweep-at`
   sweeps every 2048 bytes or 64 lines). A collect costs about 0.1 s in a spec
   process and about 1.6 s at 39M live objects, so a collect per key or per
-  short line costs more than the work.
+  short line costs more than the work. A lang whose programs loop calls
+  `collect-tick!` from `x/sys/collect` on each pass and each call; it
+  collects once the heap has doubled since the last collect.
 
 ### G2. A spec file split to fit memory
 Splitting a spec file lowers its peak without lowering what the code leaks.
