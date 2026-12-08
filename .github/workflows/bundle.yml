@@ -42,6 +42,21 @@ on:
           the list x-lang's own ci.yml tests.
         type: string
         default: '["macos-15", "ubuntu-24.04", "ubuntu-24.04-arm"]'
+      setup:
+        description: >-
+          A shell script in the bundle's repository, run with sh on every
+          runner before the platform is built: what the host needs that the
+          runner image lacks, such as a shared library the bundle loads with
+          dlopen.  Empty runs nothing.
+        type: string
+        default: ""
+      setup-cache:
+        description: >-
+          A path the setup script fills and may find already filled, cached
+          per runner and keyed on the script, so a build it does is done once.
+          Empty caches nothing.
+        type: string
+        default: ""
 
 jobs:
   release:
@@ -113,6 +128,17 @@ jobs:
               printf '%s\n' "$version" > "../${repo##*/}/version"
             fi
           done
+
+      - name: Setup cache
+        if: inputs.setup != '' && inputs.setup-cache != ''
+        uses: actions/cache@v6
+        with:
+          path: ${{ inputs.setup-cache }}
+          key: bundle-setup-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.setup) }}
+
+      - name: Setup
+        if: inputs.setup != ''
+        run: sh "${{ inputs.setup }}"
 
       # The engine is acquired: x-lang pins one and fetches it, or on arm64
       # Linux clones the pinned release and builds it.

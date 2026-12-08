@@ -176,6 +176,15 @@ its image or in x-os.
   opens that pull request for each release, and its CI runs the suite. Until
   a bundle has CI (I1), its PR body carries the local tally.
 
+### I11. A host library the runner image lacks
+A bundle that loads a shared library with dlopen, such as libSDL3, fails its
+spec on a runner that has none.
+- **Check:** a CI spec job's log, the library's first case failing to open it.
+- **Remedy:** a script in the bundle that installs the library, named by the
+  `setup` input of `bundle.yml` and `bundle-release.yml`; a build it does goes
+  in a directory named by `setup-cache`, cached per runner and keyed on the
+  script.
+
 ## Specs and the runner
 
 ### S1. A spec file past the CI time limit
