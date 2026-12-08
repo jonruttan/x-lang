@@ -110,6 +110,50 @@ answer the code-point length, which made `(x-version)` look like an accessor.
 ---
     (5 6)
 
+## Str length counts code points
+
+### length counts every width, and refuses a non-string
+
+```x
+(list (Str length "") (Str length "$¢€") (Str length "a𝄞b") (Str length "\x80")
+      (guard (e 'raised) (Str length 5)))
+```
+---
+    (0 3 3 1 'raised)
+
+### the interpreted counter answers as the compiled one
+
+`(Str length s)` runs a counter that x/tool/obj-compiled compiles in place;
+its interpreted version runs on an engine with no JIT and while a state image
+is written.
+
+```x
+(def %cp-entry (Compiled named 'cp-count-at))
+(def %cp-sample (Str8 join "" (list "$¢€a𝄞b" "héllo" "$¢€a𝄞b")))
+(def %cp-both
+  (list (Str length %cp-sample)
+        (do (%cp-entry interpret!) (Str length %cp-sample))))
+(unless (eq? (%cp-entry state) 'failed) (%cp-entry compile!))
+%cp-both
+```
+---
+    (17 17)
+
+### length of a long string allocates nothing per code point when compiled
+
+Every code point was a cursor step with a pair and a decode; the compiled
+counter is a byte load a step, so 2000 bytes cost what 10 do.
+
+```x
+(def %cp-long ((fn (go n acc) (if (= n 0) acc (go (- n 1) (Str8 append acc "0123456789")))) 200 ""))
+(def %cp-objs (fn (_ s) (Str length s) (let ((c0 (Heap count))) (Str length s) (- (Heap count) c0))))
+(def %cp-extra (- (%cp-objs %cp-long) (%cp-objs "0123456789")))
+(list (Str length %cp-long)
+      (if (eq? ((Compiled named 'cp-count-at) state) 'compiled) (< %cp-extra 20) #t))
+```
+---
+    (2000 #t)
+
 ### the code-point counter is published on the catalogue for the boot printer
 
 `write-fits?` decides every line break in the formatter and needs code points,

@@ -1,5 +1,5 @@
-; obj-compiled.x -- (obj ref), (obj set!), null?, and, or, < and > compiled
-; where they stand
+; obj-compiled.x -- (obj ref), (obj set!), null?, and, or, < and >, and the
+; code-point counter, compiled where they stand
 ;
 ; Every vector, record and object field access in the library reads or
 ; writes one data word through (obj ref) or (obj set!), every list walk ends
@@ -101,6 +101,22 @@
 (%obj-compiled-order (lit (fn (_ a b) (if (= a 0) (error m) (if (= b 0) (error m) (lt b a)))))
   (lit >) ">: needs two arguments")
 
+; The code-point counter behind (StrUtf8 length s) and the printer's
+; cp-len (x/type/str-utf8's %cp-count-at): an integer function over the
+; bytes' address, a byte load and a jump a code point, where the
+; interpreted version is a closure call and a pointer a step.
+(Compiled in-place (lit cp-count-at) (prim-ref (lit str) (lit cp-count-at))
+  (fn (_)
+    (asm-compile-cached
+      (lit (fn (self a n i c)
+             (if (< i n)
+               (self a n
+                 (+ i (if (< (%mem-byte-ref-at a i) 192) 1
+                        (if (< (%mem-byte-ref-at a i) 224) 2
+                          (if (< (%mem-byte-ref-at a i) 240) 3 4))))
+                 (+ c 1))
+               c))))))
+
 (doc (provide x/tool/obj-compiled)
-  (sample "(import x/tool/obj-compiled)" "(null? ()), (and ...), (or ...), (obj ref), (obj set!), < and > now run the compiled versions; their answers are unchanged")
-  "Compiles (obj ref), (obj set!), null?, and, or, < and >, and installs each into its own object, so every holder of any of them calls the compiled version.")
+  (sample "(import x/tool/obj-compiled)" "(null? ()), (and ...), (or ...), (obj ref), (obj set!), < and >, and the code-point counter behind (StrUtf8 length s), now run the compiled versions; their answers are unchanged")
+  "Compiles (obj ref), (obj set!), null?, and, or, < and >, and the code-point counter behind (StrUtf8 length s), and installs each into its own object, so every holder of any of them calls the compiled version.")

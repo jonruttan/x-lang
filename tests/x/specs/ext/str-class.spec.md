@@ -595,8 +595,8 @@ evaluates -- the tower parse-before-eval trap, begin-flavored.
 
 ### length rejects a non-string
 
-`Str` is StrUtf8, whose `length` counts code points through the cursor walk,
-so the guard fires at `start` rather than in Str8's byte-length seat.
+`Str` is StrUtf8, whose `length` counts code points over the string's bytes
+and checks its argument first, with the message Str8's cursor gives.
 
 ```x
 (Str length 42)
