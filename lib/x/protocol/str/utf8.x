@@ -10,6 +10,9 @@
 ; The fast index check: an INT passes without a call; (Convert to-int) is
 ; the slow path.
 (def %u8-int-type (type-of 0))
+; The code-point counter the boot printer uses (x/type/str-utf8), which
+; x/tool/obj-compiled compiles in place.
+(def %u8-cp-len (prim-ref (lit str) (lit cp-len)))
 (def %u8->int
   (fn (_ n what)
     (if (if (null? n) #f (eq? (type-of n) %u8-int-type)) n (Convert to-int n what))))
@@ -20,7 +23,7 @@
 ; string suite from Str8 (append, join, includes?, split, trim, =?, <?, ...) --
 ; written once through self primitives -- and overrides ONLY the primitives that
 ; change with the encoding:
-;   length      : code-point count (cursor walk), not Str8's O(1) byte length
+;   length      : code-point count (a byte walk), not Str8's O(1) byte length
 ;   ref         : decode to the i-th CODE POINT (O(n) walk)
 ;   sub         : substring of `len` CODE POINTS from code-point offset `start`
 ;   step        : consume one UTF-8 sequence per element
@@ -42,10 +45,11 @@
 (def-class StrUtf8 (extends Str8)
   (static
     (method length (self (param v STRING "String to measure"))
-      (doc "Number of UTF-8 CODE POINTS in v (not bytes), via a cursor walk."
+      (doc "Number of UTF-8 CODE POINTS in v (not bytes): one step a code point over v's bytes, compiled where the engine has a JIT, allocating nothing a step."
         (returns INTEGER "Code-point count of v")
         (example "(StrUtf8 length \"$¢€\")" "3"))
-      (self count v))   ; code points, via Seq's cursor walk
+      (Str8 %check v "Str8: not a string")
+      (%u8-cp-len v))
 
     (method ref (self (param i INTEGER "Code-point position (0-based; negative counts from the end)") (param v STRING "String to index"))
       (doc "The i-th CODE POINT of v as a CHARACTER, found by an O(n) UTF-8 walk; negative i counts from the end. Errors when i is nil or out of range."

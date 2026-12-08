@@ -23,7 +23,7 @@
 
 (import x/type/char)
 ; Fetch the string prims from the catalogue (ns `str` is de-registered, R5).
-(import x/core/doors char->int int->char str-byte-len str-byte-sub type-by-atom type-of type-push-call)
+(import x/core/doors char->int int& int+ int->char int->ptr int< ptr->int ptr-ref str->ptr str-byte-len str-byte-sub type-by-atom type-of type-push-call)
 ; Fetch the type prims from the catalogue (ns `type` is de-registered, R5).
 
 ; Fetch the char/int casts from the catalogue (ns `char`/`int` utility members de-registered, R5).
@@ -93,6 +93,23 @@
     (if (>= i len) n
       (self s len (+ i (utf8-width s i)) (+ n 1)))))
 
+; The code-point count of the n bytes at address a, from byte i with c
+; counted so far: one step a code point, as %cp-count takes them, over the
+; bytes' address rather than the string, so that x/tool/obj-compiled can
+; compile it in place as an integer function (its arguments and answer all
+; integers).  Compiled, a step is a byte load and a jump and allocates
+; nothing; this interpreted version is what runs before then, on an engine
+; with no JIT, and while a state image is written.  A sequence's width is
+; read off its lead byte, as utf8-seq-len reads it.
+(def %cp-count-at
+  (fn (self a n i c)
+    (if (int< i n)
+      (self a n
+        (int+ i ((fn (_ b) (if (int< b 192) 1 (if (int< b 224) 2 (if (int< b 240) 3 4))))
+                 (int& (ptr-ref (int->ptr a) i 1) 255)))
+        (int+ c 1))
+      c)))
+
 ; i-th code point. Negative i counts from the end (matches the old byte path:
 ; the C call added the length to a negative index). Only the negative case pays
 ; for the extra code-point count walk. Out of range (either side) errors --
@@ -121,12 +138,15 @@
 
 ; --- push the code-point call handler over the byte default ---
 ; (fn (_ s . vals)): s is the string, vals the (already-evaluated) index args.
-; Publish the code-point counter so the boot printer can find it.  write-fits?
+; Publish the code-point counter so the boot printer and StrUtf8 length can
+; find it.  write-fits?
 ; decides every line break in the formatter and needs code points, not bytes,
 ; but printer.x loads long before this file and cannot name %cp-count; the
 ; catalogue is the seam it resolves through (it falls back to bytes when this
 ; entry is absent).
-(prim-reg! (lit str) (lit cp-len) (fn (_ s) (%cp-count s (str-byte-len s) 0 0)))
+(prim-reg! (lit str) (lit cp-len) (fn (_ s) (%cp-count-at (ptr->int (str->ptr s)) (str-byte-len s) 0 0)))
+; The counter itself, for x/tool/obj-compiled to compile in place.
+(prim-reg! (lit str) (lit cp-count-at) %cp-count-at)
 
 ; The two list conversions, published the same way for the files that need
 ; them: char-io, convert and iter.  This file loads before the object system,
