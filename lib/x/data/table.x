@@ -1032,27 +1032,15 @@
       (Column from (List append (mine ->list) (theirs ->list)))))
 
   ; (COUNT . NUMBERS): a number below COUNT for each of COLUMN's TOTAL
-  ; values, the same for equal values, and -1 for a missing one.  A column
-  ; of numbers is parted by Tensor's kernels where they answer, each run of
-  ; equal values in their order numbered in the order it first comes; any
-  ; other is parted as split parts it.
+  ; values, the same for equal values, and -1 for a missing one.  An f64
+  ; column is numbered by Tensor's kernels where they answer, each run of
+  ; equal values in the order of the values; any other is parted as split
+  ; parts it.
   (method %join-numbers (self column total)
-    (let ((runs (column %runs)) (gone? (column %missing-test)))
-      (if (null? runs)
+    (let ((ids (if (eq? (column encoding) (lit f64)) ((column tensor) %run-ids) ())))
+      (if (null? ids)
         (self %join-numbers-parted column total)
-        (let ((order (Vector from-list (Tensor %unpack-rows (first runs)))) (ids (Vector make total -1))
-              (every (Table %collect-every)))
-          (let number ((left (rest runs)) (k 0))
-            (if (null? left) (pair k (Vector ->list ids))
-              (let ((r (first left)))
-                (if (gone? (column ref (first r))) ()
-                  (let fill ((p (first (rest r))) (end (+ (first (rest r)) (rest (rest r)))))
-                    (if (< p end)
-                      (do (Vector set! (Vector ref p order) k ids)
-                          (if (= (% p every) (- every 1)) (Heap collect) ())
-                          (fill (+ p 1) end))
-                      ())))
-                (number (rest left) (+ k 1)))))))))
+        (pair (first ids) (Tensor %unpack-rows (rest ids))))))
 
   ; %join-numbers by the categories split finds.
   (method %join-numbers-parted (self column total)

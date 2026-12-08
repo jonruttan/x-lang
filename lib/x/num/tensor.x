@@ -75,7 +75,7 @@
 (import x/num/float Float float float-of f-add f-sub f-mul f-div f-eq f-lt fsqrt libm-fn)
 (import x/tool/word-form word-form-pure)
 (import x/tool/compiled)
-(import x/core/doors int+ int- int* int/ int< int= int->ptr mem-copy mem-cmp obj-ref ptr->int
+(import x/core/doors int+ int- int* int/ int% int< int= int->ptr mem-copy mem-cmp obj-ref ptr->int
   ptr-ref-word ptr-set-word! str->ptr str->sym str-make type-make-instance type-of type?)
 
 (def-class Tensor ()
@@ -208,6 +208,7 @@
       (self %jit (lit f64-order))
       (self %jit (lit f64-runs))
       (self %jit (lit f64-places))
+      (self %jit (lit f64-run-ids))
       (self compiled))
 
     (method compiled (self)
@@ -1048,6 +1049,60 @@
                   (int= (mem-cmp (str->ptr (first a)) (str->ptr (first b)) (int* (runs a) %word-size)) 0)
                   #f))))))
 
+    ; --- the run ids kernel ---------------------------------------------------
+    ; Each place's run, numbered in the order the runs come: the order's
+    ; address in word 0, the runs kernel's starts in word 1, the buffer the
+    ; numbers are written to in word 2, at the places the order names, the
+    ; count in word 3, the number of runs in word 4, the step reached in
+    ; word 5 and the run reached in word 6.  The budget is word 8.
+    (%run-ids-form
+      (lit (fn (self s)
+             (match
+               ((= (%mem-ref s 8) 0) 0)
+               ((< (%mem-ref s 5) (%mem-ref s 3))
+                 (do (if (< (+ (%mem-ref s 6) 1) (%mem-ref s 4))
+                       (if (= (%mem-ref-at (%mem-ref s 1) (+ (%mem-ref s 6) 1)) (%mem-ref s 5))
+                         (%mem-set! s 6 (+ (%mem-ref s 6) 1))
+                         0)
+                       0)
+                     (%mem-set-at! (%mem-ref s 2) (%mem-ref-at (%mem-ref s 0) (%mem-ref s 5)) (%mem-ref s 6))
+                     (%mem-set! s 5 (+ (%mem-ref s 5) 1))
+                     (%mem-set! s 8 (- (%mem-ref s 8) 1))
+                     (self s)))
+               (#t 1)))))
+
+    ; (IDS . SCRATCH) for the run ids kernel: N places in the order at
+    ; ORDER, M runs starting at the words at STARTS.
+    (method %run-ids-scratch (self order starts n m)
+      (let ((out (str-make (int* (if (int< n 1) 1 n) %word-size))) (s (str-make 256)))
+        (def fill
+          (fn (go i xs)
+            (if (null? xs) () (do (ptr-set-word! (str->ptr s) (int* i %word-size) (first xs)) (go (int+ i 1) (rest xs))))))
+        (fill 0 (list order starts (ptr->int (str->ptr out)) n m 0 0 0 1073741823))
+        (pair out s)))
+
+    ; Whether the compiled kernel numbers eight places in three runs as
+    ; the pure one does.
+    (method %run-ids-agrees? (self compiled)
+      (let ((order (str-make (int* 8 %word-size))) (starts (str-make (int* 3 %word-size))))
+        (def fill
+          (fn (go buf i xs)
+            (if (null? xs) () (do (ptr-set-word! (str->ptr buf) (int* i %word-size) (first xs)) (go buf (int+ i 1) (rest xs))))))
+        (fill order 0 (list 1 4 3 6 0 7 2 5))
+        (fill starts 0 (list 0 2 5))
+        (let ((run (fn (_ kern)
+                     (let ((r (Tensor %run-ids-scratch (ptr->int (str->ptr order)) (ptr->int (str->ptr starts)) 8 3)))
+                       (kern (ptr->int (str->ptr (rest r))))
+                       r))))
+          (let ((a (run (word-form-pure (self %run-ids-form)))) (b (run compiled)))
+            ; order and starts are held to here, so their addresses stayed good
+            (do order starts
+                (int= (mem-cmp (str->ptr (first a)) (str->ptr (first b)) (int* 8 %word-size)) 0))))))
+
+    ; The places the run ids loop walks between collections of the heap,
+    ; until its kernel has compiled.
+    (%run-ids-collect-every 4096)
+
     ; --- the places kernel ----------------------------------------------------
     ; The places of the doubles that are not 0, in order: the doubles'
     ; address in word 0, the buffer the places are written to in word 1,
@@ -1549,6 +1604,40 @@
                   (do src
                       (pair order (List sort (fn (_ a b) (int< (first a) (first b))) (go (int- m 1) n ()))))))))))))
 
+  ; Each element's run of equal values, numbered in the order of the
+  ; values, for a rank-1 f64 tensor: (COUNT IDS . N), every number below
+  ; COUNT and IDS N words packed as rows are.  () where %runs would
+  ; answer ().  Until its kernel has compiled the numbers are written here.
+  (method %run-ids (self)
+    (let ((order (self %order-packed)))
+      (match
+        ((null? order) ())
+        ((not (List ref 1 (Tensor %lane (lit f64-runs)))) (do (Tensor %jit (lit f64-runs)) ()))
+        (#t
+          (let ((f (Tensor %fast)) (st (field (lit st))) (n (rest order)))
+            (let ((src (if ((obj-ref f 3) st) st ((obj-ref f 10) st (first st))))
+                  (ord (str->ptr (first order))))
+              (let ((r (Tensor %runs-scratch ((obj-ref f 13) src) (ptr->int ord) n)))
+                ((obj-ref f 14) (lit f64-runs) (rest r))
+                (let ((m (ptr-ref-word (str->ptr (rest r)) (int* 6 %word-size))) (starts (str->ptr (first r))))
+                  (let ((ids (Tensor %run-ids-scratch (ptr->int ord) (ptr->int starts) n m)))
+                    (if (List ref 1 (Tensor %lane (lit f64-run-ids)))
+                      ((obj-ref f 14) (lit f64-run-ids) (rest ids))
+                      (let ((out (str->ptr (first ids))) (every (Tensor %run-ids-collect-every)))
+                        (def go
+                          (fn (go p k)
+                            (if (int< p n)
+                              (let ((k (if (int< (int+ k 1) m)
+                                         (if (int= (ptr-ref-word starts (int* (int+ k 1) %word-size)) p) (int+ k 1) k)
+                                         k)))
+                                (ptr-set-word! out (int* (ptr-ref-word ord (int* p %word-size)) %word-size) k)
+                                (if (int= (int% p every) (int- every 1)) (Heap collect) ())
+                                (go (int+ p 1) k))
+                              ())))
+                        (go 0 0)
+                        (Tensor %lane-credit! (lit f64-run-ids) n)))
+                    (do src order r (pair m (pair (first ids) n))))))))))))
+
   ; The places of a rank-1 tensor's elements that are not 0, in order,
   ; packed as rows are.  Until the places kernel has compiled the elements
   ; are read one at a time.
@@ -1779,6 +1868,7 @@
 (Tensor %register! (lit f64-order) (Tensor %order-form) (fn (_ compiled) (Tensor %order-agrees? compiled)))
 (Tensor %register! (lit f64-runs) (Tensor %runs-form) (fn (_ compiled) (Tensor %runs-agrees? compiled)))
 (Tensor %register! (lit f64-places) (Tensor %places-form) (fn (_ compiled) (Tensor %places-agrees? compiled)))
+(Tensor %register! (lit f64-run-ids) (Tensor %run-ids-form) (fn (_ compiled) (Tensor %run-ids-agrees? compiled)))
 
 (doc (provide x/num/tensor Tensor)
   "Tensor: n-dimensional arrays of f64, f32, i64 or c128 packed in bytes, with views that share them, broadcasting element-wise arithmetic and reductions run in kernels that compile once they have run long enough."
