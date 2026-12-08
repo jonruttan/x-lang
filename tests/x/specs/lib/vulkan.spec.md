@@ -158,6 +158,40 @@ runs in one command buffer, waited for once: add 1, double, add 1.
 ---
     9
 
+### a pass runs its steps in order each time, on what the buffer holds then
+
+A pass is steps recorded once into a command buffer of their own, run as
+often as asked. The same three steps run twice: from 3 they leave 9, and
+from 9 they leave 21. Then the word is set back to 3, and a third run
+leaves 9.
+
+```x
+(do (import x/sys/vulkan) (import x/core/doors ptr-ref ptr-set!)
+  (if (Vulkan available?)
+    (do (def buf (Vulkan buffer 4))
+        (def p (Vulkan pointer buf))
+        (ptr-set! p 0 3 4)
+        (def twice (Vulkan %kernel (lit (fn (_ a) (i32-set! a at-x (* 2 (i32-ref a at-x))))) "twice"))
+        (def more (Vulkan %kernel (lit (fn (_ a) (i32-set! a at-x (+ 1 (i32-ref a at-x))))) "more"))
+        (def up (Vulkan %step more (list buf) 1 1))
+        (def pass (Vulkan %pass (list up (Vulkan %step twice (list buf) 1 1) up)))
+        (Vulkan %pass-run pass)
+        (def one (ptr-ref p 0 4))
+        (Vulkan %pass-run pass)
+        (def two (ptr-ref p 0 4))
+        (ptr-set! p 0 3 4)
+        (Vulkan %pass-run pass)
+        (def out (list one two (ptr-ref p 0 4)))
+        (Vulkan %pass-done pass)
+        (Vulkan release twice)
+        (Vulkan release more)
+        (Vulkan release buf)
+        out)
+    (list 9 21 9)))
+```
+---
+    (9 21 9)
+
 ### a kernel is called once for each point of the grid, x across and y down
 
 ```x

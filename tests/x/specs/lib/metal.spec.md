@@ -141,6 +141,29 @@ runs in one command buffer, waited for once: add 1, double, add 1.
 ---
     9
 
+### a pass of held steps, the kind a device without indirect commands makes, runs them each time
+
+```x
+(do (import x/sys/darwin/metal) (import x/core/doors ptr-ref)
+  (if (Metal available?)
+    (do (def buf (Metal buffer 4))
+        (def p (Metal pointer buf))
+        (def held-twice (Metal compile "kernel void held_twice(device uint* a [[buffer(0)]], uint2 at [[thread_position_in_grid]]) { a[at.x] *= 2; }" "held_twice"))
+        (def held-more (Metal compile "kernel void held_more(device uint* a [[buffer(0)]], uint2 at [[thread_position_in_grid]]) { a[at.x] += 1; }" "held_more"))
+        (def pass (list () (list (Metal %step held-more (list buf) 1 1) (Metal %step held-twice (list buf) 1 1))))
+        (Metal %pass-run pass)
+        (Metal %pass-run pass)
+        (Metal %pass-done pass)
+        (def out (list (boolean? (Metal %indirect?)) (ptr-ref p 0 4)))
+        (Metal release held-twice)
+        (Metal release held-more)
+        (Metal release buf)
+        out)
+    (list #t 6)))
+```
+---
+    (#t 6)
+
 ### a kernel is called once for each point of the grid, x across and y down
 
 ```x

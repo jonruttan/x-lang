@@ -121,6 +121,11 @@
   (static
     (%framework "/System/Library/Frameworks/Metal.framework/Metal")
     (%completed 4)
+    ; MTLIndirectCommandTypeConcurrentDispatchThreads: a pass's commands
+    ; dispatch grids of any size, as dispatchThreads does
+    (%dispatch-threads 64)
+    ; MTLResourceUsageRead | MTLResourceUsageWrite
+    (%read-write 3)
 
     (method %objc (self (param name STRING "A function of the Objective-C runtime"))
       (doc "The named function of the Objective-C runtime."
@@ -247,12 +252,18 @@
               (let ((function (%mt-send library "newFunctionWithName:" (Metal %text name))))
                 (%mt-send library "release")
                 (if (= function 0) (Str8 append "no kernel named " name)
-                  (do (ptr-set-word! (str->ptr cell) 0 0)
-                      (let ((state (%mt-send device "newComputePipelineStateWithFunction:error:"
-                                          function (str->ptr cell))))
-                        (%mt-send function "release")
-                        (if (= state 0) (Metal %error-text cell)
-                          (list state (%mt-send device "newCommandQueue") 1))))))))))
+                  ; a pass records the kernel into an indirect command
+                  ; buffer, which takes only a pipeline made to allow it
+                  (let ((desc (%mt-send (ptr-call (%mt-fn "objc_getClass") "MTLComputePipelineDescriptor") "new")))
+                    (%mt-send desc "setComputeFunction:" function)
+                    (%mt-send desc "setSupportIndirectCommandBuffers:" 1)
+                    (ptr-set-word! (str->ptr cell) 0 0)
+                    (let ((state (%mt-send device "newComputePipelineStateWithDescriptor:options:reflection:error:"
+                                        desc 0 0 (str->ptr cell))))
+                      (%mt-send desc "release")
+                      (%mt-send function "release")
+                      (if (= state 0) (Metal %error-text cell)
+                        (list state (%mt-send device "newCommandQueue") 1))))))))))
       (when (str? made)
         (Err raise (lit value) (Str8 append "Metal compile: " made) name))
       made)
@@ -292,13 +303,7 @@
             (def grid (Metal %size (* width (List ref 2 pipeline)) height))
             (def group (Metal %size across down))
             (%mt-send encoder "dispatchThreads:threadsPerThreadgroup:" (str->ptr grid) (str->ptr group))
-            (%mt-send encoder "endEncoding")
-            (%mt-send commands "commit")
-            (%mt-send commands "waitUntilCompleted")
-            (if (= (%mt-send commands "status") (Metal %completed)) ()
-              (let ((e (%mt-send commands "error")))
-                (if (= e 0) "the run did not complete"
-                  (Metal %string (%mt-send e "localizedDescription"))))))))
+            (Metal %finish commands encoder))))
       (when (str? failure)
         (Err raise (lit io) (Str8 append "Metal run: " failure) ()))
       ())
@@ -337,15 +342,118 @@
             (def commands (%mt-send (List ref 1 (first steps)) "commandBuffer"))
             (def encoder (%mt-send commands "computeCommandEncoder"))
             (%mt-encode msg encoder pipe bind dispatch steps)
-            (%mt-send encoder "endEncoding")
-            (%mt-send commands "commit")
-            (%mt-send commands "waitUntilCompleted")
-            (if (= (%mt-send commands "status") (Metal %completed)) ()
-              (let ((e (%mt-send commands "error")))
-                (if (= e 0) "the run did not complete"
-                  (Metal %string (%mt-send e "localizedDescription"))))))))
+            (Metal %finish commands encoder))))
       (when (str? failure)
         (Err raise (lit io) (Str8 append "Metal run: " failure) ()))
+      ())
+
+    (method %finish (self (param commands INTEGER "A command buffer")
+                          (param encoder INTEGER "Its compute encoder, its commands encoded"))
+      (doc "End the encoder, commit the command buffer and wait until the GPU has finished it. Called inside %pooled."
+        (returns STRING|ANY "nil when the run completed, else Metal's message")
+        (sample "(Metal %finish commands encoder)" "nil"))
+      (%mt-send encoder "endEncoding")
+      (%mt-send commands "commit")
+      (%mt-send commands "waitUntilCompleted")
+      (if (= (%mt-send commands "status") (Metal %completed)) ()
+        (let ((e (%mt-send commands "error")))
+          (if (= e 0) "the run did not complete"
+            (Metal %string (%mt-send e "localizedDescription"))))))
+
+    ; --- a pass: steps recorded once, run as often as asked --------------------
+    ; %run-steps encodes every step again each time it runs.  A pass
+    ; records them once into an indirect command buffer, each command with
+    ; its pipeline, its buffers and its grid, and each after the first
+    ; behind a barrier, so it starts when those before it have finished.  A
+    ; run of a pass is a few messages, however many steps it holds.  What
+    ; the buffers hold may change between runs; the buffers must be held as
+    ; long as the pass is.  A pass is (COMMANDS QUEUE RESOURCES COUNT SIZE):
+    ; the indirect command buffer, the queue to run it on, the buffers it
+    ; reads and writes as an array of COUNT words, and its SIZE commands.
+    ; On a device that cannot run indirect commands a pass is (() STEPS),
+    ; and each run encodes the steps again, as %run-steps does.
+    (method %indirect? (self)
+      (doc "Whether the device runs indirect compute commands. Apple's paravirtual device, the GPU of a macOS virtual machine, makes an indirect command buffer but stops the process with a failed assertion inside Metal when one runs, so it answers #f."
+        (returns BOOL "#f on a paravirtual device, #t otherwise")
+        (sample "(Metal %indirect?)" "#t on an Apple silicon Mac"))
+      (null? (Str8 index-of "Paravirtual" (Metal device-name))))
+
+    (method %pass (self (param steps LIST "Steps from %step, at least one"))
+      (doc "The steps recorded once, to run in order each time %pass-run is asked. On a device that does not run indirect commands, the pass holds the steps and each run encodes them again. Raises a label 'io when the device makes no indirect command buffer."
+        (returns LIST "The pass; give it back with %pass-done")
+        (sample "(Metal %pass (list step))" "a pass"))
+      (if (Metal %indirect?) (Metal %pass-record steps) (list () steps)))
+
+    (method %pass-record (self (param steps LIST "Steps from %step, at least one"))
+      (doc "The steps recorded into an indirect command buffer: the pass %pass answers on a device that runs indirect commands. Raises a label 'io when the device makes none."
+        (returns LIST "The pass, (COMMANDS QUEUE RESOURCES COUNT SIZE)")
+        (sample "(Metal %pass-record (list step))" "a pass"))
+      (def device (Metal %need-device))
+      (def size (List length steps))
+      (def binds (List fold (fn (_ most s) (let ((k (List length (List ref 2 s)))) (if (< most k) k most))) 1 steps))
+      (def used (List uniq (List sort (fn (_ a b) (< a b)) (List flat-map (fn (_ s) (List ref 2 s)) steps))))
+      (def resources (str-make (* 8 (List length used))))
+      (let each ((bs used) (at 0))
+        (when (pair? bs)
+          (do (ptr-set-word! (str->ptr resources) at (first bs))
+              (each (rest bs) (+ at 8)))))
+      (def made
+        (Metal %pooled
+          (fn (_)
+            (def desc (%mt-send (ptr-call (%mt-fn "objc_getClass") "MTLIndirectCommandBufferDescriptor") "new"))
+            (%mt-send desc "setCommandTypes:" (Metal %dispatch-threads))
+            (%mt-send desc "setInheritPipelineState:" 0)
+            (%mt-send desc "setInheritBuffers:" 0)
+            (%mt-send desc "setMaxKernelBufferBindCount:" binds)
+            (def commands (%mt-send device "newIndirectCommandBufferWithDescriptor:maxCommandCount:options:" desc size 0))
+            (%mt-send desc "release")
+            (when (not (= commands 0))
+              (let each ((ss steps) (i 0))
+                (when (pair? ss)
+                  (let ((s (first ss)) (c (%mt-send commands "indirectComputeCommandAtIndex:" i)))
+                    (%mt-send c "setComputePipelineState:" (first s))
+                    (let bind ((bufs (List ref 2 s)) (k 0))
+                      (when (pair? bufs)
+                        (do (%mt-send c "setKernelBuffer:offset:atIndex:" (first bufs) 0 k)
+                            (bind (rest bufs) (+ k 1)))))
+                    (%mt-send c "concurrentDispatchThreads:threadsPerThreadgroup:"
+                      (str->ptr (List ref 3 s)) (str->ptr (List ref 4 s)))
+                    (when (< 0 i) (%mt-send c "setBarrier"))
+                    (each (rest ss) (+ i 1))))))
+            commands)))
+      (when (= made 0)
+        (Err raise (lit io) "Metal pass: the device made no indirect command buffer" size))
+      (list made (List ref 1 (first steps)) resources (List length used) size))
+
+    (method %pass-run (self (param pass LIST "A pass from %pass"))
+      (doc "Run the pass's steps in order in one command buffer, and wait until the GPU has finished them all. Raises a label 'io with Metal's message when the run fails."
+        (returns ANY "nil")
+        (sample "(Metal %pass-run pass)" "nil, every step's kernel run"))
+      (if (null? (first pass)) (Metal %run-steps (List ref 1 pass)) (Metal %pass-execute pass)))
+
+    (method %pass-execute (self (param pass LIST "A pass from %pass-record"))
+      (doc "Run a recorded pass's indirect commands in one command buffer and wait until they have finished. Raises a label 'io with Metal's message when the run fails."
+        (returns ANY "nil")
+        (sample "(Metal %pass-execute pass)" "nil"))
+      (def failure
+        (Metal %pooled
+          (fn (_)
+            (def commands (%mt-send (List ref 1 pass) "commandBuffer"))
+            (def encoder (%mt-send commands "computeCommandEncoder"))
+            (%mt-send encoder "useResources:count:usage:"
+              (str->ptr (List ref 2 pass)) (List ref 3 pass) (Metal %read-write))
+            ; the range of commands to run, an NSRange: from 0, SIZE of them
+            (%mt-send encoder "executeCommandsInBuffer:withRange:" (first pass) 0 (List ref 4 pass))
+            (Metal %finish commands encoder))))
+      (when (str? failure)
+        (Err raise (lit io) (Str8 append "Metal pass: " failure) ()))
+      ())
+
+    (method %pass-done (self (param pass LIST "A pass from %pass"))
+      (doc "Give the pass's indirect command buffer back to Metal. The pass must not be run afterwards; its buffers are the caller's still."
+        (returns ANY "nil")
+        (sample "(Metal %pass-done pass)" "nil"))
+      (unless (null? (first pass)) (%mt-send (first pass) "release"))
       ())
 
     (method release (self (param x INTEGER|LIST "A buffer from buffer, or a pipeline from compile"))

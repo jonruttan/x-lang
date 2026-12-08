@@ -133,6 +133,8 @@
     (%compute-stage 32)
     (%whole-size -1)
     (%most-groups 65535)
+    ; VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT: a run's commands are submitted once
+    (%once 1)
 
     (method %rank (self (param kind INTEGER "A device's type, as Vulkan numbers them"))
       (doc "How soon a device of that type is taken, the lowest first: a discrete GPU, an integrated one, a virtual one, a software device, any other."
@@ -181,7 +183,7 @@
         ()))
 
     (method %open (self)
-      (doc "The instance, the device picked, and what a run needs of it, made now: (INSTANCE PHYSICAL DEVICE QUEUE FAMILY COMMANDS NAME MEMORY LAYOUTS), or 0 when this host has no device to use."
+      (doc "The instance, the device picked, and what a run needs of it, made now: (INSTANCE PHYSICAL DEVICE QUEUE FAMILY COMMANDS NAME MEMORY LAYOUTS POOL), or 0 when this host has no device to use."
         (returns LIST|INTEGER "The state, or 0")
         (sample "(Vulkan %open)" "the state"))
       (if (if (int= %word-size 8) (not (null? (%vk-handle))) #f)
@@ -201,7 +203,7 @@
 
     (method %open-device (self (param instance INTEGER "The instance")
                                (param picked LIST "A device from %pick"))
-      (doc "The picked device opened: its queue, a command buffer and its memory types."
+      (doc "The picked device opened: its queue, its command pool and a command buffer from it, and its memory types."
         (returns LIST|INTEGER "The state, or 0 when the device does not open")
         (sample "(Vulkan %open-device instance picked)" "the state"))
       (def physical (first picked))
@@ -231,7 +233,7 @@
                           (str->ptr out))
                         "command buffer")
               (%vk-call "vkGetPhysicalDeviceMemoryProperties" physical (str->ptr memory))
-              (list instance physical device queue family (%vk-word out) (List ref 2 picked) memory (pair () ())))))
+              (list instance physical device queue family (%vk-word out) (List ref 2 picked) memory (pair () ()) pool))))
         (do (%vk-call "vkDestroyInstance" instance ()) 0)))
 
     (method %state (self)
@@ -453,17 +455,20 @@
         (str->ptr (%vk-struct 64 (list (list 0 4 1000314003) (list 20 4 1) (list 24 8 (%vk-at barrier))))))
       ())
 
-    (method %run-steps (self (param steps LIST "Steps from %step, at least one"))
-      (doc "Run the steps' kernels in order in one command buffer, each seeing what those before it wrote, and wait until the device has finished them all. Raises a label 'io when the device refuses the run."
-        (returns ANY "nil")
-        (sample "(Vulkan %run-steps (list step))" "nil, every step's kernel run"))
+    ; A run records its steps into the state's command buffer, submits it
+    ; and waits.  A pass records them once into a command buffer of its
+    ; own, which each run submits again: the buffers' contents may change
+    ; between runs, and the buffers must be held as long as the pass is.
+    (method %record (self (param commands INTEGER "A command buffer")
+                          (param steps LIST "Steps from %step, at least one")
+                          (param flags INTEGER "How the command buffer is to be used: %once, or 0 to submit it again"))
+      (doc "Record the steps' kernels into the command buffer in order, each seeing what those before it wrote, with a descriptor set for each step from a pool made for them. Raises a label 'io when the device makes no pool."
+        (returns PAIR "(POOL . RESULT): the descriptor pool, for the caller to destroy when the commands are done with, and Vulkan's result")
+        (sample "(Vulkan %record commands (list step) (Vulkan %once))" "the pool and 0"))
       (def state (Vulkan %need-state))
       (def device (List ref 2 state))
-      (def queue (List ref 3 state))
-      (def commands (List ref 5 state))
       (def n (List length steps))
       (def out (%vk-room 8))
-      ; a descriptor set for each step, from a pool made for this run
       (def size
         (%vk-struct 8 (list (list 0 4 (Vulkan %storage-buffer))
                             (list 4 4 (List fold (fn (_ sum s) (int+ sum (if (int< (List ref 2 s) 1) 1 (List ref 2 s)))) 0 steps)))))
@@ -479,7 +484,7 @@
         (if (pair? ss)
           (do (ptr-set-word! (str->ptr layouts) (int* 8 i) (first (List ref 1 (first ss))))
               (each (rest ss) (int+ i 1)))))
-      (def failure
+      (pair pool
         (let ((made (%vk-call "vkAllocateDescriptorSets" device
                       (str->ptr (%vk-struct 40 (list (list 0 4 34) (list 16 8 pool) (list 24 4 n)
                                                      (list 32 8 (%vk-at layouts)))))
@@ -497,7 +502,7 @@
                     (each (rest ss) (int+ i 1)))))
               (%vk-call "vkUpdateDescriptorSets" device n (str->ptr writes) 0 ())
               (let ((begun (%vk-call "vkBeginCommandBuffer" commands
-                             (str->ptr (%vk-struct 32 (list (list 0 4 42) (list 16 4 1)))))))
+                             (str->ptr (%vk-struct 32 (list (list 0 4 42) (list 16 4 flags)))))))
                 (if (%vk-ok? begun)
                   (do
                     ; what x wrote is there for the first kernel
@@ -515,19 +520,67 @@
                           ; what it wrote is there for the next kernel, and for x
                           (Vulkan %barrier commands 2048 64 18432 8288)
                           (each (rest ss) (int+ i 1)))))
-                    (let ((ended (%vk-call "vkEndCommandBuffer" commands)))
-                      (if (%vk-ok? ended)
-                        (let ((list-of (%vk-struct 8 (list (list 0 8 commands)))))
-                          (let ((sent (%vk-call "vkQueueSubmit" queue 1
-                                        (str->ptr (%vk-struct 72 (list (list 0 4 4) (list 40 4 1)
-                                                                       (list 48 8 (%vk-at list-of)))))
-                                        0)))
-                            (if (%vk-ok? sent) (%vk-call "vkQueueWaitIdle" queue) sent)))
-                        ended)))
+                    (%vk-call "vkEndCommandBuffer" commands))
                   begun)))
-            made)))
-      (%vk-call "vkDestroyDescriptorPool" device pool ())
+            made))))
+
+    (method %submit (self (param commands INTEGER "A command buffer, recorded"))
+      (doc "Submit the command buffer to the device's queue and wait until the device has finished it."
+        (returns INTEGER "Vulkan's result, 0 when the run completed")
+        (sample "(Vulkan %submit commands)" "0"))
+      (def queue (List ref 3 (Vulkan %need-state)))
+      (def list-of (%vk-struct 8 (list (list 0 8 commands))))
+      (let ((sent (%vk-call "vkQueueSubmit" queue 1
+                    (str->ptr (%vk-struct 72 (list (list 0 4 4) (list 40 4 1) (list 48 8 (%vk-at list-of)))))
+                    0)))
+        (if (%vk-ok? sent) (%vk-call "vkQueueWaitIdle" queue) sent)))
+
+    (method %run-steps (self (param steps LIST "Steps from %step, at least one"))
+      (doc "Run the steps' kernels in order in one command buffer, each seeing what those before it wrote, and wait until the device has finished them all. Raises a label 'io when the device refuses the run."
+        (returns ANY "nil")
+        (sample "(Vulkan %run-steps (list step))" "nil, every step's kernel run"))
+      (def state (Vulkan %need-state))
+      (def commands (List ref 5 state))
+      (def made (Vulkan %record commands steps (Vulkan %once)))
+      (def failure (if (%vk-ok? (rest made)) (Vulkan %submit commands) (rest made)))
+      (%vk-call "vkDestroyDescriptorPool" (List ref 2 state) (first made) ())
       (%vk-need failure "run")
+      ())
+
+    (method %pass (self (param steps LIST "Steps from %step, at least one"))
+      (doc "The steps recorded once into a command buffer of their own, to run in order each time %pass-run is asked. Raises a label 'io when the device refuses the recording."
+        (returns LIST "The pass, (COMMANDS POOL): the command buffer and its descriptor pool; give it back with %pass-done")
+        (sample "(Vulkan %pass (list step))" "a pass"))
+      (def state (Vulkan %need-state))
+      (def device (List ref 2 state))
+      (def out (%vk-room 8))
+      (%vk-need (%vk-call "vkAllocateCommandBuffers" device
+                  (str->ptr (%vk-struct 32 (list (list 0 4 40) (list 16 8 (List ref 9 state)) (list 28 4 1))))
+                  (str->ptr out))
+                "pass")
+      (def commands (%vk-word out))
+      (def made (Vulkan %record commands steps 0))
+      (def pass (list commands (first made)))
+      (when (not (%vk-ok? (rest made)))
+        (Vulkan %pass-done pass)
+        (%vk-need (rest made) "pass"))
+      pass)
+
+    (method %pass-run (self (param pass LIST "A pass from %pass"))
+      (doc "Run the pass's steps in order and wait until the device has finished them all. Raises a label 'io when the device refuses the run."
+        (returns ANY "nil")
+        (sample "(Vulkan %pass-run pass)" "nil, every step's kernel run"))
+      (%vk-need (Vulkan %submit (first pass)) "run")
+      ())
+
+    (method %pass-done (self (param pass LIST "A pass from %pass"))
+      (doc "Give the pass's command buffer and descriptor pool back to the device. The pass must not be run afterwards; its buffers are the caller's still."
+        (returns ANY "nil")
+        (sample "(Vulkan %pass-done pass)" "nil"))
+      (def state (Vulkan %need-state))
+      (def held (%vk-struct 8 (list (list 0 8 (first pass)))))
+      (%vk-call "vkFreeCommandBuffers" (List ref 2 state) (List ref 9 state) 1 (str->ptr held))
+      (%vk-call "vkDestroyDescriptorPool" (List ref 2 state) (List ref 1 pass) ())
       ())
 
     (method run (self (param pipeline LIST "A pipeline from %kernel")
