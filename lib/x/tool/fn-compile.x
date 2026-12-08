@@ -42,6 +42,9 @@
 ;              a call whose head is a form, ((H ...) ARG ...), as a call
 ;              of a fresh local bound to the form's value
 ;              and, where X is a let local, the name X is the one sent
+;   objects    (new C INIT ...), C a name bound to a class, as a call of
+;              new-from with the supplied values, split with C's fields
+;              when F is compiled and evaluated in their order
 ;
 ; A free name is read through its binding cell, found by the engine's lookup
 ; when F is compiled ((Env cell ...)): a later set! or def of the name is
@@ -210,6 +213,7 @@
 (def %fc-name (fn (_ . parts) (str->sym (%fold (fn (_ a s) (Str append a s)) "" parts))))
 (def %fc-x-pair (%fc-name "%x:pair"))
 (def %fc-x-guard (%fc-name "%x:guard"))
+(def %fc-x-new-from (%fc-name "%x:new-from"))
 (def %fc-k-true (%fc-name "%k:true"))
 
 ; The literals of BODY, in order: each (lit X)'s X, whole, and each atom
@@ -829,6 +833,10 @@
   (fn (_ e mode)
     (match
       ((%fc-either-form? e) (%fc-expr (first (rest (rest e))) mode))
+      ((and (pair? e) (eq? (first e) (lit %fc-new)))
+        ((fn (_ c) (if (eq? mode (lit raw)) (list (lit %unbox) c) c))
+         (%fc-call (%fc-const new-from %fc-x-new-from)
+           (list (first (rest e)) (%fc-new-store (rest (rest e)))))))
       ((and (pair? e) (eq? (first e) (lit %fc-guarded)))
         ((fn (_ c) (if (eq? mode (lit raw)) (list (lit %unbox) c) c))
          (%fc-call (%fc-const %fc-guard-door %fc-x-guard) (rest e))))
@@ -866,7 +874,8 @@
   (fn (_ e)
     (if (and (pair? e) (symbol? (first e)) (not (%fc-memq (first e) %fc-names))
              (not (eq? (first e) %fc-self)) (not (eq? (first e) (lit %fc-guarded)))
-             (not (eq? (first e) (lit %fc-outcall))) (not (eq? (first e) (lit %fc-either))))
+             (not (eq? (first e) (lit %fc-outcall))) (not (eq? (first e) (lit %fc-new)))
+             (not (eq? (first e) (lit %fc-either))))
       ((fn (_ hit) (if (null? hit) () (rest hit)))
        (%fc-assq (rest (%fc-binding (first e))) %fc-forms))
       ())))
@@ -924,6 +933,7 @@
 ; Is `let` in the closure being rewritten the let of x/core/control?
 (def %fc-let? #f)
 (def %fc-either? #f)             ; whether a renamed first operand keeps its name
+(def %fc-new? #f)                ; whether new here is the core new
 
 ; Is NAME, in the closure being rewritten, the form V: bound to it in F's
 ; environment, and neither a parameter of F nor a def of BODY?
@@ -935,6 +945,55 @@
 
 (def %fc-let-form?
   (fn (_ e) (and %fc-let? (pair? e) (eq? (first e) (lit let)))))
+
+; (new C INIT ...), C a free name bound to a class when F is compiled, split
+; before the let pass renames anything: a field name in the operands is a
+; name and not a local.  The operands are split into positional values and
+; the name/value tail with C's fields, as new splits them when it runs, and
+; the supplied values are put in the order of C's fields, the order new
+; evaluates them in: (%fc-new C (lit NAME) VALUE ...).  A key that names no
+; field of C, or more positional values than C has fields, is refused, so
+; the error new raises for it is raised interpreted.
+(def %fc-new-form?
+  (fn (_ e) (and %fc-new? (pair? e) (eq? (first e) (lit new)) (pair? (rest e)))))
+
+(def %fc-unnew
+  (fn (_ e m)
+    (def c (first (rest e)))
+    (def cell
+      (if (and (symbol? c) (null? (%fc-assq c m)) (not (%fc-memq c %fc-outer)))
+        (Env cell %fc-env c)
+        ()))
+    (unless (and (not (null? cell)) (class? (rest cell)))
+      (%fc-refuse "a new whose class is not a name bound to a class: " (io-display-to-str c)))
+    (def class (rest cell))
+    (def hot (%class-hot class))
+    (def fields (first (rest (rest hot))))
+    (def store
+      (guard (err (%fc-refuse "a new of " (io-display-to-str class)
+                    " with operands it does not take: " (Err text err)))
+        (do (def made (%positional->store (rest (rest e)) (first (rest (rest (rest hot)))) fields class))
+            (%check-init-keys made fields class)
+            made)))
+    (pair (lit %fc-new)
+      (pair c
+        ((fn (self fs)
+           (match
+             ((null? fs) ())
+             (#t ((fn (_ found)
+                    (if (null? found) (self (rest fs))
+                      (pair (list (lit lit) (first (first fs)))
+                        (pair (%fc-unlet (first found) m) (self (rest fs))))))
+                  (%opt-cell (first (first fs)) store)))))
+         fields)))))
+
+; (%fc-new C (lit NAME) VALUE ...) as a call of new-from with C and the
+; store ((NAME . VALUE) ...), which builds the instance as new does:
+; defaults, the %init hook.
+(def %fc-new-store
+  (fn (self l)
+    (if (null? l) ()
+      (list (lit pair) (list (lit pair) (first l) (first (rest l))) (self (rest (rest l)))))))
 
 ; The names a let body binds in its own scope: NAMES, then each def of
 ; BODY not already among them.  A nested let's body is a scope of its own,
@@ -1128,16 +1187,18 @@
 ; is rewritten when its own closure is compiled.
 (def %fc-renamed
   (fn (_ e m)
-    (def flags (list %fc-let? %fc-guard? %fc-fn? %fc-either?))
+    (def flags (list %fc-let? %fc-guard? %fc-fn? %fc-new? %fc-either?))
     (set! %fc-let? #f)
     (set! %fc-guard? #f)
     (set! %fc-fn? #f)
+    (set! %fc-new? #f)
     (set! %fc-either? #f)
     (def r (%fc-unlet-list e m))
     (set! %fc-let? (first flags))
     (set! %fc-guard? (first (rest flags)))
     (set! %fc-fn? (first (rest (rest flags))))
-    (set! %fc-either? (first (rest (rest (rest flags)))))
+    (set! %fc-new? (first (rest (rest (rest flags)))))
+    (set! %fc-either? (first (rest (rest (rest (rest flags))))))
     r))
 
 ; The locals of F the literal R reads, in the order they appear: names of F
@@ -1329,6 +1390,7 @@
       ((eq? (first e) (lit lit)) e)
       ((%fc-let-form? e) (%fc-unlet-let e m))
       ((%fc-guard-form? e) (%fc-unguard e m))
+      ((%fc-new-form? e) (%fc-unnew e m))
       ((%fc-fn-form? e) (%fc-unfn (%fc-renamed e m) m))
       ((%fc-fn-form? (first e)) (%fc-unfn-call e m))
       ((%fc-either-call? e m)
@@ -1359,12 +1421,14 @@
     (set! %fc-guard? (%fc-core-here? (lit guard) guard ps (Fn body f)))
     (set! %fc-fn? (%fc-core-here? (lit fn) fn ps (Fn body f)))
     (set! %fc-either? #t)
+    (set! %fc-new? (%fc-core-here? (lit new) new ps (Fn body f)))
     (set! %fc-captures ())
     (def src (%fc-unlet-list (Fn body f) ()))
     (set! %fc-let? #f)
     (set! %fc-guard? #f)
     (set! %fc-fn? #f)
     (set! %fc-either? #f)
+    (set! %fc-new? #f)
     (%fc-check-captures src ps)
     (set! %fc-captures ())
     (set! %fc-names (%append (rest ps) (%fc-defs src)))
@@ -1422,6 +1486,7 @@
           ((eq? name %fc-k-true) (list #t))
           ((eq? name %fc-x-pair) (list pair))
           ((eq? name %fc-x-guard) (list %fc-guard-door))
+          ((eq? name %fc-x-new-from) (list new-from))
           ((int= letter 99)
             (let ((cell (Env cell env (str->sym (tail)))))
               (if (null? cell) () (list cell))))
@@ -1580,7 +1645,7 @@
   (param f ANY "A closure made by fn")
   (returns Compiled "The entry: (entry state) is compiled, or failed with (entry reason)")
   (sample "((compile-fn! 'fib fib) state)" "compiled, and every holder of fib now calls the compiled version")
-  "Compile the closure F where it stands: every holder of F calls the compiled version from here on, and the interpreted version stays on the Compiled list as the reference. Integer doors, obj-ref, obj-set!, first, rest, pair, eq?, null?, pair?, symbol?, not, if, when, unless, match, do, and, or, def, set! and let compile in place, and a named let as the fn literal it stands for, ((fn (name ...) body ...) init ...); a (guard (name handler) body) is outlined into two closures, run by the engine's guard and compiled in turn. A fn literal is outlined and handed the locals of F it reads as values: one called where it is written, ((fn (self ...) ...) arg ...), with self only at the head of a call, becomes a closure taking those locals as parameters, compiled in turn; one that reads no local is made once and compiled in turn; any other answers a closure holding the values whose one call is of its body compiled in turn, so its self-calls stay compiled; one whose locals F writes after it, or whose body sets one, is refused. A call of any other closure, of a C primitive the engine's ISA manifest does not label spine, by name or fetched where it is called as ((prim-ref (lit group) (lit name)) ...), or of display, error or symbol->str passes it values, and a send (C sel ...) to a class's public static method calls the method method-of resolves when F is compiled, and one to its own public static field calls the class to read or write it; a send (l sel ...) to a local, sel a name bound nowhere when F is compiled, calls the local's value with the selector, and the value dispatches as it does interpreted; where the first operand of a call of a local is a bound name, (l x ...), what l holds each time the call runs decides, a closure or a primitive being called with x's value and any other value being sent the name x. A call whose head is a form, ((h ...) arg ...), is a call of a local bound to the form's value, decided the same way. Where that first operand is a let local, the name sent is the one the function wrote, and a send to a class whose selector is a let local names its method the same way. A rest parameter, (fn (self a . more) ...), is bound to the list of the arguments after a's, and such a function's self-call is a call and not a jump. Applied, by apply or by the engine as a type's handler is, the compiled F takes the values it is handed as a closure does: the first compile puts a routine in this base's callable-apply slot (Base slot!) that tells it so, and a state image is written with the engine's routine back in the slot. A body with a form the rewrite cannot carry leaves F interpreted, with the reason on the entry; anything but a closure raises a type error and makes no entry.")
+  "Compile the closure F where it stands: every holder of F calls the compiled version from here on, and the interpreted version stays on the Compiled list as the reference. Integer doors, obj-ref, obj-set!, first, rest, pair, eq?, null?, pair?, symbol?, not, if, when, unless, match, do, and, or, def, set! and let compile in place, and a named let as the fn literal it stands for, ((fn (name ...) body ...) init ...); a (guard (name handler) body) is outlined into two closures, run by the engine's guard and compiled in turn. A fn literal is outlined and handed the locals of F it reads as values: one called where it is written, ((fn (self ...) ...) arg ...), with self only at the head of a call, becomes a closure taking those locals as parameters, compiled in turn; one that reads no local is made once and compiled in turn; any other answers a closure holding the values whose one call is of its body compiled in turn, so its self-calls stay compiled; one whose locals F writes after it, or whose body sets one, is refused. A call of any other closure, of a C primitive the engine's ISA manifest does not label spine, by name or fetched where it is called as ((prim-ref (lit group) (lit name)) ...), or of display, error or symbol->str passes it values, and a send (C sel ...) to a class's public static method calls the method method-of resolves when F is compiled, and one to its own public static field calls the class to read or write it; a send (l sel ...) to a local, sel a name bound nowhere when F is compiled, calls the local's value with the selector, and the value dispatches as it does interpreted; where the first operand of a call of a local is a bound name, (l x ...), what l holds each time the call runs decides, a closure or a primitive being called with x's value and any other value being sent the name x. A call whose head is a form, ((h ...) arg ...), is a call of a local bound to the form's value, decided the same way. Where that first operand is a let local, the name sent is the one the function wrote, and a send to a class whose selector is a let local names its method the same way. A (new C init ...), C a name bound to a class when F is compiled, is split into positional values and the name/value tail with C's fields then, and calls new-from with the values evaluated in the order of C's fields, as new evaluates them; one whose operands C does not take is refused. A rest parameter, (fn (self a . more) ...), is bound to the list of the arguments after a's, and such a function's self-call is a call and not a jump. Applied, by apply or by the engine as a type's handler is, the compiled F takes the values it is handed as a closure does: the first compile puts a routine in this base's callable-apply slot (Base slot!) that tells it so, and a state image is written with the engine's routine back in the slot. A body with a form the rewrite cannot carry leaves F interpreted, with the reason on the entry; anything but a closure raises a type error and makes no entry.")
 
 ; The library's own hot loops, compiled wherever the compiler loads: the
 ; tower dialects import this module at boot, and a program on helium that

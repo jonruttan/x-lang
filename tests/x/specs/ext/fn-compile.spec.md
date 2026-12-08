@@ -512,6 +512,51 @@ through the same compiled closure.
 ---
     (('compiled 'compiled 'compiled 'compiled 'compiled) #t (3 (4 1) 3 3 (8 6 9 5) 7 70))
 
+### a new of a named class builds the instance as new does
+
+```x
+(def %fc-nlog (list ()))
+(def %fc-note (fn (_ x) (%set-first! %fc-nlog (pair x (first %fc-nlog))) x))
+(def-class FcCrate ()
+  fc-w
+  (fc-h 2)
+  (fc-tags (list (lit fresh)))
+  (method %init (self) (self fc-tags (pair (lit made) (self fc-tags))))
+  (method fc-all (self) (list (self fc-w) (self fc-h) (self fc-tags))))
+(def-class FcBin (extends FcCrate) fc-d)
+(def %fc-nk (fn (_ a b) ((new FcCrate fc-h (%fc-note b) fc-w (%fc-note a)) fc-all)))
+(def %fc-np (fn (_ a) ((new FcCrate a) fc-all)))
+(def %fc-nb (fn (_ a d) ((new FcBin a 5 fc-d d) fc-all)))
+(def %fc-nd (fn (_ fc-w) ((new FcCrate fc-w) fc-all)))
+(def %fc-nn (fn (_) ((new FcCrate) fc-all)))
+(def %fc-nq (fn (_ x) ((new FcCrate (fc-w . x)) fc-all)))
+(def %fc-nl (fn (_ x) (let ((fc-w x) (fc-h (int+ x 1))) ((new FcCrate fc-w fc-w fc-h fc-h) fc-all))))
+(def %fc-n-all
+  (fn (_)
+    (%set-first! %fc-nlog ())
+    (def r (list (%fc-nk 1 9) (%fc-np 3) (%fc-nb 4 6) (%fc-nd 7) (%fc-nn) (%fc-nq 8) (%fc-nl 3)))
+    (list r (first %fc-nlog))))
+(def %fc-n-before (%fc-n-all))
+(def %fc-states
+  (List map (fn (_ f) ((compile-fn! (lit f) f) state)) (list %fc-nk %fc-np %fc-nb %fc-nd %fc-nn %fc-nq %fc-nl)))
+(write (list %fc-states (equal? %fc-n-before (%fc-n-all)) (%fc-n-all)))
+```
+---
+    (('compiled 'compiled 'compiled 'compiled 'compiled 'compiled 'compiled) #t (((1 9 ('made 'fresh)) (3 2 ('made 'fresh)) (4 5 ('made 'fresh)) (7 2 ('made 'fresh)) (() 2 ('made 'fresh)) (8 2 ('made 'fresh)) (3 4 ('made 'fresh))) (9 1)))
+
+### a new the rewrite cannot split is refused, and raises as before
+
+```x
+(def-class FcLid () fc-r)
+(def %fc-nu (fn (_ x) (new FcLid fc-r x fc-q x)))
+(def %fc-nm (fn (_ x) (new FcLid x x)))
+(def %fc-nc (fn (_ c x) (new c fc-r x)))
+(write (List map (fn (_ f) ((compile-fn! (lit f) f) state)) (list %fc-nu %fc-nm %fc-nc)))
+(write (list (guard (e (Err text e)) (%fc-nu 1)) (guard (e (Err text e)) (%fc-nm 1))))
+```
+---
+    ('failed 'failed 'failed)("new: fc-q is not a field of FcLid" "new: too many positional values for FcLid")
+
 ### a guard runs its body and its handler as the interpreter does
 
 ```x
