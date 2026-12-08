@@ -641,6 +641,7 @@
     (last-search "" "The query of the last history search, which ctrl-r on an empty query repeats")
     (%ends #f "The keys besides Enter that end the line in progress, from read-until; #f between reads")
     (%idle #f "(tenths . fn) for the line in progress, from read-until, fn already wrapped to run with the terminal restored; #f between reads")
+    (%start #f "The text the next read starts with, from read-from; #f between reads")
 
     (method %key (self (param fd INTEGER "The descriptor being read")
                        (param read-byte CALLABLE "Byte reader"))
@@ -711,6 +712,22 @@
         (Line %idle #f)
         r))
 
+    (method read-from (self (param prompt STRING "The prompt to show")
+                            (param text STRING "The text the line starts with")
+                            . (param context STRING "Optional: the lines already entered for this entry, joined by newlines"))
+      (doc "Read one edited line as read does, starting with text in the buffer and the point at its end, for a line handed back to be corrected."
+        (returns ANY "A STRING, 'eof, or 'cancel")
+        (note "The text is drawn before the first key, and Enter alone keeps it as it is.")
+        (note "It is not in the history until it is entered; ctrl-d on it deletes forward, as on any line with text.")
+        (sample "(Line read-from \"\" \"10 PRIT X\")" "\"10 PRINT X\" -- the line as corrected before Enter"))
+      (Line %start text)
+      ; read takes it when it starts the line; one that ends before that,
+      ; with no terminal, leaves it, and it is dropped here.
+      (let ((r (guard (err (do (Line %start #f) (Err raise (lit io) "Line read-from: interrupted" err)))
+                 (if (null? context) (Line read prompt) (Line read prompt (first context))))))
+        (Line %start #f)
+        r))
+
     (method read (self (param prompt STRING "The prompt to show")
                        . (param context STRING "Optional: the lines already entered for this entry, joined by newlines"))
       (doc "Read one edited line. Returns the line as a string, 'eof for ctrl-d on an empty line, or 'cancel for ctrl-c. The terminal is restored before this returns, whichever way it ends."
@@ -726,6 +743,11 @@
                   (read-byte (fn (_) (let ((b (Sys fd-read fd 1)))
                                        (if (null? b) () (first b))))))
               (ed clear!)
+              ; read-from's text, taken now so no later read starts with it.
+              (let ((start (Line %start)))
+                (unless (eq? start #f)
+                  (Line %start #f)
+                  (ed set-text! start)))
               ; read-until's idle function prints, so it runs in the cooked
               ; terminal everything else expects; the line is raw again
               ; before its next key.
