@@ -457,6 +457,12 @@ _file_tcmd() {
 # FILE), prints "!" and runs alone.  Over-detection only costs a lost
 # merge, never a wrong lib.
 #
+# `# @own-process` asks for the same thing by name: a file that asserts what
+# a process holds before anything else is imported (no literal installed in
+# the reader, no pointer bound yet) is wrong after any file that imported
+# it.  From a state image every file is alone already; booted from source,
+# as `make test-asan` and IMG=0 do, a bucket is up to SPEC_BATCH files.
+#
 # The second field is the file's `# @weight N` declaration (0 when
 # absent): a scheduling hint in rough serial-seconds, declared in the
 # heavy files themselves the way @timeout-scale is (#320).  Jobs run
@@ -477,9 +483,10 @@ _classify() {
     /^```/                    { if (!fenceline) fenceline = FNR }
     /^# @timeout-scale [0-9]/ { scaled = 1 }
     /^# @no-seam-collect/     { noseam = 1 }
+    /^# @own-process/         { own = 1 }
     /^# @weight [0-9]/        { weight = substr($0, 11) + 0 }
     END {
-      if (scaled || noseam || nlib > 1) { print "!|" weight; exit }
+      if (scaled || noseam || own || nlib > 1) { print "!|" weight; exit }
       if (nlib == 0) { print "|" weight; exit }
       if ((testline && libline > testline) || (fenceline && libline > fenceline)) { print "!|" weight; exit }
       print libval "|" weight
