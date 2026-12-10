@@ -1,5 +1,6 @@
 # Tui: styled-cell screen, Markdown page, windows, tabs and pictures
 # @weight 1
+# @own-process
 
 ## Width
 

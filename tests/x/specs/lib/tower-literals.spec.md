@@ -1,5 +1,6 @@
 # Each tower literal is a module of its own
 # @weight 12
+# @own-process
 
 `x/num/bigint`, `x/num/float`, `x/num/rational` and `x/num/complex` are
 libraries: the type, its arithmetic, its conversions and its printer.
