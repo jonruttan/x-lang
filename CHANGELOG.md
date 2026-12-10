@@ -5,6 +5,116 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+## [0.69.0] - 2026-12-10
+
+**`Snappy encode` compresses bytes as a raw Snappy block, and the
+decoder is `Snappy decode`.** ([#1573]) `encode` reads a byte region, a
+start and a length, and answers `(OUT N)` as `Deflate raw` does; any
+Snappy decoder reads its blocks back. `decode` is the method v0.68.0
+called `raw`, and `raw` is gone: a caller of `(Snappy raw ...)` calls
+`(Snappy decode ...)`. Both loops collect as they go.
+
+**x/sys/collect paces `(Heap collect)` for a running program.**
+([#1586]) A lang calls `collect-tick!` on each loop pass and call, and
+the pacer collects once the heap has doubled since the last collect
+and grown by at least the step (`collect-step!`, 3,000,000 objects by
+default), counting the heap at an interval that adapts to its growth.
+x-python's pacer, shared: 40,000 passes dropping 4M objects left
+552,622 on the heap.
+
+**`Tensor append` joins tensors end to end along the first axis.**
+([#1575]) `(Tensor append (Tensor from '(1.0 2.0)) (Tensor from '(3.0)))`
+answers the tensor of 1.0, 2.0 and 3.0; matrices are joined row after
+row. Every tensor has the first's encoding and its extent after the
+first axis, and each is copied a run of bytes at a time.
+
+**`Line read-from` starts an edited line with text in it.** ([#1585])
+`(Line read-from PROMPT TEXT)` reads one line as `Line read` does, with
+TEXT in the buffer and the point at its end, for a line handed back to
+be corrected; Enter alone keeps it as it was.
+
+**x/tool/syntax colours TypeScript, Go, Lua and git's files.**
+([#1581]) .ts, .go and .lua files, .gitignore, .gitattributes and
+commit messages by name, and git's config files and .editorconfig as
+ini.
+
+**GPU steps can be recorded once and run many times.** ([#1578])
+`Gpu %pass` records a list of steps, `%pass-run` runs them in order and
+waits, and `%pass-done` gives the recording back. A generating
+transformer runs each position as a pass, so starting a position's GPU
+work costs a few calls on Metal and one submit on Vulkan. On a macOS
+virtual machine's paravirtual GPU, which cannot run indirect commands,
+a pass encodes its steps again each run.
+
+**`compile-fn!` compiles `new` of a named class.** ([#1577])
+`(new C ...)`, with `C` a name bound to a class when the function is
+compiled, is split into positional values and the name/value tail with
+`C`'s fields then, and builds the instance through `new-from` with the
+values evaluated in field order, as `new` evaluates them. Operands `C`
+does not take leave the function interpreted, where `new` raises for
+them as before.
+
+**`Table join` on a key of numbers costs about half what it did.**
+([#1575], [#1580]) The key's values of both tables are joined by
+`Tensor append` rather than through lists, and an f64 key's rows are
+numbered in a compiled kernel that writes each row's run of equal
+values. Joining 200 rows to 50 on an f64 key: 771,174 -> 375,636
+objects.
+
+**`(Str length s)` no longer allocates per code point.** ([#1584])
+StrUtf8 length counts with a byte walk that x/tool/obj-compiled
+compiles in place, in every dialect. A 2,000-byte string: 321,940 ->
+112 objects, 28.6 ms -> 23 µs.
+
+**Generating on the GPU is fast again.** ([#1576]) v0.68.0 collected
+the heap after every position `Transformer generate` worked out on the
+GPU, which made GPT-2 small about five times slower a token. The heap
+is now collected once the positions have left Tensor's window of
+garbage, counting what a pick that reads the scores leaves.
+
+**A compiled entry armed after an image load no longer recurses without
+end when its own compile calls it.** ([#1583]) A call made during an
+armed entry's compile runs interpreted. x-awk's specs on v0.67.0 and
+v0.68.0 died with exit 139 at the first `Hash fnv-1a`.
+
+**A compiled send whose selector is a let local sends the name the
+function wrote.** ([#1582]) `compile-fn!` renames let locals, and the
+renaming reached a send's selector: `(let ((side 0)) (g side))` sent
+the renamed name to an object and raised. The selector now keeps its
+written name, so objects, classes and values that dispatch are sent it
+as they are interpreted, while a closure is still called with the
+local's value.
+
+**`Unxz` stops where busybox's unxz does on a cut stream, and refuses
+a window past 64MB.** ([#1574]) When the input ends inside an LZMA2
+chunk, the `'short` raise's out holds the bytes decoded while 21 or
+more input bytes were left, as busybox writes them, and output from
+whole blocks fed before the cut is kept. A block whose window is larger
+than 64MB is refused as `'options`, busybox's memory limit.
+`Unlzma chunks` gains `'lzma-cut!`, a chunk decoded up to a count of
+unread bytes.
+
+**Bundle CI takes a setup script.** ([#1579]) `bundle.yml` and
+`bundle-release.yml` take a `setup` input, a script in the bundle run
+on each runner before the platform is built, and `setup-cache`, a path
+that script fills, cached and keyed on the script. A bundle that loads
+a host library the runner lacks installs it there.
+
+[#1573]: https://github.com/jonruttan/x-lang/pull/1573
+[#1574]: https://github.com/jonruttan/x-lang/pull/1574
+[#1575]: https://github.com/jonruttan/x-lang/pull/1575
+[#1576]: https://github.com/jonruttan/x-lang/pull/1576
+[#1577]: https://github.com/jonruttan/x-lang/pull/1577
+[#1578]: https://github.com/jonruttan/x-lang/pull/1578
+[#1579]: https://github.com/jonruttan/x-lang/pull/1579
+[#1580]: https://github.com/jonruttan/x-lang/pull/1580
+[#1581]: https://github.com/jonruttan/x-lang/pull/1581
+[#1582]: https://github.com/jonruttan/x-lang/pull/1582
+[#1583]: https://github.com/jonruttan/x-lang/pull/1583
+[#1584]: https://github.com/jonruttan/x-lang/pull/1584
+[#1585]: https://github.com/jonruttan/x-lang/pull/1585
+[#1586]: https://github.com/jonruttan/x-lang/pull/1586
+
 ## [0.68.0] - 2026-11-29
 
 **`Table` finds rows by key, reads and writes json, and joins on
