@@ -532,19 +532,84 @@
       ((symbol? form) (let ((e (Assoc entry form %tf-floats))) (if (null? e) form (rest e))))
       (#t form))))
 
-; A layer is two steps.  The first's grid is the layer's columns across
-; and 32 down: the threads of a column each sum a share of its products,
-; every 32nd, into a row of parts, and neighbouring threads across read
-; neighbouring floats of a weight's row.  dims: the rows of the weight,
-; its columns.
+; A layer is two steps.  The first's grid is a quarter of the layer's
+; columns across, rounded up, and 32 down: a thread takes four columns
+; and sums a share of their products, every 32nd, into a row of parts.
+; Each float of the input it reads serves four products, so a device that
+; reads memory one float at a time, as V3D does, does a quarter of the
+; reads it would with a column to a thread.
+;
+; Which four columns is the device's to settle (%tf-layer-adjacent?).
+; dims: the rows of the weight, its columns, BASE and STRIDE: a thread's
+; first column is its place across times BASE, and the others are STRIDE
+; apart.  Four side by side, BASE 4 and STRIDE 1, is the faster where
+; memory is read a float at a time; four a quarter of the columns apart,
+; BASE 1 and STRIDE that quarter, keeps neighbouring threads on
+; neighbouring floats of a weight's row, which is what Metal's devices
+; want.  Each column's products are summed in the same order either way,
+; so the two answer the same parts.  A column past the last is read as
+; the thread's first and not written.
 (def %tf-layer-form
   (lit (fn (_ a w part dims)
-         (let ((m (i32-ref dims 0)) (k (i32-ref dims 1)))
-           (f32-set! part (+ (* at-y k) at-x)
-             (let go ((j at-y) (s (i->f 0)))
-               (if (< j m)
-                 (go (+ j 32) (f+ s (f* (f32-ref a j) (f32-ref w (+ (* j k) at-x)))))
-                 s)))))))
+         (let ((m (i32-ref dims 0)) (k (i32-ref dims 1)) (base (i32-ref dims 2)) (stride (i32-ref dims 3)))
+           (let ((c (* base at-x)) (step (* 32 k)))
+             (let ((c1 (if (< (+ c stride) k) (+ c stride) c))
+                   (c2 (if (< (+ c (* 2 stride)) k) (+ c (* 2 stride)) c))
+                   (c3 (if (< (+ c (* 3 stride)) k) (+ c (* 3 stride)) c)))
+               (let go ((j at-y) (r (* at-y k)) (s0 (i->f 0)) (s1 (i->f 0)) (s2 (i->f 0)) (s3 (i->f 0)))
+                 (if (< j m)
+                   (let ((v (f32-ref a j)))
+                     (go (+ j 32) (+ r step)
+                         (f+ s0 (f* v (f32-ref w (+ r c)))) (f+ s1 (f* v (f32-ref w (+ r c1))))
+                         (f+ s2 (f* v (f32-ref w (+ r c2)))) (f+ s3 (f* v (f32-ref w (+ r c3))))))
+                   (let ((o (* at-y k)))
+                     (do (f32-set! part (+ o c) s0)
+                         (if (< (+ c stride) k) (f32-set! part (+ o c1) s1))
+                         (if (< (+ c (* 2 stride)) k) (f32-set! part (+ o c2) s2))
+                         (if (< (+ c (* 3 stride)) k) (f32-set! part (+ o c3) s3))))))))))))
+
+; A layer's dims for ROWS by COLS, its columns side by side when ADJACENT.
+(def %tf-layer-dims
+  (fn (_ rows cols adjacent)
+    (list rows cols (if adjacent 4 1) (if adjacent 1 (int/ (int+ cols 3) 4)))))
+
+; The layout this host's layer steps take: nil to measure, or 'adjacent or
+; 'spread, as (Transformer %layout) sets it.  The specs set it to run each.
+(def %tf-layout (pair () ()))
+
+; Microseconds from one (Sys time-of-day) to another.
+(def %tf-elapsed
+  (fn (_ from to)
+    (int+ (int* 1000000 (int- (first to) (first from))) (int- (rest to) (rest from)))))
+
+; Whether the device runs a layer step faster with its columns side by
+; side: A the input row, W the weight, PART the parts, ROWS by COLS the
+; weight's extent.  Each layout's step is run once to be made ready, then
+; three times, and the least of the three is its time; side by side is
+; taken only when it is the faster.
+(def %tf-layer-adjacent?
+  (fn (_ a w part rows cols)
+    (let ((forced (first %tf-layout)))
+      (if (null? forced)
+        (let ((time-of
+                (fn (_ adjacent)
+                  (let ((dims (Gpu %words (%tf-layer-dims rows cols adjacent))))
+                    (let ((p (Gpu %pass (list (Gpu %step (lit layer) %tf-layer-form (list a w part dims)
+                                                (int/ (int+ cols 3) 4) 32)))))
+                      (Gpu %pass-run p)
+                      (let ((least
+                              (let go ((i 0) (best ()))
+                                (if (int< i 3)
+                                  (let ((from (Sys time-of-day)))
+                                    (Gpu %pass-run p)
+                                    (let ((t (%tf-elapsed from (Sys time-of-day))))
+                                      (go (int+ i 1) (if (null? best) t (if (int< t best) t best)))))
+                                  best))))
+                        (Gpu %pass-done p)
+                        (Gpu %words-done dims)
+                        least))))))
+          (int< (time-of #t) (time-of #f)))
+        (eq? forced (lit adjacent))))))
 
 ; The second adds a column's 32 parts up with its bias, and does with the
 ; sum v what the layer is for: BUFFERS are the kernel's own after the
@@ -711,12 +776,17 @@
                 (h (zeros 1 wide)) (part (zeros 32 wide))
                 (place (word (list 0 0))) (best (word (list 0)))
                 (d-width (word (list width)))
-                (d-attend (word (list width (int/ width heads))))
-                (d-in (word (list width across))) (d-same (word (list width width)))
-                (d-out (word (list width wide))) (d-back (word (list wide width))))
+                (d-attend (word (list width (int/ width heads)))))
+           ; the layout the layer steps take, measured on the first block's c_fc
+           (let ((adjacent (%tf-layer-adjacent? (buf n) (buf (first (List ref 4 (first (m %blocks))))) (buf part)
+                             width wide)))
+            (let ((d-in (word (%tf-layer-dims width across adjacent)))
+                  (d-same (word (%tf-layer-dims width width adjacent)))
+                  (d-out (word (%tf-layer-dims width wide adjacent)))
+                  (d-back (word (%tf-layer-dims wide width adjacent))))
             (let ((layer (fn (_ a l dims count name form buffers)
                            (list (Gpu %step (lit layer) %tf-layer-form
-                                   (list (buf a) (buf (first l)) (buf part) dims) count 32)
+                                   (list (buf a) (buf (first l)) (buf part) dims) (int/ (int+ count 3) 4) 32)
                                  (Gpu %step name form
                                    (List append (list (buf part) (buf (hold (rest l)))) buffers (list dims)) count 1))))
                   (norm (fn (_ g)
@@ -773,7 +843,7 @@
                         (%set-first! words ())
                         (List for-each (fn (_ r) (Gpu release r)) (first holds))
                         (%set-first! holds ())
-                        ())))))))))))))
+                        ())))))))))))))))
 
 ; M's work for ROWS positions: the one it keeps when that has room, else
 ; one made now and kept, the last given back.  Making the work costs
@@ -921,7 +991,14 @@
                     (new-from self
                       (list (lit heads) heads (lit width) width (lit context) (first (positions extent))
                             (lit items) items (lit positions) positions (lit blocks) blocks (lit norm) norm
-                            (lit held) held (lit work) (pair () ()))))))))))))
+                            (lit held) held (lit work) (pair () ())))))))))))
+
+    (method %layout (self (param choice SYMBOL|NIL "'adjacent, 'spread, or nil to measure"))
+      (doc "Set the layout the layer steps of work made from now on take: a layer's thread takes four columns side by side ('adjacent) or a quarter of the columns apart ('spread). nil, the default, has each piece of work measure both on the device and take the faster."
+        (returns ANY "nil")
+        (sample "(Transformer %layout (lit spread))" "nil"))
+      (%set-first! %tf-layout choice)
+      ()))
 
   (method %heads (self) (field (lit heads)))
   (method %width (self) (field (lit width)))
