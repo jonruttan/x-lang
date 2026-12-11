@@ -734,6 +734,18 @@ word.
 ---
     (("1" "1" "3" "3") ("a" "c" "a" "c"))
 
+### a missing text value has no partner either
+
+```x
+(import x/data/table)
+(let ((a (Table from (list (list 'k (list "x" () "y" "x")) (list 'v (list "1" "2" "3" "4")))))
+      (b (Table from (list (list 'k (list () "x" "z")) (list 'w (list "a" "b" "c"))))))
+  (let ((full (a join b 'k 'full)))
+    (list (((a join b 'k) column 'v) ->list) ((full column 'k) ->list) ((full column 'w) ->list))))
+```
+---
+    (("1" "4") ("x" () "y" "x" () "z") ("b" () () "b" "a" "c"))
+
 ### a list of names matches by every one of them
 
 ```x

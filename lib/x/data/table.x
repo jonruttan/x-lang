@@ -1042,8 +1042,29 @@
         (self %join-numbers-parted column total)
         (pair (first ids) (Tensor %unpack-rows (rest ids))))))
 
-  ; %join-numbers by the categories split finds.
+  ; %join-numbers for a column the kernels do not number.  Where the
+  ; values have keys, as split finds them, each is numbered in one pass
+  ; by a hashed table from its key to its number; where they have none,
+  ; by the categories split finds.
   (method %join-numbers-parted (self column total)
+    (import x/type/dict)
+    (let ((values (column ->list)) (gone? (column %missing-test)))
+      (let ((key (%category-key (List filter (fn (_ v) (not (gone? v))) values))))
+        (if (null? key)
+          (self %join-numbers-walked column total)
+          (let ((seen (Dict make)) (every (Table %collect-every)))
+            (let go ((left values) (i 0) (k 0) (acc ()))
+              (if (null? left) (pair k (List reverse acc))
+                (let ((v (first left)))
+                  (if (= (% i every) (- every 1)) (Heap collect) ())
+                  (if (gone? v) (go (rest left) (+ i 1) k (pair -1 acc))
+                    (let ((had (seen get (key v))))
+                      (if (null? had)
+                        (do (seen set! (key v) k) (go (rest left) (+ i 1) (+ k 1) (pair k acc)))
+                        (go (rest left) (+ i 1) k (pair had acc)))))))))))))
+
+  ; %join-numbers by the categories split finds.
+  (method %join-numbers-walked (self column total)
     (import x/type/dict)
     (let ((cats (self %categories-parted column)) (gone? (column %missing-test)) (place (Dict make)))
       (let number ((cats cats) (k 0))
