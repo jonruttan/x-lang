@@ -343,6 +343,22 @@ and does not wait for the rest.
 ---
     (1 2 () (8 4))
 
+### the tab's size is kept, not queued, and nil until the page says it
+
+```x
+(do (import x/sys/web)
+  (Web listen! "127.0.0.1" 0)
+  (def v-win (Web open "spec" 4 2 1))
+  (def v-before (Web size v-win))
+  (Web %take! v-win (list (lit view) 390 844))
+  (def v-after (Web size v-win))
+  (def v-polled (Web poll))
+  (Web close v-win)
+  (list v-before v-after v-polled))
+```
+---
+    (() (390 844) ())
+
 ## sound
 
 ### audio-queued counts down from what was sent, by the clock

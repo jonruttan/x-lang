@@ -90,6 +90,20 @@ pixels it drew. The host needs libSDL3 installed.
 ---
     (#t (8 4) #t)
 
+### size is the window's width and height in points
+
+```x
+(do (import x/sys/sdl)
+  (Sdl hint! "SDL_VIDEO_DRIVER" "dummy")
+  (Sdl hint! "SDL_RENDER_DRIVER" "software")
+  (def win (Sdl open "spec" 4 2 1))
+  (def s (Sdl size win))
+  (Sdl close win)
+  (list (List length s) (< 0 (first s)) (< 0 (List ref 1 s))))
+```
+---
+    (2 #t #t)
+
 ## events
 
 ### a posted key comes back from poll as key-down
