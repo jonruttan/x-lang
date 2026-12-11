@@ -104,6 +104,33 @@ extent can be counted.
 ---
     (('heading 1 ("Big")) ('heading 2 ("Small")) ('paragraph ("A full line of text that reaches the edge" ('softbreak) "short.")) ('paragraph ("Next paragraph, also reaching the margin." ('softbreak) "It continues to the right hand margin too")) ('paragraph ("Indented start of a third, long line")))
 
+### where paragraphs are set apart, a line whose next line's first word would have fitted ends with a hard break
+
+```x
+(do (import x/codec/pdf) (import x/codec/pdf-text)
+  (def %pth-doc
+    (%pts-page "BT /F1 10 Tf 72 700 Td (A full line of text that reaches the edge) Tj 0 -12 Td (short.) Tj 0 -12 Td (After a hard break, a line to the margin) Tj 0 -30 Td (A second paragraph.) Tj ET"
+               %pts-plain ()))
+  (PdfText parse %pth-doc (Str8 length %pth-doc)))
+```
+---
+    (('paragraph ("A full line of text that reaches the edge" ('softbreak) "short." ('hardbreak) "After a hard break, a line to the margin")) ('paragraph ("A second paragraph.")))
+
+### a hard break written is read back: in a paragraph, inside a link, in a list item
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %pth-blocks
+    (list (list (lit paragraph) (list "One line," (list (lit hardbreak)) "the next."))
+          (list (lit paragraph) (list "A " (list (lit link) "https://x.test/" () (list "link" (list (lit hardbreak)) "over a break")) " ends."))
+          (list (lit list) #f () #t (list (list (list (lit paragraph) (list "an item," (list (lit hardbreak)) "its second line")))
+                                         (list (list (lit paragraph) (list "the next item")))))))
+  ((fn (_ r) ((fn (_ got) (match ((equal? got %pth-blocks) #t) (#t got))) (PdfText parse (first r) (List ref 2 r))))
+   (PdfWrite bytes %pth-blocks)))
+```
+---
+    #t
+
 ## lists
 
 ### items led by a bullet or by numbers are a list: the marker taken off, the first number kept, tight when a line apart
