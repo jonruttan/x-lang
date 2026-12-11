@@ -13,6 +13,10 @@ and from every other.
 | `x/codec/pdf-write` | | `(PdfWrite bytes BLOCKS)`, a PDF file |
 | `x/tui/page` | | `(Page markdown BLOCKS WIDTH)`, lines for a terminal |
 
+An HTML page also has an element tree, which is not a document:
+`(Html tree TEXT)` answers its elements, head and scripts included, as
+`x/codec/dom`'s nodes, read and searched by the `Dom` class.
+
 `x/codec/document` holds the tree's definition as data and checks a tree
 against it:
 

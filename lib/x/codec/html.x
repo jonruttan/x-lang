@@ -45,6 +45,10 @@
 ; iframe are dropped, as comments, doctypes and processing instructions
 ; are.  (Html title TEXT) answers the <title>'s text, or nil.
 ;
+; (Html tree TEXT) answers the elements the parse reads, before any block
+; is made of them, as x/codec/dom's nodes: the head, scripts and styles
+; kept, text as written.
+;
 ; The parse is as tolerant as a browser's: tag and attribute names in any
 ; case, attribute values in either quote or none, p, li, dt, dd, tr, td and
 ; th closed by what follows them, a close tag with no open element of its
@@ -60,6 +64,7 @@
 (import x/type/class)
 (import x/type/vector)
 (import x/codec/entity entity-decode)
+(import x/codec/dom Dom dom-node)
 
 (import x/protocol/str/str8 str-find-byte)
 (import x/core/doors char->int heap-collect int& int* int+ int- int< int= int| obj-make obj-ref obj-same? obj-set! str->sym str-byte-len str-byte-ref str-byte-sub)
@@ -443,8 +448,11 @@
     (def tags 0)
     (def tagged! (fn (_) (set! tags (int+ tags 1)) (match ((int= (int& tags 1023) 0) (heap-collect)) (#t ()))))
     (def text! (fn (_ i j) (match ((int= i j) ()) (#t (%ht-add! cur (entity-decode (%ht-sub s i j)))))))
+    ; A script's or style's text is kept as written, its references not
+    ; decoded, as a browser keeps it; the other raw elements' are decoded.
     (def raw! (fn (_ nd name i j)
-      (match ((eq? name (lit script)) ()) ((eq? name (lit style)) ())
+      (match ((eq? name (lit script)) (match ((int= i j) ()) (#t (%ht-add! nd (%ht-sub s i j)))))
+             ((eq? name (lit style)) (match ((int= i j) ()) (#t (%ht-add! nd (%ht-sub s i j)))))
              (#t (%ht-add! nd (entity-decode (%ht-sub s i j)))))))
     (def open! (fn (_ name flags attrs end)
       (def nd (%ht-opened cur name flags attrs))
@@ -836,6 +844,22 @@
     (flush!)
     (%reverse out)))
 
+; --- the element tree ------------------------------------------------------
+; The parse's tree as x/codec/dom's nodes: an element named by its string, a
+; text a run of text, the root the document.  The heap is collected every
+; 1024 nodes, as the parse collects every 1024 tags.
+(def %ht-sym->str (prim-ref (lit sym) (lit ->str)))
+(def %ht-dom
+  (fn (_ root)
+    (def made 0)
+    ((fn (self nd)
+       (def kids (%ht-map (fn (_ x) (match ((str? x) (dom-node (lit text) "#text" x ())) (#t (self x)))) (%ht-kids nd)))
+       (set! made (int+ made 1))
+       (match ((int= (int& made 1023) 0) (heap-collect)) (#t ()))
+       (match ((obj-same? nd root) (dom-node (lit document) "#document" () kids))
+              (#t (dom-node (lit element) ((fn (_ n) (match ((str? n) n) (#t (%ht-sym->str n)))) (%ht-name nd)) (obj-ref nd 2) kids))))
+     root)))
+
 ; --- the title -------------------------------------------------------------
 ; The text of the first <title> in S, collapsed, or nil when there is none
 ; or it is blank.
@@ -860,10 +884,10 @@
      0)))
 
 (def-class Html ()
-  (doc "HTML: (Html parse text) -> the page as the blocks (Markdown parse) answers; (Html title text) -> its <title>."
+  (doc "HTML: (Html parse text) -> the page as the blocks (Markdown parse) answers; (Html tree text) -> its element tree (x/codec/dom); (Html title text) -> its <title>."
     (example "(Html parse \"<h1>Hi <b>there</b></h1><p>a\\n  b</p>\")" "(('heading 1 (\"Hi \" ('strong (\"there\")))) ('paragraph (\"a b\")))")
     (example "(Html title \"<head><title> A &amp; B </title></head>\")" "\"A & B\"")
-    (see parse) (see title))
+    (see parse) (see tree) (see title))
   (static
     (method parse (self (param text STRING "HTML text"))
       (doc "Parse HTML into a list of blocks as (Markdown parse) answers them: (heading LEVEL INLINES), (paragraph INLINES), (code-block INFO TEXT), (block-quote BLOCKS), (list ORDERED? START TIGHT? ITEMS) with each item a list of blocks, (thematic-break), (table HEADER? ALIGNS ROWS) with each row a list of cells and each cell its inlines, a caption a paragraph before it.  Inlines are strings and (emph INLINES), (strong INLINES), (code TEXT), (link HREF TITLE INLINES), (image SRC TITLE INLINES) for an img, INLINES its alt text, (hardbreak), and a form's fields, (field TYPE NAME VALUE ON OPTIONS FORM): TYPE text, search, password, email, url, number, hidden, file, textarea, checkbox, radio, select or submit, ON whether a box is checked, OPTIONS a select's (VALUE . LABEL) options or a button element's one, FORM the form's (INDEX ACTION METHOD ENCODING), ENCODING multipart or urlencoded, or nil.  Tolerant of unclosed p, li, td and th, attributes in either quote or none, and names in any case; head, script, style and comments are dropped, entities decoded, white space collapsed."
@@ -872,6 +896,12 @@
         (example "(Html parse \"<pre>\\nx &lt; y\\n</pre><hr><blockquote>q</blockquote>\")" "(('code-block \"\" \"x < y\\n\") ('thematic-break) ('block-quote (('paragraph (\"q\")))))")
         (example "(Html parse \"<form action=/s><input name=q> <input type=submit value=Go></form>\")" "(('paragraph (('field 'text \"q\" \"\" #f () (0 \"/s\" 'get 'urlencoded)) \" \" ('field 'submit () \"Go\" #f () (0 \"/s\" 'get 'urlencoded)))))"))
       (%ht-reading text (fn (_ s) (%ht-flow (%ht-kids (%ht-tree s))))))
+    (method tree (self (param text STRING "HTML text"))
+      (doc "Parse HTML into its element tree (x/codec/dom): the document at the root, its children the elements and runs of text written at the top, each element's children below it.  The parse is the one (Html parse) makes: the same elements closed by what follows them, names lowered, references decoded.  Nothing is dropped but comments, doctypes and processing instructions: the head, a script's and a style's text, kept as written, are in the tree.  Text is as written, its white space kept."
+        (returns ANY "The document node")
+        (example "(Dom outline (Html tree \"<ul><li>a<li id=b>b</ul>\"))" "\"ul\\n  li\\n    \\\"a\\\"\\n  li id=\\\"b\\\"\\n    \\\"b\\\"\\n\"")
+        (example "(Dom text (first (Dom by-tag \"script\" (Html tree \"<script>a &lt; b</script>\"))))" "\"a &lt; b\""))
+      (%ht-reading text (fn (_ s) (%ht-dom (%ht-tree s)))))
     (method title (self (param text STRING "HTML text"))
       (doc "The text of the page's <title>, its white space collapsed, or nil when it has none."
         (returns ANY "The title, or nil")
