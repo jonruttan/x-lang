@@ -27,7 +27,8 @@
 ; are.  An image is a picture
 ; when the writer is given its file's bytes and they are a JPEG, PNG or
 ; GIF it sets, standing on lines of its own with its alternative text as
-; the picture's /Alt; else it is that text.  A form's field is its value,
+; the picture's /Alt, its destination and title as /Src and /Title, keys
+; of this writer's; else it is that text.  A form's field is its value,
 ; and raw HTML is left out.  Lengths are integers in thousandths of a
 ; point: a width in the tables times a size is one.
 ;
@@ -628,7 +629,7 @@
                  (#t "")))
         inlines))))
 ; A paragraph's INLINES as what is set one after another: (text . INLINES)
-; for a run of inlines, (picture ENTRY ALT) for an image that is a picture.
+; for a run of inlines, (picture ENTRY IMAGE) for an IMAGE that is a picture.
 (def %pw-parts
   (fn (_ s inlines)
     ((fn (self l run acc)
@@ -636,15 +637,17 @@
        (match ((null? l) (List reverse (close)))
               (#t ((fn (_ e)
                      (match ((null? e) (self (rest l) (pair (first l) run) acc))
-                            (#t (self (rest l) () (pair (list (lit picture) e (%pw-plain (List ref 3 (first l)))) (close))))))
+                            (#t (self (rest l) () (pair (list (lit picture) e (first l)) (close))))))
                    (%pw-entry s (first l))))))
      inlines () ())))
 ; Set the picture ENTRY from the left edge X, a CSS pixel a pixel, made
 ; smaller to fit the width right of X and a page's height, on the next page
 ; when this one has no room.  It is a marked-content sequence whose /Alt
-; is ALT.
+; is the IMAGE's alternative text, /Src its destination and /Title its
+; title, each when it has one.
 (def %pw-picture!
-  (fn (_ s entry alt x)
+  (fn (_ s entry image x)
+    (def text (fn (_ key value) (match ((match ((null? value) #t) (#t (str=? value ""))) "") (#t (Str8 append "/" key (%pw-text-string value))))))
     (def room (int- (int- %pw-width %pw-margin) x))
     (def tall (int- %pw-height (int* 2 %pw-margin)))
     (def across (List ref 1 entry))
@@ -657,7 +660,8 @@
     (def w (match ((int< tall h1) (side tall across down)) (#t w1)))
     (def h (match ((int< tall h1) tall) (#t h1)))
     (%pw-need! s h)
-    (%pw-put! s (Str8 append "/Span<</Alt" (%pw-text-string alt) ">>BDC q " (%pw-number w) " 0 0 " (%pw-number h) " "
+    (%pw-put! s (Str8 append "/Span<</Alt" (%pw-text-string (%pw-plain (List ref 3 image)))
+                             (text "Src" (List ref 1 image)) (text "Title" (List ref 2 image)) ">>BDC q " (%pw-number w) " 0 0 " (%pw-number h) " "
                              (%pw-number x) " " (%pw-number (int- (%pw-y s) h)) " cm /Im" (Str8 str (first entry)) " Do Q EMC\n"))
     (unless (List includes? (first entry) (obj-ref s 8)) (obj-set! s 8 (pair (first entry) (obj-ref s 8))))
     (obj-set! s 1 (int- (%pw-y s) h))))
@@ -844,7 +848,7 @@
   (static
     (method bytes (self (param blocks LIST "A document's blocks")
                         . (param more ANY "Optionally the document's title for the file's /Info, or nil; then the image files, each (DEST . FILE): the bytes of the file an image's destination DEST names, a region (BUF START LEN)"))
-      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination, its title the /Contents. A code block with an info string has each line in a /Code marked-content sequence holding it as /Info. An image whose file is given and is a JPEG, PNG or GIF is a picture on lines of its own, a CSS pixel a pixel, made smaller to fit the width and a page, its alternative text its /Alt; any other image is its alternative text. A field is its value; raw HTML is left out."
+      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination, its title the /Contents. A code block with an info string has each line in a /Code marked-content sequence holding it as /Info. An image whose file is given and is a JPEG, PNG or GIF is a picture on lines of its own, a CSS pixel a pixel, made smaller to fit the width and a page, its alternative text its /Alt, its destination its /Src and its title its /Title; any other image is its alternative text. A field is its value; raw HTML is left out."
         (returns LIST "(BUF START LENGTH): the file")
         (example "(do (import x/codec/pdf-text) (def r (PdfWrite bytes (list (list 'heading 1 (list \"Hi\")) (list 'paragraph (list \"a \" (list 'strong (list \"b\")) \" c\"))) \"T\")) (list (PdfText title (first r) (List ref 2 r)) (PdfText parse (first r) (List ref 2 r))))" "(\"T\" (('heading 1 (\"Hi\")) ('paragraph (\"a \" ('strong (\"b\")) \" c\"))))"))
       (def s (%pw-state (match ((null? more) ()) ((null? (rest more)) ()) (#t (first (rest more))))))

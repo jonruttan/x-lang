@@ -117,7 +117,7 @@ objects, where its runs are placed, and the document its text spells.
 
 ## pictures
 
-### a JPEG is carried as its bytes, read by DCTDecode, a CSS pixel a pixel, its alternative text the /Alt of the marked content it is in
+### a JPEG is carried as its bytes, read by DCTDecode, a CSS pixel a pixel, its alternative text the /Alt of the marked content it is in and its destination the /Src
 
 ```x
 (do (import x/codec/pdf-write) (import x/codec/pdf) (import x/codec/bytes)
@@ -134,7 +134,7 @@ objects, where its runs are placed, and the document its text spells.
         (Bytes same? (list (first %pws-jr) (List ref 2 %pws-im) (List ref 3 %pws-im)) %pws-jpeg)))
 ```
 ---
-    ("/Span<</Alt(a cat)>>BDC q 6 0 0 6 72 714 cm /Im1 Do Q EMC\n" (8 8 8) ("DeviceGray" "DCTDecode") #t)
+    ("/Span<</Alt(a cat)/Src(a.jpg)>>BDC q 6 0 0 6 72 714 cm /Im1 Do Q EMC\n" (8 8 8) ("DeviceGray" "DCTDecode") #t)
 
 ### a PNG's compressed rows are carried as they are, read by FlateDecode with the PNG predictors; a palette is an indexed colour space
 
@@ -157,7 +157,7 @@ objects, where its runs are placed, and the document its text spells.
         (list (Pdf lookup %pws-pf %pws-b "Width") (Pdf lookup %pws-pf %pws-b "Height") (%pws-colours %pws-b) (Bytes length (Pdf data %pws-pf %pws-b)))))
 ```
 ---
-    (("/Span<</Alt(rgb)>>BDC q 1.5 0 0 0.75 72 719.25 cm /Im1 Do Q EMC") ("DeviceRGB" 2 1 3 "ff000000ff00") ("Indexed" "DeviceRGB" 31) (13 7 1 91))
+    (("/Span<</Alt(rgb)/Src(rgb.png)>>BDC q 1.5 0 0 0.75 72 719.25 cm /Im1 Do Q EMC") ("DeviceRGB" 2 1 3 "ff000000ff00") ("Indexed" "DeviceRGB" 31) (13 7 1 91))
 
 ### a PNG with alpha, and a GIF, are decoded: their colours compressed, and their alphas a soft mask when any is not opaque
 
@@ -222,7 +222,7 @@ objects, where its runs are placed, and the document its text spells.
         (Pdf lookup %pws-sf (Pdf trailer %pws-sf) "Size")))
 ```
 ---
-    (("/Span<</Alt(wide)>>BDC q 468 0 0 4.68 72 715.32 cm /Im1 Do Q EMC\n" "/Span<</Alt(tall)>>BDC q 3.24 0 0 648 72 72 cm /Im2 Do Q EMC\n" "/Span<</Alt(again)>>BDC q 468 0 0 4.68 72 715.32 cm /Im1 Do Q EMC\n") ((1000 ()) (() 10) (1000 ())) 22)
+    (("/Span<</Alt(wide)/Src(w)>>BDC q 468 0 0 4.68 72 715.32 cm /Im1 Do Q EMC\n" "/Span<</Alt(tall)/Src(t)>>BDC q 3.24 0 0 648 72 72 cm /Im2 Do Q EMC\n" "/Span<</Alt(again)/Src(w)>>BDC q 468 0 0 4.68 72 715.32 cm /Im1 Do Q EMC\n") ((1000 ()) (() 10) (1000 ())) 22)
 
 ## characters
 

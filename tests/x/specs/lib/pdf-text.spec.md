@@ -396,7 +396,7 @@ extent can be counted.
 
 ## pictures
 
-### a picture written is read back as an image of its /Alt, its destination not in the file: in a paragraph, an item of a tight list, a quote
+### a picture written is read back as an image of its /Alt and its destination: in a paragraph, an item of a tight list, a quote
 
 ```x
 (do (import x/codec/pdf-write) (import x/codec/pdf-text) (import x/codec/bytes)
@@ -410,7 +410,20 @@ extent can be counted.
   (PdfText parse (first %ptp-r) (List ref 2 %ptp-r)))
 ```
 ---
-    (('paragraph ("before")) ('paragraph (('image "" () ("a cat")))) ('paragraph ("after")) ('list #f () #t ((('paragraph ("one"))) (('paragraph (('image "" () ("pic"))))) (('paragraph ("three"))))) ('block-quote (('paragraph (('image "" () ("quoted")))))))
+    (('paragraph ("before")) ('paragraph (('image "a.jpg" () ("a cat")))) ('paragraph ("after")) ('list #f () #t ((('paragraph ("one"))) (('paragraph (('image "a.jpg" () ("pic"))))) (('paragraph ("three"))))) ('block-quote (('paragraph (('image "a.jpg" () ("quoted")))))))
+
+### a picture's title written is read back as its /Title, any character in it kept
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text) (import x/codec/bytes)
+  (def %ptq-jpeg (Bytes of-hex "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080008000801011100ffc40014000100000000000000000000000000000005ffc40014100100000000000000000000000000000000ffda0008010100003f003dffd9"))
+  (def %ptq-r (PdfWrite bytes (list (list (lit paragraph) (list (list (lit image) "pictures/owl.jpg" "An owl (Strix) — at night" (list "owl"))))
+                                    (list (lit paragraph) (list (list (lit image) "b.jpg" "plain" (list "bee")))))
+                              () (list (pair "pictures/owl.jpg" %ptq-jpeg) (pair "b.jpg" %ptq-jpeg))))
+  (PdfText parse (first %ptq-r) (List ref 2 %ptq-r)))
+```
+---
+    (('paragraph (('image "pictures/owl.jpg" "An owl (Strix) — at night" ("owl")))) ('paragraph (('image "b.jpg" "plain" ("bee")))))
 
 ### an image XObject painted is a picture where it stands, with the /Alt of the marked content around it, inline or named in /Properties
 

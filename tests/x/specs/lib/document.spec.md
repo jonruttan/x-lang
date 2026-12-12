@@ -185,7 +185,7 @@ NODE), or nil.  What the Markdown and HTML readers answer is sound.
 ---
     ("pdf" ("The title" ('heading 1 ("Head")) ('paragraph ("A " ('strong ("bold")) " word."))) (#t #t #t #t))
 
-### a PDF written with an image's file holds its picture, read back as an image of its alternative text
+### a PDF written with an image's file holds its picture, read back as an image of its destination and alternative text
 
 ```x
 (do (import x/codec/document) (import x/codec/bytes)
@@ -194,4 +194,4 @@ NODE), or nil.  What the Markdown and HTML readers answer is sound.
   (rest (Document read "pdf" (first %dcs-out) (List ref 2 %dcs-out))))
 ```
 ---
-    (('paragraph (('image "" () ("dot")))))
+    (('paragraph (('image "p.png" () ("dot")))))
