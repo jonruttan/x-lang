@@ -147,56 +147,102 @@
 ; A kernel of the lane convention over one contiguous run of singles, the
 ; scores: each score's share is the exponential of its difference from the
 ; greatest, over the temperature, and a place is drawn with a chance in
-; proportion to its share.  Scratch words: 0 the run's address, 6 its
-; length, 7 the element reached, 8 the budget, 9 the phase, 10 the passes
-; made, 11 the passes left, 12 whether the draw is limited to the
-; greatest, 13 the place, 14 whether this pass has a candidate.  Doubles:
-; 16 the greatest score, 17 a sum, 18 the floor, 19 a number from 0 to 1
-; and then the sum it reaches, 20 the temperature, 21 a pass's candidate.
+; proportion to its share.  Scratch words: 0 the run's address, 5 the
+; place of the least score kept, 6 the run's length, 7 the element
+; reached, 8 the budget, 9 the phase, 10 how many scores are kept, 11 how
+; many may be, 12 whether the draw is limited to the greatest, 13 the
+; place, 14 the kept score reached, 15 the address of the scores kept,
+; doubles.  Doubles: 16 the greatest score, 17 a sum, 18 the floor, 19 a
+; number from 0 to 1 and then the sum it reaches, 20 the temperature.
 ;
-; Phase 0 is a pass for each of the greatest asked for, 1 where there is
-; no limit: the first finds the greatest score, and each one after it the
-; greatest below the last, which is then the floor.  Equal scores are one
-; pass, so scores equal to the floor are all kept.  Phase 1 sums the
-; shares of the scores not below the floor.  Phase 2 sums them again and
-; stops at the first place where the sum passes word 19's part of the
-; whole; the last place kept is the answer if rounding leaves none.
+; Phase 0 reads the scores once and keeps the greatest of them, as many
+; as word 11 says and each a different score: 1 where there is no limit.
+; A score above the least kept, or any while there is room, is looked
+; for among those kept (phase 3); one not there is kept, in place of the
+; least once there is no room, and the least is found again (phase 4).
+; After the last score the greatest kept and the least, the floor, are
+; found (phase 5).  Equal scores are kept once, so scores equal to the
+; floor all pass it.  Phase 1 sums the shares of the scores not below the
+; floor.  Phase 2 sums them again and stops at the first place where the
+; sum passes word 19's part of the whole; the last place kept is the
+; answer if rounding leaves none.
 (def %tf-variate-form
   (let ((w (fn (_ k) (list (lit %mem-ref) (lit s) k)))
         (w! (fn (_ k v) (list (lit %mem-set!) (lit s) k v)))
         (d (fn (_ k) (list (lit f-ref) (lit s) k)))
         (d! (fn (_ k v) (list (lit f-set!) (lit s) k v))))
-    (let ((x (list (lit f32-ref) (w 0) (w 7))) (zero (lit (i->f 0))))
+    (let ((x (list (lit f32-ref) (w 0) (w 7))) (zero (lit (i->f 0)))
+          (kept-at (fn (_ i) (list (lit f-ref) (w 15) i)))
+          (keep! (fn (_ i v) (list (lit f-set!) (w 15) i v)))
+          (next (w! 7 (list (lit +) (w 7) 1)))
+          (spend (w! 8 (list (lit -) (w 8) 1))))
       (let ((share (list (lit f-exp) (list (lit f/) (list (lit f-) x (d 16)) (d 20))))
-            (take (list (lit do) (d! 21 x) (w! 14 1)))
-            (kept (fn (_ then) (list (lit if) (list (lit =) (w 12) 0) then (list (lit if) (list (lit f<) x (d 18)) 0 then)))))
-        (let ((consider (list (lit if) (list (lit =) (w 14) 0) take (list (lit if) (list (lit f<) (d 21) x) take 0))))
-          (list (lit fn) (lit (self s))
-            (list (lit match)
-              (list (list (lit =) (w 8) 0) 0)
-              (list (list (lit <) (w 7) (w 6))
-                (list (lit do)
-                  (list (lit if) (list (lit =) (w 9) 0)
-                    (list (lit if) (list (lit =) (w 10) 0) consider (list (lit if) (list (lit f<) x (d 18)) consider 0))
-                    (list (lit if) (list (lit =) (w 9) 1)
-                      (kept (d! 17 (list (lit f+) (d 17) share)))
-                      (kept (list (lit do)
-                              (d! 17 (list (lit f+) (d 17) share))
-                              (w! 13 (w 7))
-                              (list (lit if) (list (lit f<) (d 19) (d 17)) (w! 7 (list (lit -) (w 6) 1)) 0)))))
-                  (w! 7 (list (lit +) (w 7) 1))
-                  (w! 8 (list (lit -) (w 8) 1))
-                  (lit (self s))))
-              (list (list (lit =) (w 9) 0)
-                (list (lit do)
-                  (list (lit if) (list (lit =) (w 14) 0) (w! 11 1)
-                    (list (lit do) (list (lit if) (list (lit =) (w 10) 0) (d! 16 (d 21)) 0) (d! 18 (d 21))))
-                  (w! 14 0) (w! 10 (list (lit +) (w 10) 1)) (w! 11 (list (lit -) (w 11) 1)) (w! 7 0)
-                  (list (lit if) (list (lit <) (w 11) 1) (list (lit do) (w! 9 1) (d! 17 zero)) 0)
-                  (lit (self s))))
-              (list (list (lit =) (w 9) 1)
-                (list (lit do) (d! 19 (list (lit f*) (d 19) (d 17))) (d! 17 zero) (w! 9 2) (w! 7 0) (lit (self s))))
-              (lit (#t 1)))))))))
+            (kept (fn (_ then) (list (lit if) (list (lit =) (w 12) 0) then (list (lit if) (list (lit f<) x (d 18)) 0 then))))
+            ; the score is looked for among those kept, from the first
+            (look (list (lit do) (w! 14 0) (w! 9 3)))
+            ; the least kept is found again, from the first
+            (least (list (lit do) (w! 14 0) (w! 9 4)))
+            ; on to the next score
+            (on (list (lit do) (w! 9 0) next)))
+        (list (lit fn) (lit (self s))
+          (list (lit match)
+            (list (list (lit =) (w 8) 0) 0)
+            (list (list (lit =) (w 9) 3)
+              (list (lit do)
+                (list (lit if) (list (lit <) (w 14) (w 10))
+                  (list (lit if) (list (lit f=) (kept-at (w 14)) x) on (w! 14 (list (lit +) (w 14) 1)))
+                  (list (lit if) (list (lit <) (w 10) (w 11))
+                    (list (lit do) (keep! (w 10) x) (w! 10 (list (lit +) (w 10) 1))
+                      (list (lit if) (list (lit <) (w 10) (w 11)) on least))
+                    (list (lit do) (keep! (w 5) x) least)))
+                spend
+                (lit (self s))))
+            (list (list (lit =) (w 9) 4)
+              (list (lit do)
+                (list (lit if) (list (lit <) (w 14) (w 10))
+                  (list (lit do)
+                    (list (lit if) (list (lit =) (w 14) 0)
+                      (list (lit do) (d! 18 (kept-at 0)) (w! 5 0))
+                      (list (lit if) (list (lit f<) (kept-at (w 14)) (d 18))
+                        (list (lit do) (d! 18 (kept-at (w 14))) (w! 5 (w 14)))
+                        0))
+                    (w! 14 (list (lit +) (w 14) 1)))
+                  on)
+                spend
+                (lit (self s))))
+            (list (list (lit =) (w 9) 5)
+              (list (lit do)
+                (list (lit if) (list (lit <) (w 14) (w 10))
+                  (list (lit do)
+                    (list (lit if) (list (lit =) (w 14) 0)
+                      (list (lit do) (d! 16 (kept-at 0)) (d! 18 (kept-at 0)))
+                      (list (lit do)
+                        (list (lit if) (list (lit f<) (d 16) (kept-at (w 14))) (d! 16 (kept-at (w 14))) 0)
+                        (list (lit if) (list (lit f<) (kept-at (w 14)) (d 18)) (d! 18 (kept-at (w 14))) 0)))
+                    (w! 14 (list (lit +) (w 14) 1)))
+                  (list (lit do) (w! 9 1) (d! 17 zero) (w! 7 0)))
+                spend
+                (lit (self s))))
+            (list (list (lit <) (w 7) (w 6))
+              (list (lit do)
+                (list (lit if) (list (lit =) (w 9) 0)
+                  (list (lit if) (list (lit <) (w 10) (w 11)) look
+                    (list (lit if) (list (lit f<) (d 18) x) look 0))
+                  (list (lit if) (list (lit =) (w 9) 1)
+                    (kept (d! 17 (list (lit f+) (d 17) share)))
+                    (kept (list (lit do)
+                            (d! 17 (list (lit f+) (d 17) share))
+                            (w! 13 (w 7))
+                            (list (lit if) (list (lit f<) (d 19) (d 17)) (w! 7 (list (lit -) (w 6) 1)) 0)))))
+                ; a score being looked for is not yet done with
+                (list (lit if) (list (lit =) (w 9) 3) 0 next)
+                spend
+                (lit (self s))))
+            (list (list (lit =) (w 9) 0)
+              (list (lit do) (w! 14 0) (w! 9 5) (lit (self s))))
+            (list (list (lit =) (w 9) 1)
+              (list (lit do) (d! 19 (list (lit f*) (d 19) (d 17))) (d! 17 zero) (w! 9 2) (w! 7 0) (lit (self s))))
+            (lit (#t 1))))))))
 
 ; A double stored at double I of address A: made the first time it is
 ; wanted and kept, since making it walks the form.
@@ -210,15 +256,20 @@
 
 ; A scratch for the kernel: COUNT singles at ADDR, U a Float from 0 to 1,
 ; TEMPERATURE a Float, MAX how many of the greatest are kept, or nil.
+; The scores the kernel keeps follow the scratch's 256 bytes, a double
+; each: as many as MAX, and no more than there are scores.
 (def %tf-variate-scratch
   (fn (_ addr count u temperature max)
-    (let ((s (str-make 256)))
-      (mem-set (str->ptr s) 0 256)
-      (%tf-word! s 0 addr) (%tf-word! s 6 count)
-      (%tf-word! s 11 (if (null? max) 1 max)) (%tf-word! s 12 (if (null? max) 0 1))
-      (%tf-fset (ptr->int (str->ptr s)) 19 (first u))
-      (%tf-fset (ptr->int (str->ptr s)) 20 (first temperature))
-      s)))
+    (let ((keep (if (null? max) 1 (if (int< count max) count max))))
+      (let ((bytes (int+ 256 (int* 8 (if (int< keep 1) 1 keep)))))
+        (let ((s (str-make bytes)))
+          (mem-set (str->ptr s) 0 bytes)
+          (%tf-word! s 0 addr) (%tf-word! s 6 count)
+          (%tf-word! s 11 keep) (%tf-word! s 12 (if (null? max) 0 1))
+          (%tf-word! s 15 (int+ (ptr->int (str->ptr s)) 256))
+          (%tf-fset (ptr->int (str->ptr s)) 19 (first u))
+          (%tf-fset (ptr->int (str->ptr s)) 20 (first temperature))
+          s)))))
 
 ; The scratch after a kernel function has drawn among the three greatest
 ; of eight check singles, at a temperature of 2 and three fifths of the way.
