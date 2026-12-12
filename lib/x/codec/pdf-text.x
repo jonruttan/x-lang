@@ -51,10 +51,11 @@
 ; shown in (a key of PdfWrite's), and "" without one; lines with
 ; different info strings are not one block.
 ;
-; An image XObject painted is a picture: a paragraph of one (image ""
-; nil ALT), set among the lines by its top, ALT the /Alt of the marked
-; content it is painted in.  The file holds the picture and not where it
-; came from, so its destination is empty.
+; An image XObject painted is a picture: a paragraph of one (image SRC
+; TITLE ALT), set among the lines by its top, ALT the /Alt of the marked
+; content it is painted in, SRC its /Src or "" and TITLE its /Title or
+; nil (keys of PdfWrite's); a file without them holds the picture and not
+; where it came from.
 ;
 ; A code is a character through the font's /ToUnicode map; with none, a
 ; simple font's /Encoding and its /Differences, or the encoding an embedded
@@ -372,10 +373,10 @@
 (def %S-PATH 13)
 (def %S-POINT 14)
 (def %S-RULES 15)
-; The images painted, each (LEFT TOP RIGHT BOTTOM ALT); the marked
-; content open, each sequence's (ALT . INFO), its /Alt and /Info or nil,
-; the innermost first; and the baselines of runs shown inside an /Info,
-; each (Y . INFO).
+; The images painted, each (LEFT TOP RIGHT BOTTOM ALT SRC TITLE); the
+; marked content open, each sequence's values of %pt-mark-keys, each nil
+; when it has none, the innermost first; and the baselines of runs shown
+; inside an /Info, each (Y . INFO).
 (def %S-IMAGES 16)
 (def %S-MARKS 17)
 (def %S-INFOS 18)
@@ -440,7 +441,7 @@
         ((fn (_ info)
            (unless (null? info)
              (%pt-put! s %S-INFOS (pair (pair (int+ (%pt-nth m 5) (%pt-mul (%pt-get s %S-RISE) (%pt-nth m 3))) info) (%pt-get s %S-INFOS)))))
-         (%pt-marked s #t)))
+         (%pt-marked s 1)))
       (%pt-advance! s (rest got)))))
 ; Start the next line: the line matrix moved by TX TY, the text matrix it.
 (def %pt-line!
@@ -587,7 +588,7 @@
                          ((fn (each ks vs) (unless (null? ks) (%pt-put! s (first ks) (first vs)) (each (rest ks) (rest vs))))
                           (list %S-CTM %S-FONT %S-SIZE %S-TC %S-TW %S-TH %S-TL %S-RISE) (first (%pt-get s %S-STACK)))
                          (%pt-put! s %S-STACK (rest (%pt-get s %S-STACK)))))
-                     ((str=? op "BMC") (%pt-put! s %S-MARKS (pair (pair () ()) (%pt-get s %S-MARKS))))
+                     ((str=? op "BMC") (%pt-put! s %S-MARKS (pair (List map (fn (_ _) ()) %pt-mark-keys) (%pt-get s %S-MARKS))))
                      ((str=? op "BDC") (%pt-mark! f s res (arg args 0)))
                      ((str=? op "EMC") (unless (null? (%pt-get s %S-MARKS)) (%pt-put! s %S-MARKS (rest (%pt-get s %S-MARKS)))))
                      ((match ((str=? op "Do") (%pt-image? f (Pdf lookup f (Pdf lookup f res "XObject") (%pt-name (arg args 0))))) (#t #f))
@@ -616,28 +617,33 @@
        (match ((%pt-tagged? t (lit string)) ((fn (_ text) (match ((str=? text "") ()) (#t text))) (%pt-trim (%pt-text t))))
               (#t ())))
      (Pdf lookup f d key))))
+; The keys a marked-content sequence's properties are read for: /Alt, a
+; picture's alternative text; /Info, a code block's info string; /Src and
+; /Title, a picture's destination and title.  /Info, /Src and /Title are
+; PdfWrite's own, PDF naming none for them.
+(def %pt-mark-keys (list "Alt" "Info" "Src" "Title"))
 ; A marked-content sequence begun with the properties PROPS, inline or a
-; name in the resources RES's /Properties: its /Alt and /Info kept while
-; it is open, (ALT . INFO).
+; name in the resources RES's /Properties: its values of %pt-mark-keys
+; kept while it is open.
 (def %pt-mark!
   (fn (_ f s res props)
-    ((fn (_ d) (%pt-put! s %S-MARKS (pair (pair (%pt-entry-text f d "Alt") (%pt-entry-text f d "Info")) (%pt-get s %S-MARKS))))
+    ((fn (_ d) (%pt-put! s %S-MARKS (pair (List map (fn (_ k) (%pt-entry-text f d k)) %pt-mark-keys) (%pt-get s %S-MARKS))))
      (match ((%pt-tagged? props (lit name)) (Pdf lookup f (Pdf lookup f res "Properties") (%pt-name props)))
             (#t props)))))
-; The innermost of the open marked content's /Alt, or of its /Info when
-; INFO? is true, or nil.
+; The innermost of the open marked content's values of the Nth of
+; %pt-mark-keys, or nil.
 (def %pt-marked
-  (fn (_ s info?)
+  (fn (_ s n)
     ((fn (self l)
        (match ((null? l) ())
-              (#t ((fn (_ v) (match ((null? v) (self (rest l))) (#t v))) (match (info? (rest (first l))) (#t (first (first l))))))))
+              (#t ((fn (_ v) (match ((null? v) (self (rest l))) (#t v))) (%pt-nth (first l) n)))))
      (%pt-get s %S-MARKS))))
 ; Whether the XObject X is an image.
 (def %pt-image?
   (fn (_ f x)
     (match ((%pt-tagged? x (lit stream)) (str=? (%pt-name (Pdf lookup f x "Subtype")) "Image")) (#t #f))))
 ; An image painted: the unit square through the CTM, with the innermost
-; /Alt of the marked content it is in.
+; /Alt, /Src and /Title of the marked content it is in.
 (def %pt-image!
   (fn (_ s)
     (def a (%pt-point (%pt-get s %S-CTM) 0 0))
@@ -645,7 +651,7 @@
     (%pt-put! s %S-IMAGES
       (pair (list (%pt-min (first a) (first b)) (%pt-max (%pt-nth a 1) (%pt-nth b 1))
                   (%pt-max (first a) (first b)) (%pt-min (%pt-nth a 1) (%pt-nth b 1))
-                  (%pt-marked s #f))
+                  (%pt-marked s 0) (%pt-marked s 2) (%pt-marked s 3))
             (%pt-get s %S-IMAGES)))))
 ; A page's runs, in the order shown.
 (def %pt-runs (fn (_ f page) (List reverse (%pt-get (%pt-read f page) %S-RUNS))))
@@ -830,13 +836,13 @@
                                                 (#t #t)))
                                runs))))))
 ; A page's IMAGES as lines that stand for them, (X KEY 0 RIGHT pt-block
-; (pt-picture TOP BOTTOM ALT)): KEY a body line BODY below the top, where
+; (pt-picture TOP BOTTOM ALT SRC TITLE)): KEY a body line BODY below the top, where
 ; a line of text set at its top would have its baseline -- below a marker
 ; beside it, and as far below the text before it as a line of text is.
 (def %pt-picture-lines
   (fn (_ images body)
     (List map (fn (_ im) (list (first im) (int- (%pt-nth im 1) body) 0 (%pt-nth im 2) (lit pt-block)
-                               (list (lit pt-picture) (%pt-nth im 1) (%pt-nth im 3) (%pt-nth im 4))))
+                               (list (lit pt-picture) (%pt-nth im 1) (%pt-nth im 3) (%pt-nth im 4) (%pt-nth im 5) (%pt-nth im 6))))
               images)))
 ; The /Info a text LINE was shown inside: that of a run in INFOS, each
 ; (Y . INFO), within a third of its size of its baseline; nil for none or
@@ -1537,15 +1543,18 @@
                 (%pt-nest l (List fold %pt-min (%pt-min base (%pt-at-left (first l))) (%pt-at-bars (first l))) tol ()))))))
 
 ; The entry of a picture's standing LINE, (X KEY 0 RIGHT pt-block
-; (pt-picture TOP BOTTOM ALT)): a paragraph of an image whose destination
-; the file does not hold, its alternative text the /Alt it was painted
-; under, from where it stands to its bottom at the body's size BODY, so a
-; picture in a list is followed as a paragraph is.
+; (pt-picture TOP BOTTOM ALT SRC TITLE)): a paragraph of an image, its
+; destination the /Src it was painted under or "", its title the /Title or
+; nil, its alternative text the /Alt, from where it stands to its bottom
+; at the body's size BODY, so a picture in a list is followed as a
+; paragraph is.
 (def %pt-picture-at
   (fn (_ line body)
     (def b (%pt-nth line 5))
     (%pt-at (first line) (first line) (%pt-nth line 1) (%pt-nth b 2) body (%pt-nth line 6)
-            (list (lit paragraph) (list (list (lit image) "" () (match ((null? (%pt-nth b 3)) ()) (#t (list (%pt-nth b 3))))))))))
+            (list (lit paragraph)
+                  (list (list (lit image) (match ((null? (%pt-nth b 4)) "") (#t (%pt-nth b 4))) (%pt-nth b 5)
+                              (match ((null? (%pt-nth b 3)) ()) (#t (list (%pt-nth b 3))))))))))
 ; The entries of the lines GROUP, BODY the body's size, LEVEL a heading
 ; line's level, CODE? whether a group is code, DESTS the destinations of
 ; links, RIGHT the right edge a paragraph's hard breaks are read against or
@@ -1695,7 +1704,7 @@
          (Pdf pages f))))
     (method parse (self (param s STRING "Bytes holding a PDF file")
                         . (param length INTEGER "How many bytes; default s's length to its first NUL"))
-      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), or a (hardbreak) where the next line's first word would have fitted and the document sets its paragraphs apart, a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST TITLE INLINES), TITLE its /Contents or nil. A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Lines all in a fixed-width font are (code-block INFO TEXT), each line indented by where it starts, INFO the /Info of the marked content they are shown in or \"\". The blocks right of an item's marker are the item's, a list inside it among them, and the blocks beside a plumb rule are a (block-quote BLOCKS). An image painted is a paragraph of (image \"\" nil ALT), ALT the /Alt of the marked content around it. Raises a label 'value for a file (Pdf open) refuses."
+      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), or a (hardbreak) where the next line's first word would have fitted and the document sets its paragraphs apart, a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST TITLE INLINES), TITLE its /Contents or nil. A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Lines all in a fixed-width font are (code-block INFO TEXT), each line indented by where it starts, INFO the /Info of the marked content they are shown in or \"\". The blocks right of an item's marker are the item's, a list inside it among them, and the blocks beside a plumb rule are a (block-quote BLOCKS). An image painted is a paragraph of (image SRC TITLE ALT), ALT the /Alt of the marked content around it, SRC its /Src or \"\" and TITLE its /Title or nil. Raises a label 'value for a file (Pdf open) refuses."
         (returns LIST "A document's blocks")
         (sample "(PdfText parse bytes size)" "(('heading 1 (\"1 Hello\")) ('paragraph (\"This is a small paragraph\" ('softbreak) \"of text.\")))"))
       (PdfText blocks (Pdf open s (match ((null? length) (str-byte-len s)) (#t (first length))))))
