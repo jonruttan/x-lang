@@ -831,9 +831,10 @@
                         (Gpu %word! place 0 from)
                         (Gpu %word! place 1 id)
                         (Gpu %pass-run (if (null? pick) no-scores with-scores))
-                        ; the greatest is found on the GPU as the scores are
+                        ; the greatest is found on the GPU as the scores are;
+                        ; same?, since any two functions are eq?
                         (let ((next (if (null? pick) ()
-                                      (if (eq? pick %tf-max-at) (Gpu %word best 0) (pick at-scores many)))))
+                                      (if (same? pick %tf-max-at) (Gpu %word best 0) (pick at-scores many)))))
                           ; the scores are held to here, so their address stayed good
                           (do scores next)))
                       (fn (_)
@@ -874,12 +875,12 @@
 ; up; a pick that reads the scores in x, any but %tf-max-at, which finds
 ; the greatest on the GPU, leaves about %tf-pick-cost more.
 (def %tf-position-cost 16000)
-(def %tf-pick-cost 400000)
+(def %tf-pick-cost 10000)
 (def %tf-debt (pair 0 ()))
 (def %tf-collect-due
   (fn (_ pick)
     (let ((d (int+ (first %tf-debt)
-               (if (if (null? pick) #t (eq? pick %tf-max-at)) %tf-position-cost
+               (if (if (null? pick) #t (same? pick %tf-max-at)) %tf-position-cost
                  (int+ %tf-position-cost %tf-pick-cost)))))
       (if (int< d (Tensor %window)) (%set-first! %tf-debt d)
         (do (%set-first! %tf-debt 0) (Heap collect))))))
