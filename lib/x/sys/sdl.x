@@ -14,6 +14,7 @@
 ;                                  (as large as fits, its shape kept)
 ;   (Sdl density win)           -> the window's pixels a point, whole: 2 on most
 ;                                  high-density screens
+;   (Sdl size win)              -> (W H), the window's size in points
 ;   (Sdl picture! win w h)      -> the window showing a w x h picture from now on
 ;   (Sdl canvas win)            -> a zeroed RGBA buffer the window's size
 ;   (Sdl draw! win buf)         -> the buffer drawn, not yet presented
@@ -201,6 +202,16 @@
       (if (< points 1) 1
         (let ((n (int/ (+ (ptr-ref p 8 4) (int/ points 2)) points)))
           (if (< n 1) 1 n))))
+
+    (method size (self (param win LIST "A window from open"))
+      (doc "The window's size in points: what the picture is fitted into, as the window is resized."
+        (note "A program can lay its picture out to the window's shape, and set it with picture!.")
+        (returns LIST "(W H)")
+        (sample "(Sdl size win)" "(1180 760)"))
+      (def b (first (Bytes zeros 8)))
+      (def p (str->ptr b))
+      (Sdl %ok (ptr-call (Sdl %sym "SDL_GetWindowSize") (first win) p (int->ptr (+ (ptr->int p) 4))) "window size")
+      (list (ptr-ref p 0 4) (ptr-ref p 4 4)))
 
     (method picture! (self (param win LIST "A window from open")
                            (param w INTEGER "Picture width in pixels")

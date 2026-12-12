@@ -14,6 +14,8 @@
 ;   (Web url win)               -> the page's address
 ;   (Web scaling! win mode)     -> win; whole or fit, as Sdl's
 ;   (Web density win)           -> the screen's pixels to the page's, 1 until told
+;   (Web size win)              -> (W H), the tab's size in the page's pixels, or
+;                                  nil until told
 ;   (Web picture! win w h)      -> win, showing a w x h picture from now on
 ;   (Web canvas win)            -> a zeroed RGBA buffer the window's size
 ;   (Web draw! win buf)         -> the buffer kept as the frame, not yet sent
@@ -56,7 +58,9 @@
 ; only the runs of rows that differ from what it has.  An engine without
 ; the foreign door sends the whole frame each time.
 ; Messages from the page are an event's words: "key-down 97 1 0", or
-; "density 2", the screen's pixels to the page's, which is kept.  The
+; "density 2", the screen's pixels to the page's, and "view 390 844",
+; the tab's size in the page's pixels, sent again as it changes, which
+; are kept.  The
 ; mouse's places are in the picture's pixels, mapped through the canvas's
 ; box on the page, whole and toward zero, below 0 or past the size in the
 ; bars beside it, as Sdl's poll gives them with the window.  A motion's held
@@ -96,7 +100,7 @@ var punct={Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:String
 var BN=['south','east','west','north','left-shoulder','right-shoulder','','','back','start','left-stick','right-stick','dpad-up','dpad-down','dpad-left','dpad-right','guide'];
 var AN=['left-x','left-y','right-x','right-y'];
 function fit(){dens();if(!W)return;var d=devicePixelRatio||1,vw=innerWidth,vh=innerHeight,s=Math.min(vw*d/W,vh*d/H);if(mode=='whole')s=Math.max(1,Math.floor(s));var cw=Math.round(W*s/d),ch=Math.round(H*s/d);c.style.width=cw+'px';c.style.height=ch+'px';c.style.left=((vw-cw)>>1)+'px';c.style.top=((vh-ch)>>1)+'px';}
-var told=0;function dens(){var n=Math.max(1,Math.round(devicePixelRatio||1));if(n!=told&&ws&&ws.readyState==1){told=n;ws.send('density '+n);}}
+var told=0,vt='';function dens(){var n=Math.max(1,Math.round(devicePixelRatio||1)),v=innerWidth+' '+innerHeight;if(!ws||ws.readyState!=1)return;if(n!=told){told=n;ws.send('density '+n);}if(v!=vt){vt=v;ws.send('view '+v);}}
 addEventListener('resize',fit);
 function send(t){if(ws&&ws.readyState==1)ws.send(t);}
 function full(on){var d=document;if(on){want=!d.fullscreenElement;if(want&&d.documentElement.requestFullscreen)d.documentElement.requestFullscreen().then(function(){want=false;},function(){});}else{want=false;if(d.fullscreenElement)d.exitFullscreen();}}
@@ -115,7 +119,7 @@ var src=ac.createBufferSource();src.buffer=ab;src.connect(ac.destination);var t=
 src.onended=function(){var i=s.nodes.indexOf(src);if(i>=0)s.nodes.splice(i,1);};}
 function data(buf){var b=new Uint8Array(buf),v=new DataView(buf);if(b[0]==70){if(img&&b.length>=1+W*H*4){img.data.set(b.subarray(1,1+W*H*4));g.putImageData(img,0,0);}}
 else if(b[0]==82){var y=v.getUint32(1),n=v.getUint32(5);if(img&&y+n<=H&&b.length>=9+n*W*4){img.data.set(b.subarray(9,9+n*W*4),y*W*4);g.putImageData(img,0,0,0,y,W,n);}}else if(b[0]==65)play(b[1],buf);}
-function connect(){ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/socket');ws.binaryType='arraybuffer';ws.onopen=function(){told=0;dens();};
+function connect(){ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/socket');ws.binaryType='arraybuffer';ws.onopen=function(){told=0;vt='';dens();};
 ws.onmessage=function(e){if(typeof e.data=='string')control(e.data.split(' '));else data(e.data);};
 ws.onclose=function(){ws=null;setTimeout(connect,1000);};}
 function wake(){if(!ac){var A=window.AudioContext||window.webkitAudioContext;if(A)ac=new A();}if(ac&&ac.state=='suspended')ac.resume();if(want)full(true);}
@@ -220,6 +224,7 @@ connect();requestAnimationFrame(padLoop);
         ((eq? field (lit unread)) 5) ((eq? field (lit events)) 6) ((eq? field (lit frame)) 7)
         ((eq? field (lit scaling)) 8) ((eq? field (lit fullscreen)) 9) ((eq? field (lit streams)) 10)
         ((eq? field (lit density)) 11) ((eq? field (lit sent)) 12) ((eq? field (lit pending)) 13)
+        ((eq? field (lit view)) 14)
         (#t (Err raise (lit value) "Web: no such field" field))))
 
     (method %window (self)
@@ -239,7 +244,7 @@ connect();requestAnimationFrame(padLoop);
         (Err raise (lit state) "Web open: a window is open already" ()))
       (def where (first (Web %listen-cell)))
       (def lfd (Socket tcp-listen-on (first where) (List ref 1 where)))
-      (def win (Vector make 14 ()))
+      (def win (Vector make 15 ()))
       (Vector set! 0 lfd win)
       (Web %set! win (lit w) w)
       (Web %set! win (lit h) h)
@@ -566,12 +571,15 @@ connect();requestAnimationFrame(padLoop);
       s)
 
     (method %take! (self (param win VECTOR "A window from open") (param event LIST "What a text message said"))
-      (doc "Act on what the page said: its density kept, anything else queued as an event."
+      (doc "Act on what the page said: its density and the tab's size kept, anything else queued as an event."
         (returns ANY "nil")
         (sample "(Web %take! win (list (lit density) 2))" "nil"))
-      (if (and (eq? (first event) (lit density)) (= (List length event) 2))
-        (Web %set! win (lit density) (List ref 1 event))
-        (Web %queue! win event))
+      (match
+        ((and (eq? (first event) (lit density)) (= (List length event) 2))
+          (Web %set! win (lit density) (List ref 1 event)))
+        ((and (eq? (first event) (lit view)) (= (List length event) 3))
+          (Web %set! win (lit view) (rest event)))
+        (#t (Web %queue! win event)))
       ())
 
     (method %queue! (self (param win VECTOR "A window from open") (param event LIST "An event"))
@@ -601,6 +609,14 @@ connect();requestAnimationFrame(padLoop);
         (sample "(Web density win)" "2"))
       (Web %serve! win)
       (Web %ref win (lit density)))
+
+    (method size (self (param win VECTOR "A window from open"))
+      (doc "The tab's size in the page's pixels, as the page last said: what the picture is fitted into."
+        (note "The page sends it when it connects and again as the tab is resized or turned, so a program can lay its picture out to the tab's shape.")
+        (returns LIST|NIL "(W H), or nil until a page has connected")
+        (sample "(Web size win)" "(390 844)"))
+      (Web %serve! win)
+      (Web %ref win (lit view)))
 
     (method picture! (self (param win VECTOR "A window from open")
                            (param w INTEGER "Picture width in pixels")
