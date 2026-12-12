@@ -582,11 +582,26 @@
   (fn (_ from to)
     (int+ (int* 1000000 (int- (first to) (first from))) (int- (rest to) (rest from)))))
 
+; The time of STEP on the device, in microseconds: it is run once to be
+; made ready, then three times, and the least of the three is its time.
+(def %tf-step-time
+  (fn (_ step)
+    (let ((p (Gpu %pass (list step))))
+      (Gpu %pass-run p)
+      (let ((least
+              (let go ((i 0) (best ()))
+                (if (int< i 3)
+                  (let ((from (Sys time-of-day)))
+                    (Gpu %pass-run p)
+                    (let ((t (%tf-elapsed from (Sys time-of-day))))
+                      (go (int+ i 1) (if (null? best) t (if (int< t best) t best)))))
+                  best))))
+        (Gpu %pass-done p)
+        least))))
+
 ; Whether the device runs a layer step faster with its columns side by
 ; side: A the input row, W the weight, PART the parts, ROWS by COLS the
-; weight's extent.  Each layout's step is run once to be made ready, then
-; three times, and the least of the three is its time; side by side is
-; taken only when it is the faster.
+; weight's extent.  Side by side is taken only when it is the faster.
 (def %tf-layer-adjacent?
   (fn (_ a w part rows cols)
     (let ((forced (first %tf-layout)))
@@ -594,20 +609,10 @@
         (let ((time-of
                 (fn (_ adjacent)
                   (let ((dims (Gpu %words (%tf-layer-dims rows cols adjacent))))
-                    (let ((p (Gpu %pass (list (Gpu %step (lit layer) %tf-layer-form (list a w part dims)
-                                                (int/ (int+ cols 3) 4) 32)))))
-                      (Gpu %pass-run p)
-                      (let ((least
-                              (let go ((i 0) (best ()))
-                                (if (int< i 3)
-                                  (let ((from (Sys time-of-day)))
-                                    (Gpu %pass-run p)
-                                    (let ((t (%tf-elapsed from (Sys time-of-day))))
-                                      (go (int+ i 1) (if (null? best) t (if (int< t best) t best)))))
-                                  best))))
-                        (Gpu %pass-done p)
-                        (Gpu %words-done dims)
-                        least))))))
+                    (let ((t (%tf-step-time (Gpu %step (lit layer) %tf-layer-form (list a w part dims)
+                                              (int/ (int+ cols 3) 4) 32))))
+                      (Gpu %words-done dims)
+                      t)))))
           (int< (time-of #t) (time-of #f)))
         (eq? forced (lit adjacent))))))
 
@@ -672,10 +677,14 @@
            (let ((u (if (f< u %-ten) %-ten (if (f< %ten u) %ten u))))
              (f32-set! h at-x (f* (f* %half v) (f+ %one (f-tanh u)))))))))
 
-; A score: a row of the items times the normed row, a row to a team.  A
-; member takes every team's-width-th four floats of the row, so
-; neighbouring members read neighbouring floats, four at a time; the
-; floats past the last four are taken one at a time.  dims: the width.
+; A score is a row of the items times the normed row.  It is worked out
+; in one of three ways, as the device runs fastest (%tf-score-way): a row
+; to a team, a row to a thread, or four rows to a thread.  dims: the
+; width, and the items' count.
+;
+; A row to a team: a member takes every team's-width-th four floats of
+; the row, so neighbouring members read neighbouring floats, four at a
+; time; the floats past the last four are taken one at a time.
 (def %tf-score-form
   (lit (fn (_ items x out dims)
          (let ((w (i32-ref dims 0)))
@@ -695,6 +704,78 @@
                               (last (+ j team) (f+ s (f* (f32-ref items (+ r j)) (f32-ref x j))))
                               s)))))
                (if (= member 0) (f32-set! out at-x sum))))))))
+
+; A row to a thread, which sums it alone: no team-sum, whose shared
+; memory a device such as V3D reads as slowly as any other.
+(def %tf-score-row-form
+  (lit (fn (_ items x out dims)
+         (let ((w (i32-ref dims 0)))
+           (let ((r (* at-x w)))
+             (f32-set! out at-x
+               (let go ((j 0) (s (i->f 0)))
+                 (if (< j w) (go (+ j 1) (f+ s (f* (f32-ref items (+ r j)) (f32-ref x j)))) s))))))))
+
+; Four rows to a thread: each float of the normed row it reads serves the
+; four.  A row past the last is read as the thread's first and not
+; written.
+(def %tf-score-rows-form
+  (lit (fn (_ items x out dims)
+         (let ((w (i32-ref dims 0)) (n (i32-ref dims 1)))
+           (let ((i (* 4 at-x)))
+             (let ((i1 (if (< (+ i 1) n) (+ i 1) i)) (i2 (if (< (+ i 2) n) (+ i 2) i)) (i3 (if (< (+ i 3) n) (+ i 3) i)))
+               (let ((r0 (* i w)) (r1 (* i1 w)) (r2 (* i2 w)) (r3 (* i3 w)))
+                 (let go ((j 0) (s0 (i->f 0)) (s1 (i->f 0)) (s2 (i->f 0)) (s3 (i->f 0)))
+                   (if (< j w)
+                     (let ((v (f32-ref x j)))
+                       (go (+ j 1) (f+ s0 (f* v (f32-ref items (+ r0 j)))) (f+ s1 (f* v (f32-ref items (+ r1 j))))
+                                   (f+ s2 (f* v (f32-ref items (+ r2 j)))) (f+ s3 (f* v (f32-ref items (+ r3 j))))))
+                     (do (f32-set! out i s0)
+                         (if (< (+ i 1) n) (f32-set! out i1 s1))
+                         (if (< (+ i 2) n) (f32-set! out i2 s2))
+                         (if (< (+ i 3) n) (f32-set! out i3 s3))))))))))))
+
+; The ways a score is worked out: (NAME FORM ROWS-A-POINT), the step's
+; kernel name and form, and how many rows a point of its grid takes.
+(def %tf-score-ways
+  (list (list (lit score) %tf-score-form 1)
+        (list (lit score-row) %tf-score-row-form 1)
+        (list (lit score-rows) %tf-score-rows-form 4)))
+
+; The way the score step takes: nil to measure, or a way's name, as
+; (Transformer %score-way) sets it.  The specs set it to run each.
+(def %tf-score-choice (pair () ()))
+
+; The rows a way is timed on: enough that the step's own time is well
+; above a run's fixed cost on a slow device, few enough that timing all
+; three is quick.
+(def %tf-score-trial-rows 8192)
+
+; A score step for COUNT rows of ITEMS times the row X into OUT, worked
+; out the way WAY says.
+(def %tf-score-step
+  (fn (_ way items x out dims count)
+    (Gpu %step (first way) (List ref 1 way) (list items x out dims)
+      (int/ (int+ count (int- (List ref 2 way) 1)) (List ref 2 way)) 1)))
+
+; The way this device works a score out fastest, of %tf-score-ways: each
+; is timed on the first %tf-score-trial-rows rows (all of them, when
+; there are fewer), and the first of the fastest is taken.
+(def %tf-score-way
+  (fn (_ items x out width many)
+    (let ((forced (first %tf-score-choice)))
+      (if (null? forced)
+        (let ((rows (if (int< many %tf-score-trial-rows) many %tf-score-trial-rows)))
+          (let ((dims (Gpu %words (list width rows))))
+            (let ((best
+                    (List fold
+                      (fn (_ best way)
+                        (let ((t (%tf-step-time (%tf-score-step way items x out dims rows))))
+                          (if (if (null? best) #t (int< t (rest best))) (pair way t) best)))
+                      () %tf-score-ways)))
+              (Gpu %words-done dims)
+              (first best))))
+        (let ((found (List find (fn (_ way) (eq? (first way) forced)) %tf-score-ways)))
+          (if (null? found) (Err raise (lit value) "Transformer: no such way to work out a score" forced) found))))))
 
 ; A norm's grid is one point: its team sums the row, then its squared
 ; distances from the mean, and each member writes its share of the row.
@@ -817,8 +898,9 @@
                       (best-dims (word (list many 256))))
                   (let ((all (List append body
                                (list (norm (m %norm))
-                                     (Gpu %step (lit score) %tf-score-form
-                                       (list (buf (m %items)) (buf n) (buf scores) (word (list width many))) many 1)
+                                     (%tf-score-step
+                                       (%tf-score-way (buf (m %items)) (buf n) (buf scores) width many)
+                                       (buf (m %items)) (buf n) (buf scores) (word (list width many)) many)
                                      (Gpu %step (lit best-part) %tf-best-part-form
                                        (list (buf scores) (buf best-values) best-places best-dims) 256 1)
                                      (Gpu %step (lit best) %tf-best-form
@@ -998,6 +1080,13 @@
         (returns ANY "nil")
         (sample "(Transformer %layout (lit spread))" "nil"))
       (%set-first! %tf-layout choice)
+      ())
+
+    (method %score-way (self (param choice SYMBOL|NIL "'score, 'score-row, 'score-rows, or nil to measure"))
+      (doc "Set the way the score step of work made from now on works a score out: a row to a team ('score), a row to a thread ('score-row), or four rows to a thread ('score-rows). nil, the default, has each piece of work time the three on the device and take the fastest. A name not among them raises a label 'value when work is made."
+        (returns ANY "nil")
+        (sample "(Transformer %score-way (lit score-row))" "nil"))
+      (%set-first! %tf-score-choice choice)
       ()))
 
   (method %heads (self) (field (lit heads)))
