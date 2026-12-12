@@ -40,6 +40,28 @@ vocabulary here is the letters a to k, an item each, with no merges, so
 ---
     (2 #t)
 
+### with a Random the pieces are drawn, and the same source draws the same text
+
+A draw among the one greatest is the greedy text. A draw at a temperature
+of 2 is another text, and a source seeded the same draws it again.
+
+```x
+(import x/num/language-model)
+(import x/num/random)
+(include "tests/x/lib/transformer-fixture.x")
+(do
+  (def m (transformer-fixture-model))
+  (def b (BytePair make (Dict from-plist (list "a" 0 "b" 1 "c" 2 "d" 3 "e" 4 "f" 5 "g" 6 "h" 7 "i" 8 "j" 9 "k" 10)) ()))
+  (def lm (LanguageModel make m b))
+  (def greedy (lm generate "bf" 6))
+  (def drawn (lm generate "bf" 6 (Random sw 3) 2))
+  (list (equal? (lm generate "bf" 6 (Random sw 3) 1 1) greedy)
+        (equal? drawn greedy)
+        (equal? (lm generate "bf" 6 (Random sw 3) 2) drawn)))
+```
+---
+    (#t #f #t)
+
 ## what is refused
 
 ### a text of no pieces, and parts that are not a Transformer and a BytePair
