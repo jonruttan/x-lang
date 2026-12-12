@@ -197,5 +197,5 @@
       (%dm-outline node))))
 
 (doc (provide x/codec/dom Dom dom-node)
-  (example "(Dom name (first (Dom children (dom-node 'document \"#document\" () (list (dom-node 'element \"p\" () ()))))))" "\"p\"")
+  (example "(do (import x/codec/html) (Dom name (first (Dom children (Html tree \"<p>hi</p>\")))))" "\"p\"")
   "Dom, a page's element tree as (Html tree) answers it, and dom-node, which a codec makes one with.")
