@@ -28,6 +28,38 @@ it.
 ---
     #t
 
+### each layout of a layer's columns agrees with predicting from every id
+
+On the GPU a layer's thread takes four columns, side by side or a quarter
+of the columns apart, whichever the device runs faster. Each layout is
+set in turn here, and the default, measured, last. A width of 6 gives
+layers of 18 and 6 columns, so the last thread of each has fewer than
+four. On a host with no GPU the layout is not used and every run agrees.
+
+```x
+(import x/num/transformer)
+(include "tests/x/lib/transformer-fixture.x")
+(do
+  (def tmp (File temp "/tmp/x-transformer-fixture-"))
+  (File close (first tmp))
+  (transformer-fixture-of (rest tmp) 6)
+  (def agrees
+    (fn (_ layout)
+      (Transformer %layout layout)
+      (let ((m (Transformer from-file (rest tmp) 2)))
+        (def by-predict
+          (fn (go ids k) (if (= k 0) ids (go (List append ids (list (m predict ids))) (- k 1)))))
+        (let ((same (equal? (m generate (list 1 5) 3) (by-predict (list 1 5) 3))))
+          (m release)
+          same))))
+  (def out (List map agrees (list (lit adjacent) (lit spread) ())))
+  (Transformer %layout ())
+  (File unlink (rest tmp))
+  out)
+```
+---
+    (#t #t #t)
+
 ### generate fills the positions and no more
 
 The model has 8 positions. Seven ids and two more feed back eight; seven

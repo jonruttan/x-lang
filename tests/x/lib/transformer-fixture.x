@@ -1,7 +1,8 @@
 ; transformer-fixture.x -- a small model in GPT-2's layout, for the Transformer specs.
 ;
 ; (transformer-fixture path) writes a safetensors file of a model with 11
-; items, 8 positions, a width of 8 and 2 blocks, to be read with 2 heads.
+; items, 8 positions, a width of 8 and 2 blocks, to be read with 2 heads;
+; (transformer-fixture-of path width) the same model at another width.
 ; Element i of each tensor is (((seed + 37 i) mod 23) - 11) / 32, and 1 more
 ; for a layer norm's weight; a tensor's seed is 3 + 11 k, k its place among
 ; the names in order.  Every value is exact in f32.  The logits the specs
@@ -18,10 +19,10 @@
 ; transformer-near? below writes a float.
 (import x/num/float/literal)
 
-(def transformer-fixture
-  (fn (_ path)
+(def transformer-fixture-of
+  (fn (_ path d)
     (import x/codec/safetensors)
-    (let ((mod (prim-ref (lit int) (lit %))) (v 11) (c 8) (d 8) (tensors (Dict make)))
+    (let ((mod (prim-ref (lit int) (lit %))) (v 11) (c 8) (tensors (Dict make)))
       (def block
         (fn (_ l)
           (let ((p (Str8 append "h." (Str8 str l) ".")))
@@ -56,6 +57,8 @@
                  (go (rest l) (+ k 1)))))))
         rows 0)
       (Safetensors write path tensors))))
+
+(def transformer-fixture (fn (_ path) (transformer-fixture-of path 8)))
 
 (def transformer-near?
   (fn (go got want)
