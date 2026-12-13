@@ -9,11 +9,15 @@
 ;
 ; A node is a vector read by slot: 1 its kind (document, element or text),
 ; 2 its name, 3 its attributes or its text, 4 its children, 5 a closure
-; answering its parent, or nil.  The parent is held in a closure so that
-; writing a node does not walk back up to it; (Dom outline) writes one.
+; answering its parent, or nil, 6 its style, set by x/codec/css, or nil.
+; The parent is held in a closure so that writing a node does not walk
+; back up to it; (Dom outline) writes one.
 ;
-; The tree is read here, not changed.  A codec makes one with dom-node,
-; children before their parent.
+; The tree is read here, not changed: its nodes, names, attributes and
+; text.  A codec makes one with dom-node, children before their parent, and
+; reads it with dom-kind, dom-name, dom-attr, dom-kids and dom-parent, which
+; cost a call where a class send costs hundreds of objects.  x/codec/css
+; keeps an element's style with it by dom-style!.
 
 (module x/codec/dom)
 (import x/type/class)
@@ -25,8 +29,8 @@
 ; the list of nodes KIDS, each given the node as its parent.
 (def dom-node
   (fn (_ kind name data kids)
-    (def v (obj-make %dm-vector 6))
-    (obj-set! v 0 5) (obj-set! v 1 kind) (obj-set! v 2 name) (obj-set! v 3 data) (obj-set! v 4 kids) (obj-set! v 5 ())
+    (def v (obj-make %dm-vector 7))
+    (obj-set! v 0 6) (obj-set! v 1 kind) (obj-set! v 2 name) (obj-set! v 3 data) (obj-set! v 4 kids) (obj-set! v 5 ()) (obj-set! v 6 ())
     ((fn (self l) (match ((eq? l ()) ()) (#t (do (obj-set! (first l) 5 (fn (_) v)) (self (rest l)))))) kids)
     v))
 (def %dm-kind (fn (_ nd) (obj-ref nd 1)))
@@ -44,6 +48,13 @@
              ((fn (self al) (match ((eq? al ()) ()) ((str=? name (first (first al))) (rest (first al))) (#t (self (rest al)))))
               (%dm-data nd)))
            (#t ()))))
+(def dom-kind %dm-kind)
+(def dom-name %dm-name)
+(def dom-kids %dm-kids)
+(def dom-parent %dm-parent)
+(def dom-attr %dm-attr)
+(def dom-style (fn (_ nd) (obj-ref nd 6)))
+(def dom-style! (fn (_ nd style) (obj-set! nd 6 style)))
 
 (def %dm-reverse (fn (self l acc) (match ((eq? l ()) acc) (#t (self (rest l) (pair (first l) acc))))))
 ; F called on ND and each node below it, in document order.
@@ -196,6 +207,6 @@
         (example "(do (import x/codec/html) (Dom outline (Html tree \"<p class=x>one <b>two</b></p>\")))""\"p class=\\\"x\\\"\\n  \\\"one \\\"\\n  b\\n    \\\"two\\\"\\n\""))
       (%dm-outline node))))
 
-(doc (provide x/codec/dom Dom dom-node)
+(doc (provide x/codec/dom Dom dom-node dom-kind dom-name dom-kids dom-parent dom-attr dom-style dom-style!)
   (example "(do (import x/codec/html) (Dom name (first (Dom children (Html tree \"<p>hi</p>\")))))" "\"p\"")
-  "Dom, a page's element tree as (Html tree) answers it, and dom-node, which a codec makes one with.")
+  "Dom, a page's element tree as (Html tree) answers it; dom-node, which a codec makes one with; dom-kind, dom-name, dom-kids, dom-parent and dom-attr, which read one a call; dom-style and dom-style!, an element's style as x/codec/css keeps it.")

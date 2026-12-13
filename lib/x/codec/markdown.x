@@ -1209,6 +1209,7 @@
                          ((if (eq? t (lit code)) #t (eq? t (lit html-inline))) (%md-nth 1 x))
                          ((if (eq? t (lit softbreak)) #t (eq? t (lit hardbreak))) "\n")
                          ((if (eq? t (lit link)) #t (eq? t (lit image))) (self (%md-nth 3 x)))
+                         ((eq? t (lit styled)) (self (%md-nth 2 x)))
                          (#t (self (%md-nth 1 x)))))
                 inlines))))
 (def %md-title-attr
@@ -1222,6 +1223,7 @@
                     ((str? x) (%md-escape x))
                     ((eq? t (lit emph)) (%str-concat (list "<em>" (self (%md-nth 1 x)) "</em>")))
                     ((eq? t (lit strong)) (%str-concat (list "<strong>" (self (%md-nth 1 x)) "</strong>")))
+                    ((eq? t (lit styled)) (self (%md-nth 2 x)))
                     ((eq? t (lit code)) (%str-concat (list "<code>" (%md-escape (%md-nth 1 x)) "</code>")))
                     ((eq? t (lit softbreak)) "\n")
                     ((eq? t (lit hardbreak)) "<br />\n")

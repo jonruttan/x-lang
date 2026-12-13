@@ -133,6 +133,7 @@
             ((str? x) (%mw-escape x))
             ((eq? t (lit emph)) (%mw-marked "*" (self (List ref 1 x))))
             ((eq? t (lit strong)) (%mw-marked "**" (self (List ref 1 x))))
+            ((eq? t (lit styled)) (self (List ref 2 x)))
             ((eq? t (lit code)) (%mw-code (List ref 1 x)))
             ((eq? t (lit softbreak)) "\n")
             ((eq? t (lit hardbreak)) "\\\n")

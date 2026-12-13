@@ -50,7 +50,8 @@
         (link text title inlines)
         (image text title inlines)
         (html-inline text)
-        (field symbol title title flag options form))))
+        (field symbol title title flag options form)
+        (styled style inlines))))
 
 ; The entry of TABLE led by NAME, or nil.
 (def %dc-entry
@@ -77,6 +78,7 @@
            ((eq? kind (lit level)) (match ((number? x) (match ((< x 1) #f) ((< 6 x) #f) (#t #t))) (#t #f)))
            ((eq? kind (lit start)) (match ((null? x) #t) (#t (number? x))))
            ((eq? kind (lit symbol)) (symbol? x))
+           ((eq? kind (lit style)) (match ((number? x) (not (< x 0))) (#t #f)))
            ((eq? kind (lit options)) (%dc-list? x))
            ((eq? kind (lit form)) (%dc-list? x))
            ((eq? kind (lit aligns))
@@ -160,6 +162,7 @@
                  ((match ((eq? t (lit softbreak)) #t) (#t (eq? t (lit hardbreak)))) " ")
                  ((match ((eq? t (lit link)) #t) (#t (eq? t (lit image)))) (self (List ref 3 x)))
                  ((match ((eq? t (lit emph)) #t) (#t (eq? t (lit strong)))) (self (List ref 1 x)))
+                 ((eq? t (lit styled)) (self (List ref 2 x)))
                  ((eq? t (lit field)) (match ((str? (List ref 3 x)) (List ref 3 x)) (#t "")))
                  (#t "")))
         inlines))))

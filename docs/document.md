@@ -97,6 +97,7 @@ INLINES is a list of strings and inline nodes. A string is text.
 | `(image DESTINATION TITLE INLINES)` | An image; INLINES is its alternative text |
 | `(html-inline TEXT)` | HTML carried through as it was written |
 | `(field TYPE NAME VALUE ON OPTIONS FORM)` | A form's field, as `x/codec/html` describes it |
+| `(styled STYLE INLINES)` | Inlines drawn in a terminal cell's style (`x/tui/style`), as `x/codec/css` lays a page out |
 
 ## What a writer may rely on
 
@@ -106,12 +107,12 @@ INLINES is a list of strings and inline nodes. A string is text.
   destinations and titles are decoded too. A writer escapes for its own
   format.
 - Blocks hold blocks only through `block-quote` and `list`; inlines hold
-  inlines only through `emph`, `strong`, `link` and `image`, and a
-  `table`'s cells hold inlines.
+  inlines only through `emph`, `strong`, `link`, `image` and `styled`, and
+  a `table`'s cells hold inlines.
 - A node a writer has no form for has a plain reading: an `image` is its
   alternative text, a `field` its value, a `table` a paragraph a row with
-  its cells parted by ` | `, `html-block` and `html-inline` nothing, and a
-  `softbreak` a space.
+  its cells parted by ` | `, `html-block` and `html-inline` nothing, a
+  `styled` its inlines, and a `softbreak` a space.
 
 ## What a reader must do
 

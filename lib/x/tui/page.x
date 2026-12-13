@@ -134,6 +134,7 @@
                            (self (%pg-4th x)))
                          ((match ((eq? (first x) (lit emph)) #t) ((eq? (first x) (lit strong)) #t) (#t #f))
                            (self (%pg-2nd x)))
+                         ((eq? (first x) (lit styled)) (self (%pg-3rd x)))
                          ((match ((eq? (first x) (lit softbreak)) #t) ((eq? (first x) (lit hardbreak)) #t) (#t #f)) " ")
                          (#t "")))
                 inl))))
@@ -177,6 +178,7 @@
                         (match
                           ((eq? t (lit emph)) (self (%pg-2nd x) (%pg-merge style %pg-emph) link links out))
                           ((eq? t (lit strong)) (self (%pg-2nd x) (%pg-merge style %pg-strong) link links out))
+                          ((eq? t (lit styled)) (self (%pg-3rd x) (%pg-merge style (%pg-2nd x)) link links out))
                           ((eq? t (lit code)) (pair (list (%pg-2nd x) (%pg-merge style %pg-code) link) out))
                           ((eq? t (lit link))
                             (self (%pg-4th x) (%pg-merge style %pg-link)
