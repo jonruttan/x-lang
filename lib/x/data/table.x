@@ -65,7 +65,7 @@
 (import x/type/class)
 (import x/type/list)
 (import x/type/vector)
-(import x/core/doors io-display-to-str str->sym type-of)
+(import x/core/doors int+ int- int% int< int= io-display-to-str str->sym type-of)
 (import x/num/float Float float? float-of f-div f-eq f-lt)
 (import x/num/tensor)
 
@@ -938,64 +938,82 @@
           (fn (_ n) (if (List includes? n mine) (Err raise (lit value) "Table join: a column's name is in both tables" n) ()))
           theirs)
         (let ((pairs (self %join-pairs other keys keep)))
-          (let ((left (List map first pairs)) (right (List map rest pairs)))
-            (Table %of (List append mine theirs)
-              (List append
-                (List map
-                  (fn (_ n)
-                    (if (List includes? n keys)
-                      (self %join-key (self column n) (other column n) pairs)
-                      ((self column n) %take-or-missing left)))
-                  mine)
-                (List map (fn (_ n) ((other column n) %take-or-missing right)) theirs))))))))
+          (let ((left (first pairs)) (right (rest pairs)))
+            (let ((take-left (self %join-taker left)) (take-right (self %join-taker right)))
+              (Table %of (List append mine theirs)
+                (List append
+                  (List map
+                    (fn (_ n)
+                      (if (List includes? n keys)
+                        (self %join-key (self column n) (other column n) left right take-left)
+                        (take-left (self column n))))
+                    mine)
+                  (List map (fn (_ n) (take-right (other column n))) theirs)))))))))
 
-  ; A column matched by, for PAIRS: self's value where the pair has a row
-  ; of self, and other's where it has none.
-  (method %join-key (self mine theirs pairs)
-    (if (List any? (fn (_ p) (null? (first p))) pairs)
+  ; A function from a column to its values at ROWS, a missing value
+  ; where a row is nil.  Rows with none missing are packed once, for
+  ; every column taken.
+  (method %join-taker (self rows)
+    (if (List any? null? rows)
+      (fn (_ column) (column %take-or-missing rows))
+      (let ((packed (Tensor %pack-rows rows)))
+        (fn (_ column) (column %take rows packed)))))
+
+  ; A column matched by: self's value where a row of the join has a row
+  ; of self, and other's where it has none.  LEFT and RIGHT are the rows
+  ; of each, nil where there is none, and TAKE-LEFT takes LEFT's.
+  (method %join-key (self mine theirs left right take-left)
+    (if (List any? null? left)
       (let ((a (Vector from-list (mine ->list))) (b (Vector from-list (theirs ->list))))
         (Column from
-          (List map (fn (_ p) (if (null? (first p)) (Vector ref (rest p) b) (Vector ref (first p) a))) pairs)))
-      (mine %take-or-missing (List map first pairs))))
+          (List map (fn (_ i j) (if (null? i) (Vector ref j b) (Vector ref i a))) left right)))
+      (take-left mine)))
 
-  ; ((MINE . THEIRS) ...): each row of self with each row of OTHER that has
-  ; its values under KEYS, in self's order and then other's.  With KEEP a
-  ; row of self with no partner is paired with nil, and with KEEP full
-  ; the rows of OTHER with no partner follow, nil before each.  Other's
-  ; rows are found by id in a Vector where the ids are few enough, and in
-  ; a hashed table where they are not.
+  ; (LEFT . RIGHT): the rows of self and of OTHER that make each row of
+  ; the join, each row of self with each row of OTHER that has its values
+  ; under KEYS, in self's order and then other's.  With KEEP a row of
+  ; self with no partner has nil for its other row, and with KEEP full
+  ; the rows of OTHER with no partner follow, nil for their row of self.
+  ; Each id's rows of OTHER are found as a list, in their order.
   (method %join-pairs (self other keys keep)
     (import x/type/dict)
-    (let ((n (field (lit rows))) (m (first (other extent))) (every (Table %collect-every)))
+    (let ((n (field (lit rows))) (m (first (other extent))) (every (Table %collect-every))
+          (full? (eq? keep (lit full))))
       (let ((numbered (self %join-ids other keys (+ n m))))
-        (let ((ids (rest numbered))
-              (partners (self %join-table (first numbered) (+ n m)))
-              (met (self %join-table (if (eq? keep (lit full)) (first numbered) 0) (+ n m))))
-          ; other's rows under each id, in their order
-          (let go ((j (- m 1)))
-            (if (< j 0) ()
-              (let ((id (Vector ref (+ n j) ids)))
-                (if (< id 0) () ((first partners) id (pair j ((rest partners) id))))
-                (if (= (% j every) (- every 1)) (Heap collect) ())
-                (go (- j 1)))))
-          (let ((paired
-                  (let go ((i (- n 1)) (acc ()))
-                    (if (< i 0) acc
-                      (let ((id (Vector ref i ids)))
-                        (let ((found (if (< id 0) () ((rest partners) id))))
-                          (if (if (null? found) #t (not (eq? keep (lit full)))) () ((first met) id #t))
-                          (if (= (% i every) (- every 1)) (Heap collect) ())
-                          (go (- i 1)
-                              (match
-                                ((null? found) (if (null? keep) acc (pair (pair i ()) acc)))
-                                (#t (List append (List map (fn (_ j) (pair i j)) found) acc))))))))))
-            (if (eq? keep (lit full))
-              (List append paired
-                (let go ((j (- m 1)) (acc ()))
-                  (if (< j 0) acc
-                    (let ((id (Vector ref (+ n j) ids)))
-                      (go (- j 1) (if (if (< id 0) #f ((rest met) id)) acc (pair (pair () j) acc)))))))
-              paired))))))
+        (let ((mine (List take n (rest numbered))) (theirs (List reverse (List drop n (rest numbered))))
+              (rows (self %join-table (first numbered) (+ n m)))
+              (met (self %join-table (if full? (first numbered) 0) (+ n m))))
+          ; other's rows under each id, walked last first so each list is in order
+          (let go ((ids theirs) (j (int- m 1)))
+            (if (null? ids) ()
+              (let ((id (first ids)))
+                (if (int< id 0) () ((first rows) id (pair j ((rest rows) id))))
+                (if (int= (int% j every) (int- every 1)) (Heap collect) ())
+                (go (rest ids) (int- j 1)))))
+          (let ((joined
+                  (let go ((ids mine) (i 0) (left ()) (right ()))
+                    (if (null? ids) (pair left right)
+                      (let ((id (first ids)))
+                        (let ((found (if (int< id 0) () ((rest rows) id))))
+                          (if (int= (int% i every) (int- every 1)) (Heap collect) ())
+                          (if (null? found)
+                            (if (null? keep) (go (rest ids) (int+ i 1) left right)
+                              (go (rest ids) (int+ i 1) (pair i left) (pair () right)))
+                            (do
+                              (if full? ((first met) id #t) ())
+                              (let walk ((js found) (left left) (right right))
+                                (if (null? js) (go (rest ids) (int+ i 1) left right)
+                                  (walk (rest js) (pair i left) (pair (first js) right))))))))))))
+            (if full?
+              (let go ((ids theirs) (j (int- m 1)) (left ()) (right ()))
+                (if (null? ids)
+                  (pair (List append (List reverse (first joined)) left)
+                        (List append (List reverse (rest joined)) right))
+                  (let ((id (first ids)))
+                    (if (if (int< id 0) #f ((rest met) id))
+                      (go (rest ids) (int- j 1) left right)
+                      (go (rest ids) (int- j 1) (pair () left) (pair j right))))))
+              (pair (List reverse (first joined)) (List reverse (rest joined)))))))))
 
   ; (PUT . GET) on a table from ids below BOUND to values, nil where an
   ; id has none: a Vector where BOUND is within a few times TOTAL, and a
@@ -1012,10 +1030,10 @@
   ; a row with a missing value under one.  Each key's values, self's and
   ; other's together, are numbered by %join-numbers, and a row's number is
   ; made of its number under each key: (BOUND . IDS), every id below
-  ; BOUND and IDS a Vector.
+  ; BOUND and IDS a list.
   (method %join-ids (self other keys total)
     (let go ((left keys) (ids ()) (bound 1))
-      (if (null? left) (pair bound (Vector from-list ids))
+      (if (null? left) (pair bound ids)
         (let ((column (self %join-column (self column (first left)) (other column (first left)))))
           (let ((numbered (self %join-numbers column total)))
             (go (rest left)
