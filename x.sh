@@ -1683,6 +1683,12 @@ if [ -z "$no_image" ] && [ -z "$boot_file" ] && [ -z "$app_entry" ] && [ "$X_LIB
 		# of a prelude that loads a data file is rewritten when the prelude
 		# changes, not when the file does.
 		[ -z "$prelude" ] || _iname="$_iname+$(basename "$prelude" "$X_EXT")-$(printf '%s' "$prelude" | x_sha1 | cut -c1-8)"
+		# X_BUNDLE_DIR is in the prefix too, as %bundle-dir, so it keys the
+		# image; it names it as well, or a run with it and a run without take
+		# turns rewriting one image, each paying the write.  A bundle's own
+		# image is named by the bundle and kept where it lives, so this is
+		# for the rest.
+		[ -z "${X_BUNDLE_DIR:-}" ] || [ -n "$BUNDLE_DIR" ] || _iname="$_iname@bundles-$(printf '%s' "${BUNDLES_PATH%/}" | x_sha1 | cut -c1-8)"
 		if [ -n "$BUNDLE_DIR" ] && [ -n "$prelude" ]; then
 			# A bundle's .images/ is its installer's, and a prelude is the
 			# caller's own: its image goes to the per-user cache.
