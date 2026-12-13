@@ -355,10 +355,15 @@
       (%mt-send encoder "endEncoding")
       (%mt-send commands "commit")
       (%mt-send commands "waitUntilCompleted")
-      (if (= (%mt-send commands "status") (Metal %completed)) ()
-        (let ((e (%mt-send commands "error")))
-          (if (= e 0) "the run did not complete"
-            (Metal %string (%mt-send e "localizedDescription"))))))
+      (if (= (%mt-send commands "status") (Metal %completed)) () (Metal %failure commands)))
+
+    (method %failure (self (param commands INTEGER "A command buffer that did not complete"))
+      (doc "Metal's message for a command buffer that did not complete. Called inside the pool the command buffer was made in."
+        (returns STRING "The message")
+        (sample "(Metal %failure commands)" "Metal's message"))
+      (let ((e (%mt-send commands "error")))
+        (if (= e 0) "the run did not complete"
+          (Metal %string (%mt-send e "localizedDescription")))))
 
     ; --- a pass: steps recorded once, run as often as asked --------------------
     ; %run-steps encodes every step again each time it runs.  A pass
@@ -367,9 +372,12 @@
     ; behind a barrier, so it starts when those before it have finished.  A
     ; run of a pass is a few messages, however many steps it holds.  What
     ; the buffers hold may change between runs; the buffers must be held as
-    ; long as the pass is.  A pass is (COMMANDS QUEUE RESOURCES COUNT SIZE):
+    ; long as the pass is.  A pass is (COMMANDS QUEUE RESOURCES COUNT SIZE RUN):
     ; the indirect command buffer, the queue to run it on, the buffers it
-    ; reads and writes as an array of COUNT words, and its SIZE commands.
+    ; reads and writes as an array of COUNT words, its SIZE commands, and
+    ; the function that runs it.  A run is ten calls into Metal, and
+    ; finding a function or a selector by its name costs more than the
+    ; call it is for, so RUN holds them, found once when the pass is made.
     ; On a device that cannot run indirect commands a pass is (() STEPS),
     ; and each run encodes the steps again, as %run-steps does.
     (method %indirect? (self)
@@ -386,7 +394,7 @@
 
     (method %pass-record (self (param steps LIST "Steps from %step, at least one"))
       (doc "The steps recorded into an indirect command buffer: the pass %pass answers on a device that runs indirect commands. Raises a label 'io when the device makes none."
-        (returns LIST "The pass, (COMMANDS QUEUE RESOURCES COUNT SIZE)")
+        (returns LIST "The pass, (COMMANDS QUEUE RESOURCES COUNT SIZE RUN)")
         (sample "(Metal %pass-record (list step))" "a pass"))
       (def device (Metal %need-device))
       (def size (List length steps))
@@ -423,31 +431,36 @@
             commands)))
       (when (= made 0)
         (Err raise (lit io) "Metal pass: the device made no indirect command buffer" size))
-      (list made (List ref 1 (first steps)) resources (List length used) size))
+      (let ((queue (List ref 1 (first steps))) (count (List length used))
+            (msg (%mt-fn "objc_msgSend"))
+            (push (%mt-fn "objc_autoreleasePoolPush")) (pop (%mt-fn "objc_autoreleasePoolPop"))
+            (buffer (%mt-sel "commandBuffer")) (encode (%mt-sel "computeCommandEncoder"))
+            (use (%mt-sel "useResources:count:usage:")) (execute (%mt-sel "executeCommandsInBuffer:withRange:"))
+            (end (%mt-sel "endEncoding")) (commit (%mt-sel "commit")) (wait (%mt-sel "waitUntilCompleted"))
+            (status (%mt-sel "status")) (read-write (Metal %read-write)) (completed (Metal %completed)))
+        (list made queue resources count size
+          (fn (_)
+            (let ((pool (ptr-call push)))
+              (let ((commands (ptr-call msg queue buffer)))
+                (let ((encoder (ptr-call msg commands encode)))
+                  (ptr-call msg encoder use (str->ptr resources) count read-write)
+                  ; the range of commands to run, an NSRange: from 0, SIZE of them
+                  (ptr-call msg encoder execute made 0 size)
+                  (ptr-call msg encoder end)
+                  (ptr-call msg commands commit)
+                  (ptr-call msg commands wait)
+                  ; the message is read before the pool, and the command buffer with it, goes
+                  (let ((failure (if (= (ptr-call msg commands status) completed) () (Metal %failure commands))))
+                    (ptr-call pop pool)
+                    (when (str? failure)
+                      (Err raise (lit io) (Str8 append "Metal pass: " failure) ()))
+                    ()))))))))
 
     (method %pass-run (self (param pass LIST "A pass from %pass"))
       (doc "Run the pass's steps in order in one command buffer, and wait until the GPU has finished them all. Raises a label 'io with Metal's message when the run fails."
         (returns ANY "nil")
         (sample "(Metal %pass-run pass)" "nil, every step's kernel run"))
-      (if (null? (first pass)) (Metal %run-steps (List ref 1 pass)) (Metal %pass-execute pass)))
-
-    (method %pass-execute (self (param pass LIST "A pass from %pass-record"))
-      (doc "Run a recorded pass's indirect commands in one command buffer and wait until they have finished. Raises a label 'io with Metal's message when the run fails."
-        (returns ANY "nil")
-        (sample "(Metal %pass-execute pass)" "nil"))
-      (def failure
-        (Metal %pooled
-          (fn (_)
-            (def commands (%mt-send (List ref 1 pass) "commandBuffer"))
-            (def encoder (%mt-send commands "computeCommandEncoder"))
-            (%mt-send encoder "useResources:count:usage:"
-              (str->ptr (List ref 2 pass)) (List ref 3 pass) (Metal %read-write))
-            ; the range of commands to run, an NSRange: from 0, SIZE of them
-            (%mt-send encoder "executeCommandsInBuffer:withRange:" (first pass) 0 (List ref 4 pass))
-            (Metal %finish commands encoder))))
-      (when (str? failure)
-        (Err raise (lit io) (Str8 append "Metal pass: " failure) ()))
-      ())
+      (if (null? (first pass)) (Metal %run-steps (List ref 1 pass)) ((List ref 5 pass))))
 
     (method %pass-done (self (param pass LIST "A pass from %pass"))
       (doc "Give the pass's indirect command buffer back to Metal. The pass must not be run afterwards; its buffers are the caller's still."
