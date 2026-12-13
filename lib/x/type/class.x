@@ -53,23 +53,44 @@
 ; the head: the update path now allocates nothing and field order stays
 ; construction order. An in-flight iteration over the alist sees the update
 ; (live view, not a snapshot).
+; A def, not a let: a let builds and enters a closure on every write.
 (def %box-put!
   (fn (_ box key v)
-    (let ((entry (%assq key (first box))))
-      (if (null? entry)
-        (%set-first! box (pair (pair key v) (first box)))
-        (%set-rest! entry v))
-      v)))
+    (def entry (%assq key (first box)))
+    (if (null? entry)
+      (%set-first! box (pair (pair key v) (first box)))
+      (%set-rest! entry v))
+    v))
 
-; Raw field accessors injected into every instance-method body (closing over
+; Raw field accessors injected into an instance-method body (closing over
 ; `self`), so a method can bypass a same-named override to reach a field's
 ; storage -- the "private data" pattern. Method-local only.
 ;   (field 'name) / (set-field! 'name v)
-; Head-of-body defs, so they bind in the method's own activation.
-(def %method-raw-defs
-  (lit
-    ((def field      (fn (_ n) (%assoc-get n (%obj-fields self))))
-     (def set-field! (fn (_ n v) (%box-put! (%obj-box self) n v))))))
+; Head-of-body defs, so they bind in the method's own activation.  Each def
+; builds a closure on every call, so BODY is led only by the accessors it
+; names: a method that names neither pays for neither.  A body that defines
+; its own `field` still names it, so the injected def comes first and its
+; own def shadows it.  The accessors read the box as (rest (first self)), as
+; %obj-box does, without its call.  A body's inner forms can be engine-built
+; spine cells, which pair? answers #f for, so the walk tells a cell by its
+; type word as well (image/name.x walks environments the same way).
+(def %method-raw-head
+  (fn (_ body)
+    (def names?
+      (fn (loop sym form)
+        (match
+          ((eq? form sym) #t)
+          ((null? form) #f)
+          ((if (pair? form) #t (eq? (%reflect-type-word form) %reflect-spair-tw))
+            (if (loop sym (first form)) #t (loop sym (rest form))))
+          (#t #f))))
+    (def tail
+      (if (names? (lit set-field!) body)
+        (pair (lit (def set-field! (fn (_ n v) (%box-put! (rest (first self)) n v)))) body)
+        body))
+    (if (names? (lit field) body)
+      (pair (lit (def field (fn (_ n) (%assoc-get n (first (rest (first self))))))) tail)
+      tail)))
 
 (note "Flat dispatch tables (the hot path)")
 
@@ -1273,7 +1294,7 @@
 ; the class value once it exists (methods are built BEFORE the class; the
 ; box breaks the cycle). super reads the defining class's parent from it;
 ; the privacy check reads the caller's class from it. For instance methods
-; (raw? true) the raw field/set-field! accessors are defs beside it. Defs
+; (raw? true) the raw field/set-field! accessors it names are defs beside it. Defs
 ; at the head of the body bind in the method's own activation, where a let
 ; around the body built and entered a closure on every call. A leading
 ; (doc ...) body form and inline (param ...) signature annotations are
@@ -1294,7 +1315,7 @@
       (pair (lit fn)
         (pair (pair (lit recur) sig)                   ; (recur . user-params)
           (pair (list (lit def) (lit %this-class) (list (lit lit) tbox))
-            (if raw? (%append %method-raw-defs body) body))))
+            (if raw? (%method-raw-head body) body))))
       e)))
 
 ; Collect the (method ...) forms in `forms` into a methods alist. raw? injects the
