@@ -58,10 +58,11 @@
       (%obj->ptr v))
     v))
 
+; The pair-slot writes store the value's pointer as it is, as %obj-set! does.
 (def %set-first!
-  (fn (_ p v) (%ptr-set-word! (%obj->ptr p) %data-off-0 (%ptr->int (%obj->ptr v))) p))
+  (fn (_ p v) (%ptr-set-word! (%obj->ptr p) %data-off-0 (%obj->ptr v)) p))
 (def %set-rest!
-  (fn (_ p v) (%ptr-set-word! (%obj->ptr p) %data-off-1 (%ptr->int (%obj->ptr v))) p))
+  (fn (_ p v) (%ptr-set-word! (%obj->ptr p) %data-off-1 (%obj->ptr v)) p))
 
 ; Int cells: read/write a raw machine integer in an object's first data
 ; word.  Reshaped from a pair-style first/rest accessor quartet (#231):

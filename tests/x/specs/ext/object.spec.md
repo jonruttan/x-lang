@@ -419,6 +419,33 @@ selector from the caller's form, so `(p)` binds nil, and rendering nil with
 ---
     0
 
+### field and set-field! named only inside a nested form still bind
+
+```x
+(do
+  (def-class P () a b
+    (method pick (self k) ((fn (_ j) (field j)) k))
+    (method bump (self) (when #t (set-field! 'a (+ (field 'a) 1))) self))
+  (def p (new P a 1 b 2))
+  (p bump)
+  (list (p pick 'a) (p pick 'b)))
+```
+---
+    (2 2)
+
+### a method's own def of field shadows the raw accessor
+
+```x
+(do
+  (def-class P () a
+    (method own (self) (def field (fn (_ n) (list 'mine n))) (field 3))
+    (method raw (self) (field 'a)))
+  (def p (new P a 7))
+  (list (p own) (p raw)))
+```
+---
+    (('mine 3) 7)
+
 ## the dispatch table under an interrupt
 
 A lookup that finds a member deep in the class's dispatch table moves it to
