@@ -294,6 +294,17 @@ jobs:
       # runs only after merge lets main go red on a change its PR passed.
       # The job (about 12 minutes) runs beside the specs legs and finishes
       # before them.
+      #
+      # The state images the gates' boots write, in the user's cache where
+      # x.sh puts them, cached as the specs job caches its own: without it
+      # every image is written again each run, seconds a boot setup.  The key
+      # is the specs job's with x.sh, whose prefix forms are in each image;
+      # the builder re-checks its key on load, so a stale hit is a rewrite.
+      - name: Gate state images
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/x/images
+          key: gate-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/engine/engine.pin.xon', 'x.sh', 'lib/**/*.x', 'engine/tools/contract/*.x', 'tools/dev/image-build.sh', 'tools/dev/image-write.x', 'tools/dev/image-read.x', 'lib/img.x', 'tools/contract/bundles/**') }}
       - name: Contract gates
         run: make gates
 
