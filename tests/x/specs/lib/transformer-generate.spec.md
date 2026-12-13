@@ -30,12 +30,12 @@ it.
 
 ### each layout of a layer's columns agrees with predicting from every id
 
-On the GPU a layer's thread takes four columns, side by side or a quarter
-of the columns apart, whichever the device runs faster. Each layout is
-set in turn here, and the default, measured, last. A width of 6 gives
-layers of 18 and 6 columns, so the last thread of each has fewer than
-four. On a host with no GPU the layout is not used, and only the default
-is run.
+On the GPU a layer's thread takes four columns or eight, side by side
+or spread across the layer, whichever the device runs fastest. Each
+layout is set in turn here, and the default, measured, last. A width of 6
+gives layers of 24, 18 and 6 columns, so the last thread of those of 18
+and of 6 takes fewer columns than its count. On a host with no GPU the
+layout is not used, and only the default is run.
 
 ```x
 (import x/num/transformer)
@@ -53,7 +53,7 @@ is run.
         (let ((same (equal? (m generate (list 1 5) 3) (by-predict (list 1 5) 3))))
           (m release)
           same))))
-  (def out (List all? agrees (if (Gpu available?) (list (lit adjacent) (lit spread) ()) (list ()))))
+  (def out (List all? agrees (if (Gpu available?) (list (list 4 (lit adjacent)) (list 4 (lit spread)) (list 8 (lit adjacent)) (list 8 (lit spread)) ()) (list ()))))
   (Transformer %layout ())
   (File unlink (rest tmp))
   out)
