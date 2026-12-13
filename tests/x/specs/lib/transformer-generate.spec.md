@@ -34,7 +34,8 @@ On the GPU a layer's thread takes four columns, side by side or a quarter
 of the columns apart, whichever the device runs faster. Each layout is
 set in turn here, and the default, measured, last. A width of 6 gives
 layers of 18 and 6 columns, so the last thread of each has fewer than
-four. On a host with no GPU the layout is not used and every run agrees.
+four. On a host with no GPU the layout is not used, and only the default
+is run.
 
 ```x
 (import x/num/transformer)
@@ -52,13 +53,45 @@ four. On a host with no GPU the layout is not used and every run agrees.
         (let ((same (equal? (m generate (list 1 5) 3) (by-predict (list 1 5) 3))))
           (m release)
           same))))
-  (def out (List map agrees (list (lit adjacent) (lit spread) ())))
+  (def out (List all? agrees (if (Gpu available?) (list (lit adjacent) (lit spread) ()) (list ()))))
   (Transformer %layout ())
   (File unlink (rest tmp))
   out)
 ```
 ---
-    (#t #t #t)
+    #t
+
+### each way of working out a score agrees with predicting from every id
+
+On the GPU a score is worked out a row to a team, a row to a thread, or
+four rows to a thread, whichever the device runs fastest. Each way is set
+in turn here, and the default, measured, last. The model's 11 items leave
+the last thread of four rows three. On a host with no GPU the way is not
+used, and only the default is run.
+
+```x
+(import x/num/transformer)
+(include "tests/x/lib/transformer-fixture.x")
+(do
+  (def m0 (transformer-fixture-model))
+  (def want (m0 generate (list 1 5) 3))
+  (def tmp (File temp "/tmp/x-transformer-fixture-"))
+  (File close (first tmp))
+  (transformer-fixture (rest tmp))
+  (def agrees
+    (fn (_ way)
+      (Transformer %score-way way)
+      (let ((m (Transformer from-file (rest tmp) 2)))
+        (let ((same (equal? (m generate (list 1 5) 3) want)))
+          (m release)
+          same))))
+  (def out (List all? agrees (if (Gpu available?) (list (lit score) (lit score-row) (lit score-rows) ()) (list ()))))
+  (Transformer %score-way ())
+  (File unlink (rest tmp))
+  out)
+```
+---
+    #t
 
 ### generate fills the positions and no more
 
