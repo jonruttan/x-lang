@@ -78,6 +78,29 @@
 ; a parse or a title begins.  Any other string's is asked for.
 (def %ht-doc (obj-make %ht-vector 3))
 (obj-set! %ht-doc 0 2)
+; A styled parse's state: slot 1 the function that answers a Dom element's
+; terminal style, 0 for none, or the symbol hidden for one not drawn, nil
+; for a parse not styled; 2 the style the inlines being read are drawn in.
+(def %ht-css (obj-make %ht-vector 3))
+(obj-set! %ht-css 0 2)
+(obj-set! %ht-css 1 ())
+(obj-set! %ht-css 2 0)
+; The style of the element X, as slot 1 of %ht-css answers it, 0 when the
+; parse is not styled.
+(def %ht-cell
+  (fn (_ x)
+    ((fn (_ f) (match ((null? f) 0) ((null? (obj-ref x 9)) 0) (#t (f (obj-ref x 9))))) (obj-ref %ht-css 1))))
+(def %ht-hidden? (fn (_ x) (match ((str? x) #f) (#t (eq? (%ht-cell x) (lit hidden))))))
+; F's answer, the inlines read in it drawn in X's style.
+(def %ht-under
+  (fn (_ x f)
+    ((fn (_ c)
+       (match ((match ((eq? c (lit hidden)) #t) (#t (null? (obj-ref %ht-css 1)))) (f))
+              (#t ((fn (_ was) (obj-set! %ht-css 2 c) ((fn (_ r) (obj-set! %ht-css 2 was) r) (f))) (obj-ref %ht-css 2)))))
+     (%ht-cell x))))
+; INLINES in a (styled STYLE INLINES) when they are drawn in a style not 0.
+(def %ht-styled
+  (fn (_ c inl) (match ((null? inl) inl) ((int= c 0) inl) (#t (list (list (lit styled) c inl))))))
 ; F's answer for S, S's length held while F reads it.
 (def %ht-reading
   (fn (_ s f)
@@ -265,14 +288,14 @@
 ; a form's (INDEX ACTION METHOD ENCODING), nil on any other element; 5 the
 ; outermost head at or above it, 6 the outermost p at or above it below
 ; any element named in %ht-p-stop, each nil for none or the root; 7 the
-; sets its name is in.  A start tag asks for the head and p, and they are
+; sets its name is in; 8 its x/codec/dom node, once the tree is made.  A start tag asks for the head and p, and they are
 ; kept as an element is made, from its parent's, where asking walked every
 ; element open above.  (eq? compares a vector by its value word, its
 ; length: identity is same?.)
 (def %ht-node
   (fn (_ name flags attrs parent)
-    (def v (obj-make %ht-vector 9))
-    (obj-set! v 0 8) (obj-set! v 1 name) (obj-set! v 2 attrs) (obj-set! v 3 ()) (obj-set! v 4 parent)
+    (def v (obj-make %ht-vector 10))
+    (obj-set! v 0 9) (obj-set! v 9 ()) (obj-set! v 1 name) (obj-set! v 2 attrs) (obj-set! v 3 ()) (obj-set! v 4 parent)
     (obj-set! v 5 ())
     (obj-set! v 6
       (match ((null? parent) ())
@@ -559,6 +582,9 @@
                ((match ((eq? t (lit emph)) #t) (#t (eq? t (lit strong))))
                  ((fn (_ inner) (match ((null? inner) (self (rest out))) (#t (pair (list t inner) (rest out)))))
                   (%reverse (self (%reverse (%ht-nth 1 (first out)))))))
+               ((eq? t (lit styled))
+                 ((fn (_ inner) (match ((null? inner) (self (rest out))) (#t (pair (list t (%ht-nth 1 (first out)) inner) (rest out)))))
+                  (%reverse (self (%reverse (%ht-nth 2 (first out)))))))
                ((eq? t (lit link))
                  (pair (list t (%ht-nth 1 (first out)) (%ht-nth 2 (first out))
                              (%reverse (self (%reverse (%ht-nth 3 (first out))))))
@@ -574,6 +600,7 @@
                          ((eq? (%ht-name x) (lit br)) "\n")
                          ((eq? (%ht-name x) (lit img)) (%ht-attr-or x "alt" ""))
                          ((%ht-in? (%ht-flags x) %ht-dropped) "")
+                         ((%ht-hidden? x) "")
                          (#t (self x))))
                (%ht-kids nd)))))
 ; --- fields ----------------------------------------------------------------
@@ -670,7 +697,28 @@
             ((fn (_ x)
                (match
                  ((str? x) (%ht-text-onto (collapsed! x) out))
-                 (#t ((fn (_ name)
+                 ((null? (obj-ref %ht-css 1)) (%ht-inline-onto self x sp out))
+                 ((%ht-hidden? x) out)
+                 ((%ht-restyled? x)
+                   ((fn (_ inner) (match ((null? inner) out) (#t (pair (list (lit styled) (%ht-cell x) inner) out))))
+                    (%reverse (%ht-under x (fn (_) (self (list x) sp ()))))))
+                 (#t (%ht-under x (fn (_) (%ht-inline-onto self x sp out))))))
+             (first kids)))))))
+; Whether the element X is drawn in a style its inlines do not give it:
+; its own, other than the one it is read in with what a strong or an emph
+; adds to that.
+(def %ht-restyled?
+  (fn (_ x)
+    (def c (%ht-cell x))
+    (def cur (obj-ref %ht-css 2))
+    (match ((int= c cur) #f)
+           (#t (not (int= c (int| cur (int| (match ((%ht-in? (%ht-flags x) %ht-strongs) 1) (#t 0))
+                                             (match ((%ht-in? (%ht-flags x) %ht-emphs) 4) (#t 0))))))))))
+; The element X's inlines onto OUT, as the walk above reads them.
+(def %ht-inline-onto
+  (fn (_ self x sp out)
+    (def collapsed! (fn (_ s) ((fn (_ r) (%set-first! sp (rest r)) (first r)) (%ht-collapse s (first sp)))))
+    ((fn (_ name)
                         (match
                           ((%ht-in? (%ht-flags x) %ht-dropped) out)
                           ((eq? name (lit br)) (do (%set-first! sp #t) (pair (list (lit hardbreak)) (%ht-trim-end out))))
@@ -690,10 +738,9 @@
                             ((fn (_ t) (match ((str=? t "") out) (#t (pair (list (lit code) t) out))))
                              (collapsed! (%ht-text x))))
                           (#t (self (%ht-kids x) sp out))))
-                      (%ht-name x)))))
-             (first kids)))))))
+     (%ht-name x))))
 ; KIDS as a block's inlines, in order: collapsed, none at either end.
-(def %ht-phrase (fn (_ kids) (%reverse (%ht-trim-end (%ht-inlines kids (pair #t ()) ())))))
+(def %ht-phrase (fn (_ kids) (%ht-styled (obj-ref %ht-css 2) (%reverse (%ht-trim-end (%ht-inlines kids (pair #t ()) ()))))))
 
 ; --- blocks ----------------------------------------------------------------
 (def %ht-level
@@ -742,7 +789,8 @@
       ((fn (go kids acc)
          (match
            ((null? kids) (%reverse acc))
-           ((%ht-named? (first kids) (lit li)) (go (rest kids) (pair (flow (%ht-kids (first kids))) acc)))
+           ((%ht-hidden? (first kids)) (go (rest kids) acc))
+           ((%ht-named? (first kids) (lit li)) (go (rest kids) (pair (%ht-under (first kids) (fn (_) (flow (%ht-kids (first kids))))) acc)))
            (#t (go (rest kids)
                    ((fn (_ bs)
                       (match ((null? bs) acc)
@@ -822,7 +870,9 @@
         (match
           ((str? x) (set! phrase (pair x phrase)))
           ((not (%ht-in? (%ht-flags x) %ht-blocks)) (set! phrase (pair x phrase)))
-          (#t ((fn (_ name)
+          ((%ht-hidden? x) (flush!))
+          (#t (do (flush!) (%ht-under x (fn (_)
+               ((fn (_ name)
                  (match
                    ((%ht-in? (%ht-flags x) %ht-dropped) (flush!))
                    ((%ht-in? (%ht-flags x) %ht-headings)
@@ -839,7 +889,7 @@
                      ((fn (_ inl) (flush!) (unless (null? inl) (set! out (pair (list (lit paragraph) (list (list (lit strong) inl))) out))))
                       (%ht-phrase (%ht-kids x))))
                    (#t (blocks! (self (%ht-kids x))))))
-               (%ht-name x)))))
+               (%ht-name x))))))))
       kids)
     (flush!)
     (%reverse out)))
@@ -857,7 +907,8 @@
        (set! made (int+ made 1))
        (match ((int= (int& made 1023) 0) (heap-collect)) (#t ()))
        (match ((obj-same? nd root) (dom-node (lit document) "#document" () kids))
-              (#t (dom-node (lit element) ((fn (_ n) (match ((str? n) n) (#t (%ht-sym->str n)))) (%ht-name nd)) (obj-ref nd 2) kids))))
+              (#t ((fn (_ d) (obj-set! nd 9 d) d)
+                   (dom-node (lit element) ((fn (_ n) (match ((str? n) n) (#t (%ht-sym->str n)))) (%ht-name nd)) (obj-ref nd 2) kids)))))
      root)))
 
 ; --- the title -------------------------------------------------------------
@@ -909,4 +960,18 @@
         (example "(Html title \"<p>no title\")" ""))
       (%ht-reading text %ht-title))))
 
-(provide x/codec/html Html)
+; TEXT's (TREE . BLOCKS): its tree, and its blocks as (Html parse) reads
+; them but in the styles (STYLE-OF TREE) answers, a function from an
+; element to its terminal style, 0 for none, or hidden for one not drawn.
+(def html-styled
+  (fn (_ text style-of)
+    (%ht-reading text
+      (fn (_ s)
+        (def root (%ht-tree s))
+        (def tree (%ht-dom root))
+        (obj-set! %ht-css 1 (style-of tree))
+        (obj-set! %ht-css 2 0)
+        ((fn (_ blocks) (obj-set! %ht-css 1 ()) (pair tree blocks))
+         (%ht-flow (%ht-kids root)))))))
+
+(provide x/codec/html Html html-styled)

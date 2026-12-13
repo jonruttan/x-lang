@@ -114,7 +114,7 @@ NODE), or nil.  What the Markdown and HTML readers answer is sound.
   (list (Document blocks) (Document inlines)))
 ```
 ---
-    ((('heading 'level 'inlines) ('paragraph 'inlines) ('code-block 'text 'text) ('block-quote 'blocks) ('list 'flag 'start 'flag 'items) ('thematic-break) ('html-block 'text) ('table 'flag 'aligns 'rows)) (('emph 'inlines) ('strong 'inlines) ('code 'text) ('softbreak) ('hardbreak) ('link 'text 'title 'inlines) ('image 'text 'title 'inlines) ('html-inline 'text) ('field 'symbol 'title 'title 'flag 'options 'form)))
+    ((('heading 'level 'inlines) ('paragraph 'inlines) ('code-block 'text 'text) ('block-quote 'blocks) ('list 'flag 'start 'flag 'items) ('thematic-break) ('html-block 'text) ('table 'flag 'aligns 'rows)) (('emph 'inlines) ('strong 'inlines) ('code 'text) ('softbreak) ('hardbreak) ('link 'text 'title 'inlines) ('image 'text 'title 'inlines) ('html-inline 'text) ('field 'symbol 'title 'title 'flag 'options 'form) ('styled 'style 'inlines)))
 
 ## formats
 
