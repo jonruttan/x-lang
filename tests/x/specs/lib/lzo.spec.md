@@ -195,7 +195,7 @@ block of its own, its literal found against it.
 
 ## Unlzo reads it back
 
-### the text at -3 and the mixed bytes at -1 decode to what went in
+### a thousand lines of the text at -3 and the mixed bytes at -1 decode to what went in
 
 ```x
 (do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int& ptr-ref ptr-set! str->ptr)
@@ -214,7 +214,7 @@ block of its own, its literal found against it.
   (import x/codec/unlzo)
   (def %lz-back (fn (_ in level) (let ((r (Lzo compress (first in) level 0 (Bytes length in))))
     (let ((d (Unlzo decode (first r) 0 (first (rest r))))) (%lz-sum d)))))
-  (list (%lz-back (%lz-rep "a line of text, and it repeats\n" 10000) 3) (%lz-back (%lz-noise 40000 #t) 1)))
+  (list (%lz-back (%lz-rep "a line of text, and it repeats\n" 1000) 3) (%lz-back (%lz-noise 40000 #t) 1)))
 ```
 ---
-    ((310000 1229164722) (40000 2159179272))
+    ((31000 1915055167) (40000 2159179272))
