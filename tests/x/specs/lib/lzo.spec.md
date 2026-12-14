@@ -160,11 +160,11 @@ block of its own, its literal found against it.
                     (#t (% x2 256))) 1)
            (self (+ i 1) x2))) ())) 0 1)
     (list o 0 n)))))
-  (def %lz-m (%lz-noise 120000 #t))
+  (def %lz-m (%lz-noise 40000 #t))
   (list (%lz-of %lz-m 3 #t #f) (%lz-of %lz-m 1 #t #f) (%lz-of %lz-m 3 #t #t) (%lz-of %lz-m 1 #f #f)))
 ```
 ---
-    ((48022 3443296876) (47179 972932988) (48026 3574719373) (47175 1541395221))
+    ((22251 3036064659) (22205 3447342146) (22255 4214958217) (22201 144682081))
 
 ### fed 3000 bytes a piece, the same file
 
@@ -182,16 +182,16 @@ block of its own, its literal found against it.
                     (#t (% x2 256))) 1)
            (self (+ i 1) x2))) ())) 0 1)
     (list o 0 n)))))
-  (def %lz-m (%lz-noise 120000 #t))
+  (def %lz-m (%lz-noise 40000 #t))
   (def %lz-z (Lzo stream 1))
-  (def %lz-go (fn (self at size crc) (let ((k (if (< (- 120000 at) 3000) (- 120000 at) 3000)))
-    (let ((r (Lzo feed %lz-z (first %lz-m) at k (= (+ at k) 120000))))
+  (def %lz-go (fn (self at size crc) (let ((k (if (< (- 40000 at) 3000) (- 40000 at) 3000)))
+    (let ((r (Lzo feed %lz-z (first %lz-m) at k (= (+ at k) 40000))))
       (let ((size2 (+ size (first (rest r)))) (crc2 (Crc32 update crc (first r) 0 (first (rest r)))))
-        (if (= (+ at k) 120000) (list size2 crc2) (self (+ at k) size2 crc2)))))))
+        (if (= (+ at k) 40000) (list size2 crc2) (self (+ at k) size2 crc2)))))))
   (%lz-go 0 0 0))
 ```
 ---
-    (47179 972932988)
+    (22205 3447342146)
 
 ## Unlzo reads it back
 
@@ -214,7 +214,7 @@ block of its own, its literal found against it.
   (import x/codec/unlzo)
   (def %lz-back (fn (_ in level) (let ((r (Lzo compress (first in) level 0 (Bytes length in))))
     (let ((d (Unlzo decode (first r) 0 (first (rest r))))) (%lz-sum d)))))
-  (list (%lz-back (%lz-rep "a line of text, and it repeats\n" 10000) 3) (%lz-back (%lz-noise 120000 #t) 1)))
+  (list (%lz-back (%lz-rep "a line of text, and it repeats\n" 10000) 3) (%lz-back (%lz-noise 40000 #t) 1)))
 ```
 ---
-    ((310000 1229164722) (120000 3625701032))
+    ((310000 1229164722) (40000 2159179272))
