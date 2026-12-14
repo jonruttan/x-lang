@@ -1,5 +1,6 @@
 # Lzo: .lzo compression in pure x-lang
 # @weight 3
+# @timeout-scale 4
 
 The compressor is checked against busybox 1.36.1's lzop, run in alpine
 3.20 on the same bytes: a file of ours is right when it is the file busybox
