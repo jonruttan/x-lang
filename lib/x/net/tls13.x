@@ -21,7 +21,9 @@
 ; server waits that long for a request where it may not for a handshake.
 ; Signatures are ECDSA over P-256 and P-384 and RSA (PSS on the
 ; CertificateVerify, PKCS#1 v1.5 on certificates).  ('insecure) skips the
-; check, for a self-signed development endpoint.
+; check, for a self-signed development endpoint; (roots . ROOTS) names the
+; roots the chain may end at, in place of Mozilla's, for a certificate
+; authority of one's own.
 ;
 ; accept is the server's side over descriptors already open: the client's
 ; hello taken when it offers TLS 1.3, ChaCha20-Poly1305 and an X25519
@@ -528,9 +530,10 @@
                 (Bytes of-list (list 0)) th)))
 
 ; The server's certificate and its CertificateVerify, checked: raises a
-; label 'io naming what failed.
+; label 'io naming what failed.  ROOTS is what the chain may end at, as
+; X509 verify-chain takes it.
 (def %authenticate!
-  (fn (_ s)
+  (fn (_ s roots)
     (def host (%get s %host))
     (when (null? host) (%fail "no host name to check the certificate against" ()))
     (def certs (%get s %certs))
@@ -552,7 +555,7 @@
       (%fail "the server's CertificateVerify signature does not hold" ()))
     (guard (e (%fail (e msg) ()))
       ; the leaf as parsed above, not read a second time
-      (X509 verify-chain (pair leaf (rest certs)) host (Sys now) (fn (_ name) (Roots find name))))))
+      (X509 verify-chain (pair leaf (rest certs)) host (Sys now) roots))))
 
 ; --- the server's side ----------------------------------------------------
 
@@ -739,6 +742,8 @@
 
 ; A session reading IN and writing OUT -- DIALLED? when it owns them -- through
 ; the handshake and, unless OPTS ask ('insecure), the server's authentication
+; -- against the roots OPTS give, or Mozilla's when they give none.  A roots
+; option that is present and empty trusts nothing.
 (def %session
   (fn (_ in out dialled?)
     (def s (Vector make %slots ()))
@@ -759,7 +764,9 @@
     (def s (%session in out dialled?))
     (%set! s %host (let ((e (Assoc entry (lit host) o))) (if (null? e) () (rest e))))
     (%handshake! s (first keys) (rest keys))
-    (when (null? (Assoc entry (lit insecure) o)) (%authenticate! s))
+    (when (null? (Assoc entry (lit insecure) o))
+      (%authenticate! s (let ((e (Assoc entry (lit roots) o)))
+                          (if (null? e) (fn (_ name) (Roots find name)) (rest e)))))
     s))
 
 ; Application data recv-run would hand out without reading the descriptor:
@@ -787,10 +794,11 @@
        (list (X25519 jit!) (Sha256 jit!) (ChaCha20 jit!) (Poly1305 jit!) (Sha512 jit!) (Base64 jit!) (mont-jit-ready!))))
     (method connect (self (param quad STRING "Dotted-quad IPv4 address (resolve names via (Socket resolve))")
                           (param port INTEGER "Port, usually 443")
-                          . (param opts ALIST "Options: (host . NAME), the server's name, sent (SNI) and checked against its certificate; ('insecure) to skip the check"))
-      (doc "Open a TLS 1.3 session: TCP connect, the handshake (X25519, ChaCha20-Poly1305) with the server's Finished checked, then the server authenticated -- its CertificateVerify signature and its chain to one of Mozilla's roots for NAME. ('insecure) skips the authentication, for a self-signed development endpoint. A server that asks for a client certificate is declined: it is sent a Certificate message holding none (RFC 8446 4.4.2), and decides for itself whether to go on. A failure raises a label 'io naming it; the connection is closed."
+                          . (param opts ALIST "Options: (host . NAME), the server's name, sent (SNI) and checked against its certificate; (roots . ROOTS), the roots the server's chain may end at in place of Mozilla's, as (X509 verify-chain) takes them: a list of parsed certificates, or a function from a name's DER bytes to the roots with that subject; ('insecure) to skip the check"))
+      (doc "Open a TLS 1.3 session: TCP connect, the handshake (X25519, ChaCha20-Poly1305) with the server's Finished checked, then the server authenticated -- its CertificateVerify signature and its chain to one of Mozilla's roots for NAME, or to one of ROOTS when (roots . ROOTS) is given: a certificate authority of one's own. The name and the dates are checked either way. ('insecure) skips the authentication, for a self-signed development endpoint. A server that asks for a client certificate is declined: it is sent a Certificate message holding none (RFC 8446 4.4.2), and decides for itself whether to go on. A failure raises a label 'io naming it; the connection is closed."
         (returns OBJECT "The session")
-        (sample "(Tls13 connect \"140.82.114.3\" 443 (list (pair 'host \"github.com\")))" "a verified session"))
+        (sample "(Tls13 connect \"140.82.114.3\" 443 (list (pair 'host \"github.com\")))" "a verified session")
+        (sample "(Tls13 connect \"10.0.0.5\" 5432 (list (pair 'host \"db.internal\") (pair 'roots (List map (fn (_ der) (X509 parse der)) (X509 from-pem (File read-all \"ca.pem\"))))))" "a session with a server whose chain ends at a root in ca.pem"))
       ; everything slow happens before the server is dialled
       (def keys (%prepare))
       (def fd (Socket tcp-connect quad port))
@@ -798,8 +806,8 @@
         (%start fd fd #t (if (null? opts) () (first opts)) keys)))
     (method over (self (param in INTEGER "Descriptor the server's bytes are read from: a socket, or a pipe from a program")
                        (param out INTEGER "Descriptor the client's bytes are written to: the same socket, or a pipe to the program")
-                       . (param opts ALIST "As for (Tls13 connect): (host . NAME) and ('insecure)"))
-      (doc "Open a TLS 1.3 session over a pair of descriptors already open -- read() from IN, write() to OUT -- as connect does over the socket it dials: the handshake, then the server authenticated unless ('insecure). The descriptors stay the caller's: close sends close_notify and leaves them open. A failure raises a label 'io naming it."
+                       . (param opts ALIST "As for (Tls13 connect): (host . NAME), (roots . ROOTS) and ('insecure)"))
+      (doc "Open a TLS 1.3 session over a pair of descriptors already open -- read() from IN, write() to OUT -- as connect does over the socket it dials: the handshake, then the server authenticated unless ('insecure), against Mozilla's roots or those (roots . ROOTS) gives. The descriptors stay the caller's: close sends close_notify and leaves them open. A failure raises a label 'io naming it."
         (returns OBJECT "The session")
         (sample "(Tls13 over 0 1 (list 'insecure))" "a session over stdin and stdout"))
       (%start in out #f (if (null? opts) () (first opts)) (%prepare)))
