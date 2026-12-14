@@ -1,4 +1,4 @@
-; lzo.x -- Lzo: .lzo compression in pure x-lang.
+; lzo.x -- Lzo: .lzo compression.
 ;
 ; Writes the lzop format as busybox's lzop does (archival/lzop.c, and
 ; lzo1x_1_compress and lzo1x_1_15_compress of archival/libarchive/
@@ -19,9 +19,11 @@
 (module x/codec/lzo)
 
 (import x/type/vector)
+(import x/type/list)
+(import x/tool/compiled)
 (import x/codec/bytes)
 (import x/codec/inflate Inflate)
-(import x/core/doors int& int+ int- int< int<< int= int>> int| mem-cmp mem-copy obj-ref obj-set! ptr->int int->ptr ptr-ref ptr-set! str->ptr str-byte-len str-make type-of)
+(import x/core/doors int% int& int* int+ int- int/ int< int<< int= int>> int| mem-cmp mem-copy obj-ref obj-set! ptr->int int->ptr ptr-ref ptr-ref-word ptr-set! ptr-set-word! str->ptr str-byte-len str-make type-of)
 
 (def %xor (prim-ref (lit int) (lit ^)))
 (def %int-type (type-of 0))
@@ -33,14 +35,14 @@
 ; --- the dictionary -------------------------------------------------------------
 ;
 ; A slot for each hash of four bytes, holding where they were last seen,
-; one past it, 0 for never: 4 bytes a slot, a block's positions being
-; under 2^18.  It lasts the whole stream, as busybox's lasts the file: a
+; one past it, 0 for never: a word a slot, as the compiled loop reads them.
+; It lasts the whole stream, as busybox's lasts the file: a
 ; slot a block left points into the next block's bytes, which the match
 ; it offers is then checked against.
 
-(def %dict-new (fn (_ bits) (first (Bytes zeros (int<< 1 (int+ bits 2))))))
-(def %dref (fn (_ d i) (ptr-ref d (int<< i 2) 4)))
-(def %dset! (fn (_ d i v) (ptr-set! d (int<< i 2) v 4)))
+(def %dict-new (fn (_ bits) (first (Bytes zeros (int* (int<< 1 bits) %word-size)))))
+(def %dref (fn (_ d i) (ptr-ref-word d (int* i %word-size))))
+(def %dset! (fn (_ d i v) (ptr-set-word! d (int* i %word-size) v)))
 
 ; The hash of the four bytes at ip, D_INDEX1, and the second slot it
 ; tries, D_INDEX2.
@@ -142,7 +144,7 @@
 ; do_compress: the block's matches and the runs between them, from ip 4 to
 ; ip-end.  Answers (OP . II): the output's length and where the literals
 ; still to write start.
-(def %lzo-steps
+(def %lzo-steps-x
   (fn (_ i n o d mask)
     (def ip-end (int- n 13))
     ((fn (self ip ii op c)
@@ -177,9 +179,9 @@
 ; One block: n bytes of s from start, compressed into o: answers the
 ; length.  o holds n + n/16 + 67 bytes, the most a block can grow to.
 (def %block!
-  (fn (_ s start n o d mask)
+  (fn (_ s start n o d mask steps)
     (def i (%at (str->ptr s) start))
-    (def r (if (int< n 14) (pair 0 0) (%lzo-steps i n o d mask)))
+    (def r (if (int< n 14) (pair 0 0) (steps i n o d mask)))
     (def op (first r))
     (def t (int- n (rest r)))
     (def op2
@@ -194,6 +196,105 @@
     (int+ op2 3)))
 
 (def %room (fn (_ n) (int+ n (int+ (int>> n 4) 67))))
+
+; --- The compiled engine (JIT), adopted only when it proves out -------------------
+;
+; x/codec/lzo-jit compiles %lzo-steps-x: a block's matches found and its
+; opcodes written, one compiled loop.  As Deflate's engine is, it is an
+; entry of Compiled's made on demand, built for a block of %jit-threshold
+; bytes or more or on (Lzo jit!), and adopted only after the blocks it
+; writes for the check inputs below are byte for byte this file's.
+
+; The check inputs.  0: a repeat of three bytes, one match whose length
+; takes bytes of its own.  1: varied text, short matches near and far.
+; 2: bytes from a generator, literal runs of every opcode.  3: 200 such
+; bytes three times with 3000 and 17000 zeros between, so the second copy
+; is found 3200 back and the third 17200 back, past 16KB.
+(def %check-input
+  (fn (_ which n)
+    (def r (first (Bytes zeros n)))
+    (def p (str->ptr r))
+    ((fn (self i s)
+       (if (int< i n)
+         (do (def s2 (int% (int+ (int* s 75) 74) 65537))
+             (ptr-set! p i
+               (match
+                 ((int= which 0) (int+ 97 (int% i 3)))
+                 ((int= which 1) (int+ 97 (int% (int+ (int* i i) (int/ i 7)) 23)))
+                 ((int= which 2) (int& s2 255))
+                 ((int< i 200) (int& s2 255))
+                 ((if (int< 3199 i) (int< i 3400) #f) (%ib p (int- i 3200)))
+                 ((int< 20399 i) (%ib p (int- i 20400)))
+                 (#t 0))
+               1)
+             (self (int+ i 1) s2))
+         ()))
+     0 1)
+    r))
+
+; Does a steps function write the blocks %lzo-steps-x writes, on every
+; check input, with each dictionary size?  The inputs go through one
+; dictionary in turn, as a file's blocks do, and the dictionaries are
+; compared too: what a block leaves in one steers the next.
+(def %agrees?
+  (fn (_ steps)
+    (List all?
+      (fn (_ bits)
+        (def mask (int- (int<< 1 bits) 1))
+        (def da (%dict-new bits))
+        (def db (%dict-new bits))
+        (List all?
+          (fn (_ c)
+            (def n (rest c))
+            (def r (%check-input (first c) n))
+            (def want (str-make (%room n)))
+            (def got (str-make (%room n)))
+            (def a (%block! r 0 n (str->ptr want) (str->ptr da) mask %lzo-steps-x))
+            (def b (%block! r 0 n (str->ptr got) (str->ptr db) mask steps))
+            (if (int= a b)
+              (if (int= 0 (mem-cmp (str->ptr want) (str->ptr got) a))
+                (int= 0 (mem-cmp (str->ptr da) (str->ptr db) (str-byte-len da)))
+                #f)
+              #f))
+          (list (pair 0 30) (pair 0 1200) (pair 1 3000) (pair 2 600) (pair 3 20600))))
+      (list 14 15))))
+
+; THE BAR, measured 2026-12-14 on arm64: the pure-x loop takes 97ms for
+; 4KB of bytes that do not match and 623ms for 16KB; the engine's build and
+; its proof take 365ms once, and the engine 0.75ms for the same 16KB.  So
+; by 16KB the build has repaid itself, and below the bar the pure-x loop
+; serves.
+(def %jit-threshold 16384)
+(def %entry ())
+
+(def %jit-try!
+  (fn (_)
+    (if (null? %entry)
+      (set! %entry
+        (Compiled make-on-demand (lit lzo) %lzo-steps-x
+          (fn (_)
+            (import x/codec/lzo-jit)
+            ((prim-ref (lit lzo) (lit jit-make)) %agrees?))
+          (fn (_ v) ())))
+      ())
+    ((fn (_ entry)
+       (if (eq? (entry state) (lit interpreted)) (entry compile!) ())
+       (eq? (entry state) (lit compiled)))
+     %entry)))
+
+; The steps function for a block of n bytes: the engine's when it is built,
+; or when n is past the bar and a build succeeds; else this file's.
+(def %steps-for
+  (fn (_ n)
+    (if (if (int< n %jit-threshold) #f
+          ((fn (_ entry) (if (null? entry) #t (eq? (entry state) (lit interpreted)))) %entry))
+      (%jit-try!)
+      ())
+    ((fn (_ entry)
+       (if (if (null? entry) #f (eq? (entry state) (lit compiled)))
+         (entry compiled)
+         %lzo-steps-x))
+     %entry)))
 
 ; --- the stream -----------------------------------------------------------------
 ;
@@ -264,7 +365,7 @@
   (fn (_ z w n)
     (def b (obj-ref z %BUF))
     (def o (str-make (%room n)))
-    (def k (%block! b 0 n (str->ptr o) (str->ptr (obj-ref z %DICT)) (obj-ref z %MASK)))
+    (def k (%block! b 0 n (str->ptr o) (str->ptr (obj-ref z %DICT)) (obj-ref z %MASK) (%steps-for n)))
     (def packed (int< k n))
     (Bytes put-u32 w n)
     (Bytes put-u32 w (if packed k n))
@@ -331,6 +432,11 @@
         (returns LIST "(OUT N): a region and how many of its bytes the stream gained")
         (example "(let ((z (Lzo stream 3))) (Lzo feed z \"hel\" 0 3 #f) (first (rest (Lzo feed z \"lo\" 0 2 #t))))" "21"))
       (%feed z s start n final))
+    (method jit! (self)
+      (doc "Build and adopt the compiled block compressor (JIT; ARM64, x86-64 and 32-bit ARM backends) now, if it writes the check blocks exactly as the pure-x loop does. Idempotent. Answers #t when the engine is active, #f when unavailable -- the pure-x compressor carries on, with the same bytes."
+        (returns BOOL "#t when the compiled engine is active")
+        (sample "(Lzo jit!)" "#t once the compiled engine has proved itself on this host, #f where none can be built; the output is the same either way"))
+      (%jit-try!))
     (method block (self (param s STRING "Bytes to compress")
                         (param start INTEGER "Where they start in s")
                         (param n INTEGER "How many bytes")
@@ -340,8 +446,8 @@
         (example "(do (import x/codec/bytes) (Bytes hex (let ((r (Lzo block \"abcd\" 0 4 3))) (list (first r) 0 (first (rest r))))))" "\"1561626364110000\""))
       (def z (%stream-new level #t #f))
       (def o (str-make (%room n)))
-      (list o (%block! s start n (str->ptr o) (str->ptr (obj-ref z %DICT)) (obj-ref z %MASK))))))
+      (list o (%block! s start n (str->ptr o) (str->ptr (obj-ref z %DICT)) (obj-ref z %MASK) (%steps-for n))))))
 
 (doc (provide x/codec/lzo Lzo)
   (example "(do (import x/codec/bytes) (Bytes hex (Bytes sub (let ((r (Lzo compress \"hello\" 3))) (list (first r) 0 (first (rest r)))) 0 9)))" "\"894c5a4f000d0a1a0a\"")
-  "lzop compression in pure x-lang, busybox's lzop: (Lzo compress s level) answers (OUT N); stream and feed write one a piece at a time, and block writes one LZO1X block.")
+  "lzop compression, busybox's lzop: (Lzo compress s level) answers (OUT N); stream and feed write one a piece at a time, and block writes one LZO1X block. A block of 16KB or more goes through a compiled engine where the host has one (jit!), with the same bytes.")
