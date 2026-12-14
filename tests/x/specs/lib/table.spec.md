@@ -746,6 +746,31 @@ word.
 ---
     (("1" "4") ("x" () "y" "x" () "z") ("b" () () "b" "a" "c"))
 
+### join answers the same once the kernels are compiled
+
+```x
+(import x/num/float/literal)
+(import x/data/table) (import x/num/tensor)
+(let ((a (Table from (list (list 'k (list 2.0 1.0 () 2.0 5.0)) (list 'c (list "x" "y" "x" "z" "y"))
+                           (list 'v (list 1.0 2.0 3.0 4.0 5.0)))))
+      (b (Table from (list (list 'k (list 2.0 7.0 () 1.0 2.0)) (list 'c (list "x" "q" "x" "y" "z"))
+                           (list 'w (list "p" "q" "r" "s" "t")))))
+      (c (Table from '((k (3.0 1.0 3.0)) (v (1.0 2.0 3.0)))))
+      (d (Table from '((k (3.0 3.0 4.0)) (w (5.0 6.0 7.0)))))
+      (none (Table from '((k (9.0 8.0)) (w (5.0 6.0))))))
+  (let ((run (fn (_)
+               (List map (fn (_ t) (t write 'json))
+                 (list (c join d 'k) (c join d 'k 'left) (c join d 'k 'full) (c join none 'k) (c join none 'k 'full)
+                       (a join (b select '(k w)) 'k 'full) ((a select '(c v)) join (b select '(c w)) 'c 'left)
+                       (a join b '(k c)) (a join b '(k c) 'full))))))
+    (let ((before (run)))
+      (Tensor jit!)
+      (let ((after (run)))
+        (list (equal? before after) (List ref 2 after) (List ref 8 after))))))
+```
+---
+    (#t "[[\"k\",[3.0,3.0,1.0,3.0,3.0,4.0]],[\"v\",[1.0,1.0,2.0,3.0,3.0,null]],[\"w\",[5.0,6.0,null,5.0,6.0,7.0]]]" "[[\"k\",[2.0,1.0,null,2.0,5.0,7.0,null]],[\"c\",[\"x\",\"y\",\"x\",\"z\",\"y\",\"q\",\"x\"]],[\"v\",[1.0,2.0,3.0,4.0,5.0,null,null]],[\"w\",[\"p\",\"s\",null,\"t\",null,\"q\",\"r\"]]]")
+
 ### a list of names matches by every one of them
 
 ```x
