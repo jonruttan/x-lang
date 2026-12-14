@@ -5,6 +5,140 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+## [0.70.0] - 2026-12-14
+
+**Dns asks name servers for a name's records.** ([#1608]) The new
+x/net/dns reads resolv.conf, asks its servers over UDP, and over TCP
+when the answer is truncated, and parses a, aaaa, ns, cname, ptr, mx,
+txt, srv and soa records. `(Dns lookup)` answers the records of one
+type, `(Dns mx)` the mail exchangers by preference, and `(Dns ask)` the
+whole answer; a reply from another address or with another ID is
+dropped.
+
+**Html tree answers a page's element tree.** ([#1591]) The new
+x/codec/dom Dom class reads and searches it: name, attributes,
+children, parent and text, by id, by tag and by class, and an outline a
+line a node. The head and a script's and style's text are kept in the
+tree.
+
+**Css reads a page's style sheets and works out each element's
+style.** ([#1604]) The new x/codec/css cascades the browser's sheet, a
+page's sheets and style="" onto Html tree's elements, with CSS's
+selectors, importance, specificity, inheritance, custom properties and
+var(). `(Css page)` lays a page out with its styles: hidden elements
+are dropped, and text in another weight, slant, decoration or colour is
+a new styled inline that the terminal page draws.
+
+**Layout lays a document out on any surface.** ([#1606]) The new
+x/codec/layout places a document's text runs, rules and pictures in a
+surface's own units, a terminal's cells or a window's pixels, and
+answers each link's places. x/tui/cells draws a layout on a terminal
+screen.
+
+**`Zstd decode` decompresses Zstandard frames.** ([#1597])
+`x/codec/zstd` reads a byte region, a start and a length, and answers
+`(OUT N USED)` as `Snappy decode` does: frames one after another,
+skippable frames passed over, every block, literals and sequence-table
+mode of RFC 8878, the content size and the XXH64 content checksum
+checked when a frame has them. A frame that needs a dictionary, and a
+malformed one, raises a label `'value` naming the fault.
+
+**`Lzo` writes .lzo.** ([#1605]) Byte for byte as busybox's `lzop`
+writes it. `(Lzo compress s level)` answers `(OUT N)`: level 1 is
+LZO1X-1(15), 2 to 6 LZO1X-1, as `lzop -1` to `-6`; `stream` and `feed`
+write a file a piece at a time, `(Lzo stream level #f)` without
+checksums as `lzop -F`, `(Lzo stream level #t #t)` with each compressed
+block's checksum as `lzop -C`; `(Lzo block s start n level)` writes one
+LZO1X block. `Unlzo` reads what it writes.
+
+**`Sdl size` and `Web size` answer the window's width and height.**
+([#1593]) Sdl's is the window's size in points; Web's is the tab's in
+the page's pixels, sent by the page when it connects and again as the
+tab is resized or turned, and nil until a page has connected. A program
+lays its picture out to the window's shape with them, a phone's tab
+held upright as well as a wide window.
+
+**A picture keeps its destination and title through a PDF, and
+`PdfText` reads a hard break.** ([#1596], [#1589]) `PdfWrite` writes an
+image's destination and title as `/Src` and `/Title` beside its `/Alt`,
+and `PdfText` reads them back, so a picture comes back as
+`(image SRC TITLE ALT)` where it was `(image "" () ALT)`. The keys are
+`PdfWrite`'s own, PDF naming none for them; a picture from another
+producer reads as before. In a PDF that sets its paragraphs apart, a
+line that ends where the next line's first word would have fitted is a
+`(hardbreak)` in its paragraph; it was read as the end of the
+paragraph, so a paragraph with a hard break came back as two. A PDF
+with no space between paragraphs is read as before.
+
+**A transformer's GPU steps are worked out the way the device runs them
+fastest.** ([#1592], [#1595], [#1603], [#1607]) A layer's thread takes
+four columns or eight, side by side or spread; the score step is worked
+out a row to a team, a row to a thread, four rows to a thread, or as a
+layer of a turned copy of the items. Each way is timed on the device
+when generate's work is made, once a process for each extent of weight,
+and the fastest is kept. GPT-2 small on a Raspberry Pi 4, a position
+generating 8 / 16 from 8: V3D 1003 / 1311 -> 362 / 666 ms, and about
+300 ms with the score as a layer; lavapipe 790 / 1035 -> 324 / 573 ms.
+Metal keeps four columns and the team, unchanged.
+
+**A draw from the scores costs less on the GPU, and
+`LanguageModel generate` with a Random draws there.** ([#1594],
+[#1598]) On a host with a GPU every pick was the greatest, whatever the
+Random, the temperature and max. `Transformer variate` and
+`LanguageModel generate` with a max found their floor by a pass over
+the scores for each of the max; they read the scores once. GPT-2 small
+on an M-series GPU, a position of generate 32 from 8 drawn from the 40
+greatest: 15.5-17.4 -> 7.0-8.1 ms. The same source draws the same ids.
+
+**A run of a GPU pass on Metal finds its calls once.** ([#1602]) The
+functions and selectors a run sends were looked up by name on every
+run; a pass now finds them when it is recorded. A run of a one-step
+pass on an M-series GPU: 1.18-1.32 -> 0.35-0.38 ms. GPT-2 small, a
+position of generate 32 from 8: 6.4-7.5 -> 5.5-6.4 ms.
+
+**A method's `field` and `set-field!` cost less, and a send to a method
+that uses neither builds neither.** ([#1601]) The accessors are
+injected only into a body that names them, read the field box without
+two helper calls, and a write no longer builds a closure for its `let`.
+Measured, CPU microseconds a call: a send to an empty method 5.0 to
+4.3; a field read on a 3-field instance 3.5 to 2.5, a write 11.7 to
+5.6; on a 12-field instance a late field's read 11.6 to 10.5 and write
+20.1 to 13.9. A field's cost still grows with its place in the
+instance's field list.
+
+**`Table join` allocates about a third less.** ([#1590], [#1600])
+Values with a text key are numbered in one hashed pass instead of a
+walk through their categories. Rows are paired into two lists of rows
+in one walk, and each side's rows are packed once for all of its
+columns.
+
+**A boot with `X_BUNDLE_DIR` set keeps its own state image.** ([#1599])
+Its image had the same name as the one a boot without it uses, with a
+different key, so switching between the two rewrote the image each
+time, 7-8 s a switch; the bundle directory is now in the image's name,
+as a prelude's path is.
+
+[#1589]: https://github.com/jonruttan/x-lang/pull/1589
+[#1590]: https://github.com/jonruttan/x-lang/pull/1590
+[#1591]: https://github.com/jonruttan/x-lang/pull/1591
+[#1592]: https://github.com/jonruttan/x-lang/pull/1592
+[#1593]: https://github.com/jonruttan/x-lang/pull/1593
+[#1594]: https://github.com/jonruttan/x-lang/pull/1594
+[#1595]: https://github.com/jonruttan/x-lang/pull/1595
+[#1596]: https://github.com/jonruttan/x-lang/pull/1596
+[#1597]: https://github.com/jonruttan/x-lang/pull/1597
+[#1598]: https://github.com/jonruttan/x-lang/pull/1598
+[#1599]: https://github.com/jonruttan/x-lang/pull/1599
+[#1600]: https://github.com/jonruttan/x-lang/pull/1600
+[#1601]: https://github.com/jonruttan/x-lang/pull/1601
+[#1602]: https://github.com/jonruttan/x-lang/pull/1602
+[#1603]: https://github.com/jonruttan/x-lang/pull/1603
+[#1604]: https://github.com/jonruttan/x-lang/pull/1604
+[#1605]: https://github.com/jonruttan/x-lang/pull/1605
+[#1606]: https://github.com/jonruttan/x-lang/pull/1606
+[#1607]: https://github.com/jonruttan/x-lang/pull/1607
+[#1608]: https://github.com/jonruttan/x-lang/pull/1608
+
 ## [0.69.0] - 2026-12-10
 
 **`Snappy encode` compresses bytes as a raw Snappy block, and the
