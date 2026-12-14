@@ -63,10 +63,11 @@ layout is not used, and only the default is run.
 
 ### each way of working out a score agrees with predicting from every id
 
-On the GPU a score is worked out a row to a team, a row to a thread, or
-four rows to a thread, whichever the device runs fastest. Each way is set
-in turn here, and the default, measured, last. The model's 11 items leave
-the last thread of four rows three. On a host with no GPU the way is not
+On the GPU a score is worked out a row to a team, a row to a thread,
+four rows to a thread, or as a layer, whichever the device runs fastest.
+Each way is set in turn here, and the default, measured, last. The
+model's 11 items leave the last thread of four rows three, and the last
+of a layer's fewer than its count. On a host with no GPU the way is not
 used, and only the default is run.
 
 ```x
@@ -85,7 +86,7 @@ used, and only the default is run.
         (let ((same (equal? (m generate (list 1 5) 3) want)))
           (m release)
           same))))
-  (def out (List all? agrees (if (Gpu available?) (list (lit score) (lit score-row) (lit score-rows) ()) (list ()))))
+  (def out (List all? agrees (if (Gpu available?) (list (lit score) (lit score-row) (lit score-rows) (lit score-layer) ()) (list ()))))
   (Transformer %score-way ())
   (File unlink (rest tmp))
   out)
