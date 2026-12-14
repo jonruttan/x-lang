@@ -42,8 +42,8 @@ jobs:
       # tree publishes nothing.  But a tag lands on a commit ci.yml has
       # ALREADY judged -- every push to main runs the full contract gates,
       # both spec suites, conformance, doctests and examples on both
-      # platforms, and lint and docs on one -- and re-running the same half
-      # hour here on the
+      # platforms, and lint, docs and man pages on one -- and re-running the
+      # same half hour here on the
       # same bytes bought nothing but a second chance to fail.  It took
       # that chance: the v0.11.0 tag died twice in this step, on a lint
       # width ci.yml had already pinned, and every retry cost forty
