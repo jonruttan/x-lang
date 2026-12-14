@@ -538,4 +538,5 @@
       (List sort-by first (Dns lookup name (lit mx) (if (null? opts) () (first opts)))))))
 
 (doc (provide x/net/dns Dns)
+  (example "(Assoc get 'rcode (Dns parse (Bytes of-hex \"123481830000000000000000\")))" "'nxdomain")
   "Dns: a stub resolver over UDP and TCP, as RFC 1035 has one, with RFC 7766's TCP and RFC 5452's checks on a reply.")
