@@ -346,15 +346,13 @@ jobs:
         run: make lint-x
 
   docs:
-    name: docs (${{ matrix.os }})
+    # One platform, as lint is: the doc tool is x-lang reading the
+    # library's source.
+    name: docs
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.tested != 'true' }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
       # x-lang is the language; the engine is a separate project, acquired
