@@ -456,8 +456,11 @@ remote. The URL in the pin is that repository's GitHub release for the tag;
 
 `.github/workflows/bundle-release.yml` is the release for a bundle to call:
 on a pushed `v*` tag it runs the suite on the x-lang the bundle declares,
-rolls, and publishes the three files as a GitHub release. Started by hand
-with a tag it rolls and publishes nothing.
+writes the same three files with `x -l bundle -- release TAG --repository
+OWNER/REPO` from a worktree of the tag, and publishes them as a GitHub
+release. The repository is the one the workflow runs in, and x-bundle runs
+at the ref its `x-bundle` input names, `main` by default. Started by hand
+with a tag it writes the files and publishes nothing.
 
 `.github/workflows/bundle-bump.yml` keeps a bundle on the latest release, for
 a bundle to call on a schedule. When `(requires-release ...)` names a
