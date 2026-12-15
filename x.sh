@@ -1643,16 +1643,20 @@ fi
 # one platform reinstall stales every installed bundle's image at once.
 # --no-image boots from source.  A pinned boot AMALGAM (--boot, or a
 # manifest's (boot ...)) is never imaged: it is another release's boot, and
-# the loader here is this tree's.  A project MANIFEST without one is: its
-# image lives beside the manifest, in the project's own .images/, like a
-# bundle's -- one file per dialect per install root would have two projects
-# taking turns overwriting each other's -- and the manifest is in the key,
-# because its (root ...) rows are armed INSIDE the prefix (pin_arm imports
-# x/tool/pin, which reads the manifest and import-path!s each root), so an
-# edited manifest is a different image.  The overlay's modules are not in
-# the key and need not be: they load after the loader, on import, from the
-# roots the image armed.
+# the loader here is this tree's.  A project MANIFEST without one boots from
+# the dialect's image, the one every unpinned boot uses, and is armed after
+# the loader (_pin_late): the source boot arms it after the entry, so the
+# entry's modules are loaded before any root either way, and a manifest
+# costs no image of its own.  With a prelude or bundles loaded beside the
+# dialect it is armed INSIDE the prefix as before, since those load after
+# it and may import from its roots; that image lives beside the manifest,
+# in the project's own .images/, with the manifest in its key.
 IMAGE=
+_pin_late=
+[ -z "$PIN_FILE" ] || [ -n "$BUNDLE_DIR$EXTRA_DIRS$prelude" ] || _pin_late=1
+img_pin_form() { [ -n "$_pin_late" ] || pin_form; }
+img_pin_arm() { [ -n "$_pin_late" ] || pin_arm; }
+img_pin_late() { [ -z "$_pin_late" ] || { pin_form; pin_arm; }; }
 img_root() { if [ -n "$INSTALL_ROOT" ]; then printf '%s' "$INSTALL_ROOT"; else pwd; fi; }
 img_loader() {
 	printf '(def %%IMG-PATH "%s")\n' "$IMAGE"
@@ -1697,7 +1701,7 @@ if [ -z "$no_image" ] && [ -z "$boot_file" ] && [ -z "$app_entry" ] && [ "$X_LIB
 		elif [ -n "$BUNDLE_DIR" ]; then
 			_idir="$BUNDLE_DIR/.images"
 			_ikeys="$BUNDLE_DIR $EXTRA_DIRS $BUNDLE_DEPS"
-		elif [ -n "$PIN_FILE" ]; then
+		elif [ -n "$PIN_FILE" ] && [ -z "$_pin_late" ]; then
 			# The project's own, beside its manifest; the manifest keys it
 			# (a file as a KEY-PATH is hashed as one).  PIN_FILE is
 			# absolute: the probe above resolved it with pwd.
@@ -1734,7 +1738,7 @@ if [ -z "$no_image" ] && [ -z "$boot_file" ] && [ -z "$app_entry" ] && [ "$X_LIB
 		trap 'exit 143' TERM
 		_ilib="$_itmp/$_iname.boot.x"
 		_iimg="$_idir/$_iname.boot.x.ximg"
-		if [ -n "$_itmp" ] && { root_form; param_forms; pin_form; lead_form; cat "$ENTRY"; pin_arm; bundle_form image; \
+		if [ -n "$_itmp" ] && { root_form; param_forms; img_pin_form; lead_form; cat "$ENTRY"; img_pin_arm; bundle_form image; \
 		     entry_import_forms; \
 		     [ -z "$BUNDLE_COMPILED" ] || printf '(import x/tool/fn-compile)\n((eval (lit compile-root!) (Module env (lit x/tool/fn-compile))) "%s")\n' "$BUNDLE_DIR/lib"; \
 		     prelude_form; } > "$_ilib" 2>/dev/null; then
@@ -1796,7 +1800,7 @@ if [ -z "$no_image" ] && [ -z "$boot_file" ] && [ -z "$app_entry" ] && [ "$X_LIB
 					else
 						_iwhat="the library or the engine"
 						[ -z "$BUNDLE_DIR$EXTRA_DIRS" ] || _iwhat="the library, the bundle or the engine"
-						[ -z "$PIN_FILE" ] || _iwhat="the library, the manifest or the engine"
+						[ -z "$PIN_FILE" ] || [ -n "$_pin_late" ] || _iwhat="the library, the manifest or the engine"
 						[ -z "$prelude" ] || _iwhat="${_iwhat% or the engine}, the prelude or the engine"
 						echo "x: no current state image for $_iname -- writing one to $_idir (once per change of $_iwhat)" >&2
 						X_BIN="$X_BIN" X_SH="$_ish" sh "$_ibuild" "$_ilib" "$_idir" $_ikeys > /dev/null 2>&1 || true
@@ -1839,7 +1843,7 @@ if [ -n "$IMAGE" ]; then
 		fi
 	fi
 	[ "$verbose" ] && echo "x.sh: booting from state image $IMAGE" >&2
-	CMD="{ img_loader; ${_ipost}${TAIL}} | $(shquote "$X_BIN")$xflags --$args"
+	CMD="{ img_loader; img_pin_late; ${_ipost}${TAIL}} | $(shquote "$X_BIN")$xflags --$args"
 else
 	CMD="{ root_form; param_forms; pin_form; lead_form; cat $(shquote "$ENTRY"); pin_arm; bundle_form; prelude_form; ${TAIL}} | $(shquote "$X_BIN")$xflags --$args"
 fi

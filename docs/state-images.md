@@ -333,7 +333,11 @@ The compiled version is remade, not carried. The cache carries the bytes.
   and is its installer's to write (`x --image -l NAME` at the end of `make
   install`); the wrapper never writes into a bundle behind the installer's
   back. For a dialect it is in `~/.cache/x/images/<tree>/`,
-  written on a miss with one line on stderr. A pinned boot amalgam
+  written on a miss with one line on stderr. A project with a `pin.xon`
+  boots from that same image and its manifest is armed after the load, so
+  an edited manifest rewrites nothing; with a prelude or a bundle
+  loaded beside the dialect, which load after the manifest, the image is the project's own, in
+  `.images/` beside the manifest and keyed on it. A pinned boot amalgam
   (`--boot`, or a manifest's `(boot ...)`) is never imaged: it is another
   release's boot, and the loader is this tree's. An app (`apps/NAME/run.x`) is
   never imaged either: its entry runs its command as it loads, and a boot

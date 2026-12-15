@@ -56,14 +56,15 @@
 #   pin-quote  a manifest directory carrying a double quote is refused:
 #              the path is emitted as an x-lang string literal, and a
 #              quote would close it and inject forms into the boot stream
-#   image      a pinned project without a (boot ...) row boots from a state
-#              image of its own: --image lands it in the project's .images/
-#              beside the manifest, the next run boots from it with the
-#              overlay resolving, a touched manifest is a miss (the manifest
-#              keys the image), --no-image boots from source, X_IMAGE_NO_WRITE
-#              (the writer's own host mode) boots from a current image and
-#              never writes one, and a manifest with a (boot ...) row is
-#              refused by --image.
+#   image      a pinned project without a (boot ...) row boots from the
+#              dialect's image with its manifest armed after the load: the
+#              overlay resolves, nothing is written beside the manifest and a
+#              touched manifest stales nothing; --no-image boots from source,
+#              and X_IMAGE_NO_WRITE (the writer's own host mode) boots from a
+#              current image and never writes one.  With a prelude the image
+#              is the project's own, in .images/ beside the manifest and
+#              keyed on it.  A manifest with a (boot ...) row is refused by
+#              --image.
 #              Skipped, and said, when the engine cannot write an image
 # (The pinned REPL path is tty-side -- the fd-3 class check-examples.sh
 # documents -- and is not smokeable here; it shares every pipe stage but
@@ -1122,8 +1123,10 @@ _ep=$(cd "$_TMP" && sh "$_repo/x.sh" --engine-path 2>"$_TMP/eperr") \
   || fail "engine-path: refused to answer from outside the tree" "$_TMP/eperr"
 [ -x "$_ep" ] || fail "engine-path: answered a non-executable from outside: $_ep"
 
-# image: a pinned project (roots, no boot row) boots from an image of its
-# own, beside its manifest, keyed on the manifest.  The engine must carry
+# image: a pinned project (roots, no boot row) boots from the dialect's
+# image and its manifest is armed after the load; with a prelude, which
+# loads after the manifest, the image is the project's own.  The cache is
+# this run's, so the first boot here finds none.  The engine must carry
 # (image rebuild!) to write one; an engine that cannot makes --image exit
 # nonzero (the builder's 3), and the case says so and stands down rather
 # than failing a gate on a capability the pin has not reached.
@@ -1141,45 +1144,67 @@ cat > "$_TMP/proj9/main.x" <<'EOF'
 (display acme-marker)
 (newline)
 EOF
-$TIMEOUT_CMD sh "$WRAPPER" --image -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
+cat > "$_TMP/proj9/pre.x" <<'EOF'
+(import acme/util)
+EOF
+cat > "$_TMP/proj9/bare.x" <<'EOF'
+(alloc-limit! 300000000)
+(display acme-marker)
+(newline)
+EOF
+_xdg="$_TMP/xdg"
+_ximgs() { find "$1" -name '*.ximg' 2>/dev/null | head -n 1; }
+# X_IMAGE_NO_WRITE is what image-build.sh boots the writer's host under:
+# a missing image is neither written nor used (a host that wrote would be
+# the builder calling itself), a current one is booted from
+XDG_CACHE_HOME="$_xdg" X_IMAGE_NO_WRITE=1 $TIMEOUT_CMD sh "$WRAPPER" -v -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
+[ $? -eq 0 ] || fail "image: the X_IMAGE_NO_WRITE run failed" "$_TMP/err" "$_TMP/out"
+grep -qx "imaged" "$_TMP/out" || fail "image: no answer from the no-write source boot" "$_TMP/out" "$_TMP/err"
+[ -z "$(_ximgs "$_xdg")" ] || fail "image: X_IMAGE_NO_WRITE wrote an image" "$_TMP/err"
+XDG_CACHE_HOME="$_xdg" $TIMEOUT_CMD sh "$WRAPPER" --image -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
 status=$?
 if [ "$status" -eq 0 ]; then
-  [ -f "$_TMP/proj9/.images/x.boot.x.ximg" ] \
-    || fail "image: --image did not land the image beside the manifest" "$_TMP/err"
-  $TIMEOUT_CMD sh "$WRAPPER" -v -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
+  [ -n "$(_ximgs "$_xdg")" ] \
+    || fail "image: --image did not land the dialect's image in the cache" "$_TMP/err"
+  [ ! -e "$_TMP/proj9/.images" ] \
+    || fail "image: a manifest with nothing after it wrote an image of the project's own" "$_TMP/err"
+  XDG_CACHE_HOME="$_xdg" $TIMEOUT_CMD sh "$WRAPPER" -v -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
   status=$?
   [ "$status" -eq 0 ] || fail "image: the pinned run from the image exited $status" "$_TMP/err" "$_TMP/out"
   grep -qx "imaged" "$_TMP/out" \
     || fail "image: the overlay did not resolve from the image boot" "$_TMP/out" "$_TMP/err"
-  grep -q "booting from state image .*proj9/.images/x.boot.x.ximg" "$_TMP/err" \
-    || fail "image: the second run did not boot from the project's image" "$_TMP/err"
-  # the manifest keys the image: touch it and the stale image is a miss,
-  # rewritten with the notice, and the run still answers
+  grep -q "booting from state image $_xdg/" "$_TMP/err" \
+    || fail "image: the pinned run did not boot from the dialect's image" "$_TMP/err"
+  # the manifest is armed after the load: touch it and the image is current
   printf '; touched\n' >> "$_TMP/proj9/pin.xon"
-  $TIMEOUT_CMD sh "$WRAPPER" -v -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
+  XDG_CACHE_HOME="$_xdg" X_IMAGE_NO_WRITE=1 $TIMEOUT_CMD sh "$WRAPPER" -v -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
   status=$?
   [ "$status" -eq 0 ] || fail "image: the run after a touched manifest exited $status" "$_TMP/err" "$_TMP/out"
-  grep -q "no current state image" "$_TMP/err" \
-    || fail "image: a touched manifest still booted the old image" "$_TMP/err"
-  grep -qx "imaged" "$_TMP/out" || fail "image: no answer after the rewrite" "$_TMP/out" "$_TMP/err"
+  grep -q "booting from state image $_xdg/" "$_TMP/err" \
+    || fail "image: a touched manifest staled the dialect's image, or X_IMAGE_NO_WRITE did not boot from a current one" "$_TMP/err"
+  grep -qx "imaged" "$_TMP/out" || fail "image: no answer after the touched manifest" "$_TMP/out" "$_TMP/err"
   # --no-image boots from source
-  $TIMEOUT_CMD sh "$WRAPPER" --no-image -v -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
+  XDG_CACHE_HOME="$_xdg" $TIMEOUT_CMD sh "$WRAPPER" --no-image -v -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
   [ $? -eq 0 ] || fail "image: --no-image run failed" "$_TMP/err" "$_TMP/out"
   grep -q "booting from state image" "$_TMP/err" \
     && fail "image: --no-image still booted from the image" "$_TMP/err"
-  # X_IMAGE_NO_WRITE is what image-build.sh boots the writer's host under:
-  # a missing image is neither written nor used (a host that wrote would be
-  # the builder calling itself), a current one is booted from
-  rm -rf "$_TMP/proj9/.images"
-  X_IMAGE_NO_WRITE=1 $TIMEOUT_CMD sh "$WRAPPER" -v -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
-  [ $? -eq 0 ] || fail "image: the X_IMAGE_NO_WRITE run failed" "$_TMP/err" "$_TMP/out"
-  grep -qx "imaged" "$_TMP/out" || fail "image: no answer from the no-write source boot" "$_TMP/out" "$_TMP/err"
-  [ ! -f "$_TMP/proj9/.images/x.boot.x.ximg" ] || fail "image: X_IMAGE_NO_WRITE wrote an image" "$_TMP/err"
-  $TIMEOUT_CMD sh "$WRAPPER" -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
-  [ -f "$_TMP/proj9/.images/x.boot.x.ximg" ] || fail "image: the plain run after no-write did not write" "$_TMP/err"
-  X_IMAGE_NO_WRITE=1 $TIMEOUT_CMD sh "$WRAPPER" -v -f "$_TMP/proj9/main.x" >"$_TMP/out" 2>"$_TMP/err"
-  grep -q "booting from state image .*proj9/.images/x.boot.x.ximg" "$_TMP/err" \
-    || fail "image: X_IMAGE_NO_WRITE did not boot from the current image" "$_TMP/err"
+  # a prelude loads after the manifest and imports from its roots, so the
+  # manifest is armed in the image: the project's own, beside the manifest,
+  # and keyed on it
+  XDG_CACHE_HOME="$_xdg" $TIMEOUT_CMD sh "$WRAPPER" -v --prelude "$_TMP/proj9/pre.x" -f "$_TMP/proj9/bare.x" >"$_TMP/out" 2>"$_TMP/err"
+  status=$?
+  [ "$status" -eq 0 ] || fail "image: the pinned run with a prelude exited $status" "$_TMP/err" "$_TMP/out"
+  grep -qx "imaged" "$_TMP/out" \
+    || fail "image: the prelude's import did not resolve from the overlay" "$_TMP/out" "$_TMP/err"
+  grep -q "booting from state image .*proj9/.images/" "$_TMP/err" \
+    || fail "image: the run with a prelude did not boot from the project's image" "$_TMP/err"
+  printf '; touched again\n' >> "$_TMP/proj9/pin.xon"
+  XDG_CACHE_HOME="$_xdg" $TIMEOUT_CMD sh "$WRAPPER" -v --prelude "$_TMP/proj9/pre.x" -f "$_TMP/proj9/bare.x" >"$_TMP/out" 2>"$_TMP/err"
+  status=$?
+  [ "$status" -eq 0 ] || fail "image: the prelude run after a touched manifest exited $status" "$_TMP/err" "$_TMP/out"
+  grep -q "no current state image" "$_TMP/err" \
+    || fail "image: a touched manifest still booted the project's old image" "$_TMP/err"
+  grep -qx "imaged" "$_TMP/out" || fail "image: no answer after the rewrite" "$_TMP/out" "$_TMP/err"
   # a manifest WITH a (boot ...) row is a pinned amalgam: not imaged, as before.
   # proj9 still holds the lock `Pin boot` wrote for the v9.9.9 fixture, and the
   # boot named here is a different file, which the identity guard refuses before
