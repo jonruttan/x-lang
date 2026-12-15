@@ -925,6 +925,22 @@ theirs.
 ---
     ('compiled 'compiled 6 ((2) (4 6)))
 
+### the names a literal binds itself are its own, not the function's
+
+```x
+(def %fc-own-names
+  (fn (_ l)
+    (def a (fn (_ x) (def s (int+ x 1)) s))
+    (def b (fn (_ x) (let ((s (int* x 2))) (int+ s (a x)))))
+    (List map b l)))
+(def %fc-shadow (fn (_ k l) (List map (fn (_ x) (list k ((fn (_ k) (int* k 10)) x))) l)))
+(def %fc-late-own (fn (_ l) (def g (fn (_ x) (let ((k (int+ x 1))) k))) (def k 0) (List map g l)))
+(write (List map (fn (_ f) ((compile-fn! (lit f) f) state)) (list %fc-own-names %fc-shadow %fc-late-own)))
+(write (list (%fc-own-names (list 1 2)) (%fc-shadow 5 (list 1 2)) (%fc-late-own (list 1 2))))
+```
+---
+    ('compiled 'compiled 'compiled)((4 7) ((5 10) (5 20)) (2 3))
+
 ### a loop that hands itself on is a closure
 
 ```x
