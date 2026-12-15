@@ -259,7 +259,11 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.tested != 'true' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # 30, as specs has: on 2026-12-14 the macOS leg took 15:45, 18:34 and
+    # 19:51 of a cap of 20, the ubuntu leg of #1609 was cancelled at 20, and
+    # the macOS leg now runs the examples as well (1:02 to 1:32 as their own
+    # job that day).
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -307,17 +311,26 @@ jobs:
           key: gate-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/engine/engine.pin.xon', 'x.sh', 'lib/**/*.x', 'engine/tools/contract/*.x', 'tools/dev/image-build.sh', 'tools/dev/image-write.x', 'tools/dev/image-read.x', 'lib/img.x', 'tools/contract/bundles/**') }}
       - name: Contract gates
         run: make gates
+      # The examples on macOS ride this job, not one of their own: a hosted
+      # macOS runner is the scarce thing, and this job already holds one.
+      # examples/rn/ reaches raw syscalls, and their numbers differ per
+      # platform, so the examples job's ubuntu run does not stand for them.
+      # Width 4, examples.sh's default: the arm64 peaks fit this runner.
+      - name: Examples (macOS)
+        if: runner.os == 'macOS'
+        env:
+          EXAMPLE_JOBS: '4'
+        run: make check-examples
 
   lint:
-    name: lint (${{ matrix.os }})
+    # One platform.  The linter is x-lang reading the library's source, so
+    # its findings do not depend on the runner; the specs and gates jobs
+    # run the engine on macOS.
+    name: lint
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.tested != 'true' }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
       # x-lang is the language; the engine is a separate project, acquired
@@ -329,36 +342,31 @@ jobs:
       # x-lang lint (promoted 2026-08-02, #60 criterion: joined only once
       # fully green): lib + apps sweep, sibling-preload aware since #176.
       #
-      # NPROC PINNED ON UBUNTU, for the reason SPEC_HEAVY_JOBS is pinned
-      # above: the 7GB linux runner is the box that OOMs, and lint's
-      # children are ~600MB each (class.x, measured -- tools/dev/lint.sh
-      # carries the figure).  Two main runs died here with no job
-      # surviving to name a file -- SIGTERM 143, "runner received a
-      # shutdown signal", the signature this file already documents for
-      # an OOM-killed runner -- while the 14GB macOS leg passed both.
+      # NPROC PINNED, for the reason SPEC_HEAVY_JOBS is pinned above: the
+      # 7GB linux runner is the box that OOMs, and lint's children are
+      # ~600MB each (class.x, measured -- tools/dev/lint.sh carries the
+      # figure).  Two main runs died here with no job surviving to name a
+      # file -- SIGTERM 143, "runner received a shutdown signal", the
+      # signature this file already documents for an OOM-killed runner.
       #
       # The pin is worth having even where it changes nothing today.
       # lint.sh derives min(cores, 4), so the width is whatever the
       # RUNNER happens to have: a hosted-runner spec bump would silently
       # widen the sweep and buy back the failure, which is the drift this
-      # makes impossible to reintroduce by accident.  macOS is left
-      # unset deliberately -- it keeps lint.sh's default, and naming a
-      # number there would RAISE its width rather than cap it.
+      # makes impossible to reintroduce by accident.
       - name: x-lang lint
         env:
-          NPROC: ${{ matrix.os == 'ubuntu-24.04' && '2' || '' }}
+          NPROC: '2'
         run: make lint-x
 
   docs:
-    name: docs (${{ matrix.os }})
+    # One platform, as lint is: the doc tool is x-lang reading the
+    # library's source.
+    name: docs
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.tested != 'true' }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
       # x-lang is the language; the engine is a separate project, acquired
@@ -389,20 +397,15 @@ jobs:
   # next to the legs beside it: one library sweep and a copy into a temp
   # prefix.
   #
-  # Doxygen is Linux-only here.  The C half needs it, apt has it in seconds,
-  # and brew would spend minutes building it on the macOS leg for a page set
-  # that is identical on both.  CHECK_MAN_C is what the script keys on, and
-  # it says out loud when the half is not checked.
+  # One platform: the pages are identical on both, and the C half needs
+  # Doxygen, which apt has in seconds and brew would spend minutes building.
+  # CHECK_MAN_C is what the script keys on.
   man:
-    name: man pages (${{ matrix.os }})
+    name: man pages
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.tested != 'true' }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
       # SOURCES.  Half of what this job checks is the engine's C reference --
@@ -414,30 +417,26 @@ jobs:
         run: make engine-source
       - name: Build
         run: make
-      - name: Install Doxygen (Linux)
-        if: runner.os == 'Linux'
+      - name: Install Doxygen
         run: sudo apt-get update -q && sudo apt-get install -y -q doxygen
       - name: Man generation + install smoke
         run: make check-man
         env:
-          CHECK_MAN_C: ${{ runner.os == 'Linux' && '1' || '' }}
+          CHECK_MAN_C: '1'
 
   # Deep tier only: the examples ratchet.  This job was `interactive` and ran
   # the Logo pty contract beside it -- paired so the ubuntu expect install was
   # paid once.  That contract went with the lang (x-logo runs it on both OSes,
   # against a matrix of releases, which is more than this ever did), so what is
-  # left is the examples and the job is named for them.  It keeps the OS matrix:
+  # left is the examples and the job is named for them.  Ubuntu here; the
+  # macOS run is a step of the gates job, which already holds a macOS runner:
   # examples/rn/ reaches raw syscalls, and their numbers differ per platform.
   examples:
-    name: examples (${{ matrix.os }})
+    name: examples
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.tested != 'true' }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
       # x-lang is the language; the engine is a separate project, acquired
@@ -459,8 +458,8 @@ jobs:
         # linux runner.  It dies at that peak, ~30s in -- SIGTERM 143, no
         # example finished, so nothing named -- the signature this file already
         # documents for an OOM-killed runner.  Red on most main runs since #595
-        # made every tower boot heavier (2026-09-02); the macOS leg, with the
-        # smaller arm64 peaks, passed throughout at width 4 and keeps it.
+        # made every tower boot heavier (2026-09-02); the macOS run, in the
+        # gates job, has the smaller arm64 peaks and keeps width 4.
         env:
-          EXAMPLE_JOBS: ${{ matrix.os == 'ubuntu-24.04' && '1' || '4' }}
+          EXAMPLE_JOBS: '1'
         run: make check-examples
