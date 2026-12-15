@@ -1,5 +1,6 @@
 # Tracker: a song of patterns played into a mixer row by row
 # @weight 3
+# @timeout-scale 4
 
 A song is the forms a .xon file reads as. The cases play songs into a
 mixer at 8000 frames a second, 256 a block, and read where they have
@@ -379,6 +380,35 @@ reached and what is sounding.
 ```
 ---
     (#t #t)
+
+### a vibrato or a tremolo of one number is none: alone it sounds as the plain note, and after one it ends it
+
+```x
+(do (import x/audio/tracker) (import x/audio/mixer) (import x/core/doors ptr-ref str->ptr)
+  (def song (fn (_ cells) (list (lit song) "s" (lit (bpm 60)) (lit (rows 4)) (lit (ticks 4))
+                                (lit (instrument a (wave sine) (env (0 100) (10 100)) (release 20)))
+                                (list (lit pattern) (lit p) (list (lit a) cells)) (lit (order p)))))
+  (def s16 (fn (_ r i) ((fn (_ u) (if (< u 32768) u (- u 65536))) (+ (ptr-ref (str->ptr r) (* 2 i) 1) (* 256 (ptr-ref (str->ptr r) (+ 1 (* 2 i)) 1))))))
+  (def worst
+    (fn (_ a b)
+      (def ma (Mixer make 8000 256))
+      (def mb (Mixer make 8000 256))
+      (Tracker play! (Tracker make (song a)) ma)
+      (Tracker play! (Tracker make (song b)) mb)
+      ((fn (self n w)
+         (if (< n 1) w
+           ((fn (_ ra rb)
+              (self (- n 1) ((fn (self i w) (if (< i 512) (self (+ i 1) ((fn (_ d) (if (< w d) d w)) ((fn (_ d) (if (< d 0) (- 0 d) d)) (- (s16 ra i) (s16 rb i))))) w)) 0 w)))
+            (Mixer block! ma) (Mixer block! mb))))
+       12 0)))
+  (def plain "C4 . . .")
+  (list (< (worst plain "C4/v0 . . .") 8)
+        (< (worst plain "C4/t0 . . .") 8)
+        (< 1000 (worst "C4/v50,4 . . ." "C4/v50,4 ./v0 . ."))
+        (< 1000 (worst "C4/t90,2 . . ." "C4/t90,2 ./t0 . ."))))
+```
+---
+    (#t #t #t #t)
 
 ### a width effect moves a pulse's width from its own: to its own width it sounds as it was
 
