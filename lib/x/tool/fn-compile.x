@@ -1727,7 +1727,11 @@
           (def v (eval sym env))
           (if (and (eq? (Fn label v) (lit fn)) (obj-same? (Fn env v) env)
                    (not (List any? (fn (_ c) (obj-same? c v)) %fc-compiled)))
-            (pair (compile-fn! sym v) acc)
+            ; Each compile's rewrite is garbage once it is done: collected
+            ; here, it is not held while the next closure compiles.
+            (do (def made (compile-fn! sym v))
+                (Heap collect)
+                (pair made acc))
             acc))
         () (Env names env)))))
 
