@@ -2,7 +2,7 @@ name: Bundle release
 
 # A bundle's release, for a bundle to call: the suite on the x-lang it
 # declares, then the tarball and the pin a consumer installs from
-# (tools/bundle-kit/roll.sh), published as a GitHub release.
+# (x-bundle's `bundle release`), published as a GitHub release.
 #
 # A bundle's own .github/workflows/release.yml:
 #
@@ -52,6 +52,12 @@ on:
           on the script.  Empty caches nothing.
         type: string
         default: ""
+      x-bundle:
+        description: >-
+          The ref of jonruttan/x-bundle whose `release` writes the tarball
+          and the pin.
+        type: string
+        default: main
 
 jobs:
   release:
@@ -60,7 +66,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      # The whole history: roll.sh archives from the tag.
+      # The whole history: the release is made from a worktree of the tag.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -145,20 +151,46 @@ jobs:
       - name: Run the spec gate
         run: env ${{ inputs.spec-env }} X="$PWD/.x-lang/x.sh" sh tests/spec-gate.sh
 
-      # The roll is main's, as the checks in bundle.yml are: a bundle does
-      # not move its release to follow a fix to it.
-      - name: Check out the bundle kit
+      # The tool, as bundle-bump.yml has it: x-bundle at the ref given, outside
+      # the workspace, on the x-lang release its own bundle.xon declares.  A
+      # bundle does not move its release to follow a fix to the tool.
+      - id: tool
+        name: Check out the bundle tool
+        run: |
+          git clone --quiet --depth 1 --branch "${{ inputs.x-bundle }}" \
+            https://github.com/jonruttan/x-bundle.git "$RUNNER_TEMP/bundles/x-bundle"
+          version=$(sed -n 's/^(requires-release "\(.*\)")$/\1/p' "$RUNNER_TEMP/bundles/x-bundle/bundle.xon")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check out x-lang for the tool
         uses: actions/checkout@v7
         with:
           repository: jonruttan/x-lang
-          ref: main
-          path: .x-kit
-          sparse-checkout: tools/bundle-kit
+          ref: ${{ steps.tool.outputs.version }}
+          path: .x-tool
 
-      - name: Roll the bundle
+      - name: Build and install the tool's platform
+        working-directory: .x-tool
         run: |
-          BUNDLE=. BUNDLE_REPO="${{ github.repository }}" \
-            sh .x-kit/tools/bundle-kit/roll.sh "${{ steps.tag.outputs.tag }}" dist
+          make engine
+          make
+          make boot
+          if grep -q '^bundles:' Makefile; then
+            make bundles
+          fi
+          make install PREFIX="$RUNNER_TEMP/x"
+
+      # Released from a worktree of the tag, so the tarball is what the tag
+      # tracks and nothing the spec gate wrote.  The repository is the one
+      # this runs in.
+      - name: Release the bundle
+        run: |
+          tag="${{ steps.tag.outputs.tag }}"
+          git worktree add --quiet --detach "$RUNNER_TEMP/at-tag" "$tag"
+          (cd "$RUNNER_TEMP/at-tag" &&
+            X_BUNDLE_DIR="$RUNNER_TEMP/bundles" "$RUNNER_TEMP/x/bin/x" -l bundle -- \
+              release "$tag" --repository "${{ github.repository }}")
+          mv "$RUNNER_TEMP/at-tag/dist" dist
           cat dist/bundle.pin.xon
 
       - name: Keep the files
