@@ -1,6 +1,5 @@
-# Lzo: .lzo compression in pure x-lang
-# @weight 3
-# @timeout-scale 4
+# Lzo: .lzo compression
+# @weight 15
 
 The compressor is checked against busybox 1.36.1's lzop, run in alpine
 3.20 on the same bytes: a file of ours is right when it is the file busybox
@@ -12,6 +11,8 @@ ZX81's generator, x*75+74 mod 65537, its low byte, with runs of 97 copied
 from 3000 and from 20000 bytes back between runs of its own when mixed.
 `%lz-of` compresses at a level, with block checksums or without, and with
 the compressed blocks' checksums or without: `-3`, `-1`, `-3 -C`, `-1 -F`.
+The long cases are past the codec's bar, so where the host has a compiled
+engine it writes them, and the file builds one, which is its weight.
 
 ## short files
 
@@ -77,19 +78,19 @@ compressed data.
 ### text in two blocks: matches running most of a block
 
 ```x
-(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int& ptr-ref ptr-set! str->ptr)
+(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int% int& int* int+ int- int/ int< int= ptr-ref ptr-set! str->ptr)
   (def %lz-sum (fn (_ r) (list (first (rest r)) (Crc32 of (first r) 0 (first (rest r))))))
   (def %lz-of (fn (_ in level checks cchecks) (%lz-sum (Lzo feed (Lzo stream level checks cchecks) (first in) (first (rest in)) (Bytes length in) #t))))
   (def %lz-rep (fn (_ s k) (let ((w (Bytes writer))) (do ((fn (self j) (if (< j k) (do (Bytes put w s) (self (+ j 1))) ())) 0) (Bytes written w)))))
-  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (do
-    ((fn (self i x) (if (< i n) (let ((x2 (% (+ (* x 75) 74) 65537)) (k (% (/ i 97) 3)))
-       (do (if (= (int& i 4095) 4095) (Heap collect) ())
-           (ptr-set! (str->ptr o) i
-             (match ((if mix (if (= k 0) (>= i 3000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 3000) 1) 255))
-                    ((if mix (if (= k 1) (>= i 20000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 20000) 1) 255))
-                    (#t (% x2 256))) 1)
-           (self (+ i 1) x2))) ())) 0 1)
-    (list o 0 n)))))
+  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (let ((p (str->ptr o))) (do
+    ((fn (self i x) (if (int< i n) (let ((x2 (int% (int+ (int* x 75) 74) 65537)) (k (int% (int/ i 97) 3)))
+       (do (if (int= (int& i 4095) 4095) (Heap collect) ())
+           (ptr-set! p i
+             (match ((if mix (if (int= k 0) (int< 2999 i) #f) #f) (int& (ptr-ref p (int- i 3000) 1) 255))
+                    ((if mix (if (int= k 1) (int< 19999 i) #f) #f) (int& (ptr-ref p (int- i 20000) 1) 255))
+                    (#t (int& x2 255))) 1)
+           (self (int+ i 1) x2))) ())) 0 1)
+    (list o 0 n))))))
   (def %lz-t (%lz-rep "a line of text, and it repeats\n" 10000))
   (list (%lz-of %lz-t 3 #t #f) (%lz-of %lz-t 1 #t #f) (%lz-of %lz-t 3 #t #t) (%lz-of %lz-t 1 #f #f)))
 ```
@@ -102,19 +103,19 @@ The dictionary a block leaves is the next block's: the byte past is a
 block of its own, its literal found against it.
 
 ```x
-(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int& ptr-ref ptr-set! str->ptr)
+(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int% int& int* int+ int- int/ int< int= ptr-ref ptr-set! str->ptr)
   (def %lz-sum (fn (_ r) (list (first (rest r)) (Crc32 of (first r) 0 (first (rest r))))))
   (def %lz-of (fn (_ in level checks cchecks) (%lz-sum (Lzo feed (Lzo stream level checks cchecks) (first in) (first (rest in)) (Bytes length in) #t))))
   (def %lz-rep (fn (_ s k) (let ((w (Bytes writer))) (do ((fn (self j) (if (< j k) (do (Bytes put w s) (self (+ j 1))) ())) 0) (Bytes written w)))))
-  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (do
-    ((fn (self i x) (if (< i n) (let ((x2 (% (+ (* x 75) 74) 65537)) (k (% (/ i 97) 3)))
-       (do (if (= (int& i 4095) 4095) (Heap collect) ())
-           (ptr-set! (str->ptr o) i
-             (match ((if mix (if (= k 0) (>= i 3000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 3000) 1) 255))
-                    ((if mix (if (= k 1) (>= i 20000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 20000) 1) 255))
-                    (#t (% x2 256))) 1)
-           (self (+ i 1) x2))) ())) 0 1)
-    (list o 0 n)))))
+  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (let ((p (str->ptr o))) (do
+    ((fn (self i x) (if (int< i n) (let ((x2 (int% (int+ (int* x 75) 74) 65537)) (k (int% (int/ i 97) 3)))
+       (do (if (int= (int& i 4095) 4095) (Heap collect) ())
+           (ptr-set! p i
+             (match ((if mix (if (int= k 0) (int< 2999 i) #f) #f) (int& (ptr-ref p (int- i 3000) 1) 255))
+                    ((if mix (if (int= k 1) (int< 19999 i) #f) #f) (int& (ptr-ref p (int- i 20000) 1) 255))
+                    (#t (int& x2 255))) 1)
+           (self (int+ i 1) x2))) ())) 0 1)
+    (list o 0 n))))))
   (def %lz-t (%lz-rep "a line of text, and it repeats\n" 10000))
   (def %lz-a (Bytes sub %lz-t 0 262144))
   (def %lz-b (Bytes sub %lz-t 0 262145))
@@ -126,19 +127,19 @@ block of its own, its literal found against it.
 ### bytes that do not compress: stored, with and without checksums
 
 ```x
-(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int& ptr-ref ptr-set! str->ptr)
+(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int% int& int* int+ int- int/ int< int= ptr-ref ptr-set! str->ptr)
   (def %lz-sum (fn (_ r) (list (first (rest r)) (Crc32 of (first r) 0 (first (rest r))))))
   (def %lz-of (fn (_ in level checks cchecks) (%lz-sum (Lzo feed (Lzo stream level checks cchecks) (first in) (first (rest in)) (Bytes length in) #t))))
   (def %lz-rep (fn (_ s k) (let ((w (Bytes writer))) (do ((fn (self j) (if (< j k) (do (Bytes put w s) (self (+ j 1))) ())) 0) (Bytes written w)))))
-  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (do
-    ((fn (self i x) (if (< i n) (let ((x2 (% (+ (* x 75) 74) 65537)) (k (% (/ i 97) 3)))
-       (do (if (= (int& i 4095) 4095) (Heap collect) ())
-           (ptr-set! (str->ptr o) i
-             (match ((if mix (if (= k 0) (>= i 3000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 3000) 1) 255))
-                    ((if mix (if (= k 1) (>= i 20000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 20000) 1) 255))
-                    (#t (% x2 256))) 1)
-           (self (+ i 1) x2))) ())) 0 1)
-    (list o 0 n)))))
+  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (let ((p (str->ptr o))) (do
+    ((fn (self i x) (if (int< i n) (let ((x2 (int% (int+ (int* x 75) 74) 65537)) (k (int% (int/ i 97) 3)))
+       (do (if (int= (int& i 4095) 4095) (Heap collect) ())
+           (ptr-set! p i
+             (match ((if mix (if (int= k 0) (int< 2999 i) #f) #f) (int& (ptr-ref p (int- i 3000) 1) 255))
+                    ((if mix (if (int= k 1) (int< 19999 i) #f) #f) (int& (ptr-ref p (int- i 20000) 1) 255))
+                    (#t (int& x2 255))) 1)
+           (self (int+ i 1) x2))) ())) 0 1)
+    (list o 0 n))))))
   (def %lz-n (%lz-noise 100000 #f))
   (list (%lz-of %lz-n 3 #t #f) (%lz-of %lz-n 1 #f #f)))
 ```
@@ -148,74 +149,74 @@ block of its own, its literal found against it.
 ### matches 3000 and 20000 back, where -1's larger dictionary finds more
 
 ```x
-(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int& ptr-ref ptr-set! str->ptr)
+(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int% int& int* int+ int- int/ int< int= ptr-ref ptr-set! str->ptr)
   (def %lz-sum (fn (_ r) (list (first (rest r)) (Crc32 of (first r) 0 (first (rest r))))))
   (def %lz-of (fn (_ in level checks cchecks) (%lz-sum (Lzo feed (Lzo stream level checks cchecks) (first in) (first (rest in)) (Bytes length in) #t))))
   (def %lz-rep (fn (_ s k) (let ((w (Bytes writer))) (do ((fn (self j) (if (< j k) (do (Bytes put w s) (self (+ j 1))) ())) 0) (Bytes written w)))))
-  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (do
-    ((fn (self i x) (if (< i n) (let ((x2 (% (+ (* x 75) 74) 65537)) (k (% (/ i 97) 3)))
-       (do (if (= (int& i 4095) 4095) (Heap collect) ())
-           (ptr-set! (str->ptr o) i
-             (match ((if mix (if (= k 0) (>= i 3000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 3000) 1) 255))
-                    ((if mix (if (= k 1) (>= i 20000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 20000) 1) 255))
-                    (#t (% x2 256))) 1)
-           (self (+ i 1) x2))) ())) 0 1)
-    (list o 0 n)))))
-  (def %lz-m (%lz-noise 40000 #t))
+  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (let ((p (str->ptr o))) (do
+    ((fn (self i x) (if (int< i n) (let ((x2 (int% (int+ (int* x 75) 74) 65537)) (k (int% (int/ i 97) 3)))
+       (do (if (int= (int& i 4095) 4095) (Heap collect) ())
+           (ptr-set! p i
+             (match ((if mix (if (int= k 0) (int< 2999 i) #f) #f) (int& (ptr-ref p (int- i 3000) 1) 255))
+                    ((if mix (if (int= k 1) (int< 19999 i) #f) #f) (int& (ptr-ref p (int- i 20000) 1) 255))
+                    (#t (int& x2 255))) 1)
+           (self (int+ i 1) x2))) ())) 0 1)
+    (list o 0 n))))))
+  (def %lz-m (%lz-noise 120000 #t))
   (list (%lz-of %lz-m 3 #t #f) (%lz-of %lz-m 1 #t #f) (%lz-of %lz-m 3 #t #t) (%lz-of %lz-m 1 #f #f)))
 ```
 ---
-    ((22251 3036064659) (22205 3447342146) (22255 4214958217) (22201 144682081))
+    ((48022 3443296876) (47179 972932988) (48026 3574719373) (47175 1541395221))
 
 ### fed 3000 bytes a piece, the same file
 
 ```x
-(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int& ptr-ref ptr-set! str->ptr)
+(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int% int& int* int+ int- int/ int< int= ptr-ref ptr-set! str->ptr)
   (def %lz-sum (fn (_ r) (list (first (rest r)) (Crc32 of (first r) 0 (first (rest r))))))
   (def %lz-of (fn (_ in level checks cchecks) (%lz-sum (Lzo feed (Lzo stream level checks cchecks) (first in) (first (rest in)) (Bytes length in) #t))))
   (def %lz-rep (fn (_ s k) (let ((w (Bytes writer))) (do ((fn (self j) (if (< j k) (do (Bytes put w s) (self (+ j 1))) ())) 0) (Bytes written w)))))
-  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (do
-    ((fn (self i x) (if (< i n) (let ((x2 (% (+ (* x 75) 74) 65537)) (k (% (/ i 97) 3)))
-       (do (if (= (int& i 4095) 4095) (Heap collect) ())
-           (ptr-set! (str->ptr o) i
-             (match ((if mix (if (= k 0) (>= i 3000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 3000) 1) 255))
-                    ((if mix (if (= k 1) (>= i 20000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 20000) 1) 255))
-                    (#t (% x2 256))) 1)
-           (self (+ i 1) x2))) ())) 0 1)
-    (list o 0 n)))))
-  (def %lz-m (%lz-noise 40000 #t))
+  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (let ((p (str->ptr o))) (do
+    ((fn (self i x) (if (int< i n) (let ((x2 (int% (int+ (int* x 75) 74) 65537)) (k (int% (int/ i 97) 3)))
+       (do (if (int= (int& i 4095) 4095) (Heap collect) ())
+           (ptr-set! p i
+             (match ((if mix (if (int= k 0) (int< 2999 i) #f) #f) (int& (ptr-ref p (int- i 3000) 1) 255))
+                    ((if mix (if (int= k 1) (int< 19999 i) #f) #f) (int& (ptr-ref p (int- i 20000) 1) 255))
+                    (#t (int& x2 255))) 1)
+           (self (int+ i 1) x2))) ())) 0 1)
+    (list o 0 n))))))
+  (def %lz-m (%lz-noise 120000 #t))
   (def %lz-z (Lzo stream 1))
-  (def %lz-go (fn (self at size crc) (let ((k (if (< (- 40000 at) 3000) (- 40000 at) 3000)))
-    (let ((r (Lzo feed %lz-z (first %lz-m) at k (= (+ at k) 40000))))
+  (def %lz-go (fn (self at size crc) (let ((k (if (< (- 120000 at) 3000) (- 120000 at) 3000)))
+    (let ((r (Lzo feed %lz-z (first %lz-m) at k (= (+ at k) 120000))))
       (let ((size2 (+ size (first (rest r)))) (crc2 (Crc32 update crc (first r) 0 (first (rest r)))))
-        (if (= (+ at k) 40000) (list size2 crc2) (self (+ at k) size2 crc2)))))))
+        (if (= (+ at k) 120000) (list size2 crc2) (self (+ at k) size2 crc2)))))))
   (%lz-go 0 0 0))
 ```
 ---
-    (22205 3447342146)
+    (47179 972932988)
 
 ## Unlzo reads it back
 
-### a thousand lines of the text at -3 and the mixed bytes at -1 decode to what went in
+### the text at -3 and the mixed bytes at -1 decode to what went in
 
 ```x
-(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int& ptr-ref ptr-set! str->ptr)
+(do (import x/codec/lzo) (import x/codec/bytes) (import x/codec/crc32) (import x/core/doors int% int& int* int+ int- int/ int< int= ptr-ref ptr-set! str->ptr)
   (def %lz-sum (fn (_ r) (list (first (rest r)) (Crc32 of (first r) 0 (first (rest r))))))
   (def %lz-of (fn (_ in level checks cchecks) (%lz-sum (Lzo feed (Lzo stream level checks cchecks) (first in) (first (rest in)) (Bytes length in) #t))))
   (def %lz-rep (fn (_ s k) (let ((w (Bytes writer))) (do ((fn (self j) (if (< j k) (do (Bytes put w s) (self (+ j 1))) ())) 0) (Bytes written w)))))
-  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (do
-    ((fn (self i x) (if (< i n) (let ((x2 (% (+ (* x 75) 74) 65537)) (k (% (/ i 97) 3)))
-       (do (if (= (int& i 4095) 4095) (Heap collect) ())
-           (ptr-set! (str->ptr o) i
-             (match ((if mix (if (= k 0) (>= i 3000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 3000) 1) 255))
-                    ((if mix (if (= k 1) (>= i 20000) #f) #f) (int& (ptr-ref (str->ptr o) (- i 20000) 1) 255))
-                    (#t (% x2 256))) 1)
-           (self (+ i 1) x2))) ())) 0 1)
-    (list o 0 n)))))
+  (def %lz-noise (fn (_ n mix) (let ((o (first (Bytes zeros n)))) (let ((p (str->ptr o))) (do
+    ((fn (self i x) (if (int< i n) (let ((x2 (int% (int+ (int* x 75) 74) 65537)) (k (int% (int/ i 97) 3)))
+       (do (if (int= (int& i 4095) 4095) (Heap collect) ())
+           (ptr-set! p i
+             (match ((if mix (if (int= k 0) (int< 2999 i) #f) #f) (int& (ptr-ref p (int- i 3000) 1) 255))
+                    ((if mix (if (int= k 1) (int< 19999 i) #f) #f) (int& (ptr-ref p (int- i 20000) 1) 255))
+                    (#t (int& x2 255))) 1)
+           (self (int+ i 1) x2))) ())) 0 1)
+    (list o 0 n))))))
   (import x/codec/unlzo)
   (def %lz-back (fn (_ in level) (let ((r (Lzo compress (first in) level 0 (Bytes length in))))
     (let ((d (Unlzo decode (first r) 0 (first (rest r))))) (%lz-sum d)))))
-  (list (%lz-back (%lz-rep "a line of text, and it repeats\n" 1000) 3) (%lz-back (%lz-noise 40000 #t) 1)))
+  (list (%lz-back (%lz-rep "a line of text, and it repeats\n" 10000) 3) (%lz-back (%lz-noise 120000 #t) 1)))
 ```
 ---
-    ((31000 1915055167) (40000 2159179272))
+    ((310000 1229164722) (120000 3625701032))
