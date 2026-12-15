@@ -939,7 +939,8 @@
           theirs)
         (let ((pairs (self %join-pairs other keys keep)))
           (let ((left (first pairs)) (right (rest pairs)))
-            (let ((take-left (self %join-taker left)) (take-right (self %join-taker right)))
+            (let ((take-left (self %join-taker left (List map (fn (_ n) (self column n)) mine)))
+                  (take-right (self %join-taker right (List map (fn (_ n) (other column n)) theirs))))
               (Table %of (List append mine theirs)
                 (List append
                   (List map
@@ -950,36 +951,70 @@
                     mine)
                   (List map (fn (_ n) (take-right (other column n))) theirs)))))))))
 
-  ; A function from a column to its values at ROWS, a missing value
-  ; where a row is nil.  Rows with none missing are packed once, for
-  ; every column taken.
-  (method %join-taker (self rows)
-    (if (List any? null? rows)
-      (fn (_ column) (column %take-or-missing rows))
-      (let ((packed (Tensor %pack-rows rows)))
+  ; One table's rows of a join are (GAPS? PACKED . ROWS): GAPS? whether
+  ; a row of the join has none of this table's, PACKED the rows packed
+  ; as Tensor packs them, -1 where there is none, and ROWS the rows as a
+  ; list, nil where there is none.  The kernel answers PACKED and the
+  ; walk here ROWS; the other is nil.
+  ;
+  ; The rows as a list.
+  (method %join-rows (self side)
+    (if (null? (first (rest side)))
+      (rest (rest side))
+      (List map (fn (_ i) (if (int< i 0) () i)) (Tensor %unpack-rows (first (rest side))))))
+
+  ; A function from a column to its values at the rows of SIDE, a
+  ; missing value where there is none; COLUMNS are the columns it will be
+  ; called with.  Rows with no gaps are packed once for every column, and
+  ; listed only where a column holds values of any kind.
+  (method %join-taker (self side columns)
+    (if (first side)
+      (let ((rows (self %join-rows side)))
+        (fn (_ column) (column %take-or-missing rows)))
+      (let ((packed (if (null? (first (rest side))) (Tensor %pack-rows (rest (rest side))) (first (rest side))))
+            (rows (if (List any? (fn (_ c) (eq? (c encoding) (lit any))) columns) (self %join-rows side) ())))
         (fn (_ column) (column %take rows packed)))))
 
   ; A column matched by: self's value where a row of the join has a row
   ; of self, and other's where it has none.  LEFT and RIGHT are the rows
-  ; of each, nil where there is none, and TAKE-LEFT takes LEFT's.
+  ; of each, and TAKE-LEFT takes LEFT's.
   (method %join-key (self mine theirs left right take-left)
-    (if (List any? null? left)
+    (if (first left)
       (let ((a (Vector from-list (mine ->list))) (b (Vector from-list (theirs ->list))))
         (Column from
-          (List map (fn (_ i j) (if (null? i) (Vector ref j b) (Vector ref i a))) left right)))
+          (List map (fn (_ i j) (if (null? i) (Vector ref j b) (Vector ref i a)))
+                    (self %join-rows left) (self %join-rows right))))
       (take-left mine)))
 
   ; (LEFT . RIGHT): the rows of self and of OTHER that make each row of
-  ; the join, each row of self with each row of OTHER that has its values
-  ; under KEYS, in self's order and then other's.  With KEEP a row of
-  ; self with no partner has nil for its other row, and with KEEP full
-  ; the rows of OTHER with no partner follow, nil for their row of self.
-  ; Each id's rows of OTHER are found as a list, in their order.
+  ; the join, each as %join-rows reads it: each row of self with each row
+  ; of OTHER that has its values under KEYS, in self's order and then
+  ; other's.  With KEEP a row of self with no partner is kept, and with
+  ; KEEP full the rows of OTHER with no partner follow.  Tensor's row
+  ; pairs kernel pairs them once it has compiled, where the ids are few
+  ; enough for a table of them; until then, and where they are not,
+  ; %join-pairs-walked does.
   (method %join-pairs (self other keys keep)
-    (import x/type/dict)
-    (let ((n (field (lit rows))) (m (first (other extent))) (every (Table %collect-every))
-          (full? (eq? keep (lit full))))
+    (let ((n (field (lit rows))) (m (first (other extent))))
       (let ((numbered (self %join-ids other keys (+ n m))))
+        (let ((bound (first numbered)) (packed (first (rest numbered))) (ids (rest (rest numbered))))
+          (let ((kernel (if (< bound (* 4 (+ n m 1))) (Tensor %row-pairs packed ids n m bound keep) ())))
+            (if (null? kernel)
+              (let ((walked (self %join-pairs-walked (if (null? packed) ids (Tensor %unpack-rows packed)) bound n m keep)))
+                (pair (pair (List any? null? (first walked)) (pair () (first walked)))
+                      (pair (List any? null? (rest walked)) (pair () (rest walked)))))
+              (let ((count (List ref 2 kernel)))
+                (pair (pair (< 0 (List ref 4 kernel)) (pair (pair (first kernel) count) ()))
+                      (pair (< 0 (List ref 3 kernel)) (pair (pair (List ref 1 kernel) count) ()))))))))))
+
+  ; (LEFT . RIGHT) for the N rows of self and M of other numbered by
+  ; IDS, every id below BOUND: the rows of each that make each row of
+  ; the join, as lists, nil where a row has no partner.  Each id's rows
+  ; of other are found as a list, in their order.
+  (method %join-pairs-walked (self ids bound n m keep)
+    (import x/type/dict)
+    (let ((every (Table %collect-every)) (full? (eq? keep (lit full))))
+      (let ((numbered (pair bound ids)))
         (let ((mine (List take n (rest numbered))) (theirs (List reverse (List drop n (rest numbered))))
               (rows (self %join-table (first numbered) (+ n m)))
               (met (self %join-table (if full? (first numbered) 0) (+ n m))))
@@ -1029,18 +1064,20 @@
   ; same for two rows where their values under KEYS are equal, and -1 for
   ; a row with a missing value under one.  Each key's values, self's and
   ; other's together, are numbered by %join-numbers, and a row's number is
-  ; made of its number under each key: (BOUND . IDS), every id below
-  ; BOUND and IDS a list.
+  ; made of its number under each key: (BOUND PACKED . IDS), every id
+  ; below BOUND, and the ids either PACKED as Tensor packs rows or the
+  ; list IDS, the other nil.
   (method %join-ids (self other keys total)
-    (let go ((left keys) (ids ()) (bound 1))
-      (if (null? left) (pair bound ids)
-        (let ((column (self %join-column (self column (first left)) (other column (first left)))))
-          (let ((numbered (self %join-numbers column total)))
+    (let ((number (fn (_ key) (self %join-numbers (self %join-column (self column key) (other column key)) total)))
+          (listed (fn (_ x) (if (null? (first (rest x))) (rest (rest x)) (Tensor %unpack-rows (first (rest x)))))))
+      (let go ((left (rest keys)) (acc (number (first keys))))
+        (if (null? left) acc
+          (let ((more (number (first left))))
             (go (rest left)
-                (if (null? ids) (rest numbered)
-                  (List map (fn (_ a b) (if (if (< a 0) #t (< b 0)) -1 (+ (* a (first numbered)) b)))
-                            ids (rest numbered)))
-                (* bound (first numbered))))))))
+                (pair (* (first acc) (first more))
+                      (pair ()
+                            (List map (fn (_ a b) (if (if (< a 0) #t (< b 0)) -1 (+ (* a (first more)) b)))
+                                      (listed acc) (listed more))))))))))
 
   ; MINE's values then THEIRS' as one column: their tensors appended
   ; where both hold numbers of one encoding, else from the values.
@@ -1049,16 +1086,18 @@
       (Column from (Tensor append (mine tensor) (theirs tensor)))
       (Column from (List append (mine ->list) (theirs ->list)))))
 
-  ; (COUNT . NUMBERS): a number below COUNT for each of COLUMN's TOTAL
-  ; values, the same for equal values, and -1 for a missing one.  An f64
+  ; (COUNT PACKED . NUMBERS): a number below COUNT for each of COLUMN's
+  ; TOTAL values, the same for equal values, and -1 for a missing one,
+  ; either PACKED as Tensor packs rows or the list NUMBERS, the other nil.  An f64
   ; column is numbered by Tensor's kernels where they answer, each run of
   ; equal values in the order of the values; any other is parted as split
   ; parts it.
   (method %join-numbers (self column total)
     (let ((ids (if (eq? (column encoding) (lit f64)) ((column tensor) %run-ids) ())))
       (if (null? ids)
-        (self %join-numbers-parted column total)
-        (pair (first ids) (Tensor %unpack-rows (rest ids))))))
+        (let ((parted (self %join-numbers-parted column total)))
+          (pair (first parted) (pair () (rest parted))))
+        (pair (first ids) (pair (rest ids) ())))))
 
   ; %join-numbers for a column the kernels do not number.  Where the
   ; values have keys, as split finds them, each is numbered in one pass

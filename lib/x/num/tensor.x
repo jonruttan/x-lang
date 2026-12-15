@@ -209,6 +209,7 @@
       (self %jit (lit f64-runs))
       (self %jit (lit f64-places))
       (self %jit (lit f64-run-ids))
+      (self %jit (lit row-pairs))
       (self compiled))
 
     (method compiled (self)
@@ -1103,6 +1104,169 @@
     ; until its kernel has compiled.
     (%run-ids-collect-every 4096)
 
+    ; --- the row pairs kernel -------------------------------------------------
+    ; The rows of two tables that share a number, for Table join: N rows
+    ; of one and then M of the other are numbered by the words at word 0,
+    ; a row's number below the bound in word 18, or negative where it
+    ; pairs with none.  Each row of the first is written with each row of
+    ; the second that has its number, in the first's order and then the
+    ; second's: the first's row to the words at word 5 and the second's to
+    ; those at word 6, the count of pairs in word 12.  Word 13 is what is
+    ; kept: with 1 a row of the first with no partner is written with -1
+    ; for its partner, and with 2 the rows of the second with no partner
+    ; follow as well, -1 before each; word 16 counts the former and word
+    ; 17 the latter.  Nothing is written while word 14 is 0, so a first
+    ; run counts the pairs and a second, from step 2, writes them.
+    ;
+    ; Word 3 holds, for each number, one more than the first row of the
+    ; second with it, and word 4, for each row of the second, one more
+    ; than the next row with its number; 0 is none.  Word 7 marks the
+    ; numbers a row of the first has.  Word 9 is the step: 0 clears words
+    ; 3 and 7, 1 chains the second's rows, 2 takes a row of the first, 3
+    ; writes one partner, 4 walks the second's rows for those unmet, and
+    ; 5 is done.  Word 10 is the row reached, word 11 the partner reached
+    ; and word 15 the number in hand.  The budget is word 8.
+    (%row-pairs-form
+      (lit (fn (self s)
+             (match
+               ((= (%mem-ref s 8) 0) 0)
+               ((= (%mem-ref s 9) 0)
+                 (do (if (< 0 (%mem-ref s 10))
+                       (do (%mem-set! s 10 (- (%mem-ref s 10) 1))
+                           (%mem-set-at! (%mem-ref s 3) (%mem-ref s 10) 0)
+                           (%mem-set-at! (%mem-ref s 7) (%mem-ref s 10) 0))
+                       (do (%mem-set! s 9 1) (%mem-set! s 10 (%mem-ref s 2))))
+                     (%mem-set! s 8 (- (%mem-ref s 8) 1))
+                     (self s)))
+               ((= (%mem-ref s 9) 1)
+                 (do (if (< 0 (%mem-ref s 10))
+                       (do (%mem-set! s 10 (- (%mem-ref s 10) 1))
+                           (%mem-set! s 15 (%mem-ref-at (%mem-ref s 0) (+ (%mem-ref s 1) (%mem-ref s 10))))
+                           (if (< (%mem-ref s 15) 0) 0
+                             (do (%mem-set-at! (%mem-ref s 4) (%mem-ref s 10) (%mem-ref-at (%mem-ref s 3) (%mem-ref s 15)))
+                                 (%mem-set-at! (%mem-ref s 3) (%mem-ref s 15) (+ (%mem-ref s 10) 1)))))
+                       (do (%mem-set! s 9 2) (%mem-set! s 10 0)))
+                     (%mem-set! s 8 (- (%mem-ref s 8) 1))
+                     (self s)))
+               ((= (%mem-ref s 9) 2)
+                 (do (if (< (%mem-ref s 10) (%mem-ref s 1))
+                       (do (%mem-set! s 15 (%mem-ref-at (%mem-ref s 0) (%mem-ref s 10)))
+                           (if (< (%mem-ref s 15) 0)
+                             (%mem-set! s 11 0)
+                             (%mem-set! s 11 (%mem-ref-at (%mem-ref s 3) (%mem-ref s 15))))
+                           (if (= (%mem-ref s 11) 0)
+                             (do (if (= (%mem-ref s 13) 0) 0
+                                   (do (if (= (%mem-ref s 14) 0) 0
+                       (do (%mem-set-at! (%mem-ref s 5) (%mem-ref s 12) (%mem-ref s 10))
+                           (%mem-set-at! (%mem-ref s 6) (%mem-ref s 12) (- 0 1))))
+                     (%mem-set! s 12 (+ (%mem-ref s 12) 1))
+                                     (%mem-set! s 16 (+ (%mem-ref s 16) 1))))
+                                 (%mem-set! s 10 (+ (%mem-ref s 10) 1)))
+                             (do (if (= (%mem-ref s 13) 2) (%mem-set-at! (%mem-ref s 7) (%mem-ref s 15) 1) 0)
+                                 (%mem-set! s 9 3))))
+                       (do (if (= (%mem-ref s 13) 2) (%mem-set! s 9 4) (%mem-set! s 9 5))
+                           (%mem-set! s 10 0)))
+                     (%mem-set! s 8 (- (%mem-ref s 8) 1))
+                     (self s)))
+               ((= (%mem-ref s 9) 3)
+                 (do (if (= (%mem-ref s 14) 0) 0
+                       (do (%mem-set-at! (%mem-ref s 5) (%mem-ref s 12) (%mem-ref s 10))
+                           (%mem-set-at! (%mem-ref s 6) (%mem-ref s 12) (- (%mem-ref s 11) 1))))
+                     (%mem-set! s 12 (+ (%mem-ref s 12) 1))
+                     (%mem-set! s 11 (%mem-ref-at (%mem-ref s 4) (- (%mem-ref s 11) 1)))
+                     (if (= (%mem-ref s 11) 0)
+                       (do (%mem-set! s 9 2) (%mem-set! s 10 (+ (%mem-ref s 10) 1)))
+                       0)
+                     (%mem-set! s 8 (- (%mem-ref s 8) 1))
+                     (self s)))
+               ((= (%mem-ref s 9) 4)
+                 (do (if (< (%mem-ref s 10) (%mem-ref s 2))
+                       (do (%mem-set! s 15 (%mem-ref-at (%mem-ref s 0) (+ (%mem-ref s 1) (%mem-ref s 10))))
+                           (if (< (%mem-ref s 15) 0)
+                             (%mem-set! s 11 0)
+                             (%mem-set! s 11 (%mem-ref-at (%mem-ref s 7) (%mem-ref s 15))))
+                           (if (= (%mem-ref s 11) 0)
+                             (do (if (= (%mem-ref s 14) 0) 0
+                       (do (%mem-set-at! (%mem-ref s 5) (%mem-ref s 12) (- 0 1))
+                           (%mem-set-at! (%mem-ref s 6) (%mem-ref s 12) (%mem-ref s 10))))
+                     (%mem-set! s 12 (+ (%mem-ref s 12) 1))
+                               (%mem-set! s 17 (+ (%mem-ref s 17) 1)))
+                             0)
+                           (%mem-set! s 10 (+ (%mem-ref s 10) 1)))
+                       (%mem-set! s 9 5))
+                     (%mem-set! s 8 (- (%mem-ref s 8) 1))
+                     (self s)))
+               (#t 1)))))
+
+    ; The scratch for the row pairs kernel, its words in WORDS from word 0.
+    (method %row-pairs-scratch (self words)
+      (let ((s (str-make (int* 24 %word-size))))
+        (def fill
+          (fn (go i xs)
+            (if (null? xs) () (do (ptr-set-word! (str->ptr s) (int* i %word-size) (first xs)) (go (int+ i 1) (rest xs))))))
+        (fill 0 words)
+        s))
+
+    ; (LEFT RIGHT COUNT GAPS-RIGHT GAPS-LEFT) from the row pairs kernel,
+    ; run by RUN, a function called with the scratch: the N + M numbers
+    ; at address IDS, every one below BOUND, and KEEP as word 13 takes
+    ; it.  LEFT and RIGHT are COUNT words each, a row of each table or -1,
+    ; and the gaps count the -1s of each.
+    (method %row-pairs-with (self run ids n m bound keep)
+      (let ((w %word-size) (word (fn (_ s k) (ptr-ref-word (str->ptr s) (int* k %word-size)))))
+        (let ((head (str-make (int* (int+ bound 1) w))) (met (str-make (int* (int+ bound 1) w)))
+              (next (str-make (int* (int+ m 1) w))))
+          (let ((s (self %row-pairs-scratch
+                     (list ids n m (ptr->int (str->ptr head)) (ptr->int (str->ptr next)) 0 0 (ptr->int (str->ptr met))
+                           1073741823 0 bound 0 0 keep 0 0 0 0 bound))))
+            (run s)
+            (let ((count (word s 12)))
+              (let ((left (str-make (int* (int+ count 1) w))) (right (str-make (int* (int+ count 1) w))))
+                (def put (fn (_ k v) (ptr-set-word! (str->ptr s) (int* k w) v)))
+                (put 5 (ptr->int (str->ptr left))) (put 6 (ptr->int (str->ptr right)))
+                (put 8 1073741823) (put 9 2) (put 10 0) (put 12 0) (put 14 1) (put 16 0) (put 17 0)
+                (run s)
+                ; head, met and next are held to here, so their addresses stayed good
+                (do head met next (list left right count (word s 16) (word s 17)))))))))
+
+    ; Whether the compiled kernel pairs four rows with five, two of them
+    ; with no number, as the pure one does, kept each of the three ways.
+    (method %row-pairs-agrees? (self compiled)
+      (let ((ids (str-make (int* 9 %word-size))))
+        (def fill
+          (fn (go i xs)
+            (if (null? xs) () (do (ptr-set-word! (str->ptr ids) (int* i %word-size) (first xs)) (go (int+ i 1) (rest xs))))))
+        (fill 0 (list 2 0 -1 2  2 1 -1 0 2))
+        (let ((run (fn (_ kern keep)
+                     (self %row-pairs-with (fn (_ s) (kern (ptr->int (str->ptr s)))) (ptr->int (str->ptr ids)) 4 5 3 keep)))
+              (same (fn (_ a b)
+                      (if (equal? (List drop 2 a) (List drop 2 b))
+                        (let ((bytes (int* (List ref 2 a) %word-size)))
+                          (if (int= (mem-cmp (str->ptr (first a)) (str->ptr (first b)) bytes) 0)
+                            (int= (mem-cmp (str->ptr (List ref 1 a)) (str->ptr (List ref 1 b)) bytes) 0)
+                            #f))
+                        #f)))
+              (pure (word-form-pure (self %row-pairs-form))))
+          (let ((ok (if (same (run pure 0) (run compiled 0))
+                      (if (same (run pure 1) (run compiled 1)) (same (run pure 2) (run compiled 2)) #f)
+                      #f)))
+            ; ids is held to here, so its address stayed good
+            (do ids ok)))))
+
+    ; Table join's rows, paired by the kernel once it has compiled: the
+    ; N + M numbers as PACKED, packed as rows are, or where that is nil
+    ; as the list NUMBERS, and KEEP nil, left or full.  (LEFT RIGHT COUNT
+    ; GAPS-RIGHT GAPS-LEFT), LEFT and RIGHT packed words; () until the
+    ; kernel has compiled, when the caller pairs the rows itself and the
+    ; kernel is credited with the steps.
+    (method %row-pairs (self packed numbers n m bound keep)
+      (if (List ref 1 (self %lane (lit row-pairs)))
+        (let ((drive (obj-ref (self %fast) 14)) (ids (if (null? packed) (self %pack-rows numbers) packed)))
+          (let ((r (self %row-pairs-with (fn (_ s) (drive (lit row-pairs) s)) (ptr->int (str->ptr (first ids))) n m bound
+                         (match ((null? keep) 0) ((eq? keep (lit left)) 1) (#t 2)))))
+            (do ids r)))
+        (do (self %lane-credit! (lit row-pairs) (int* 2 (int+ n m))) ())))
+
     ; --- the places kernel ----------------------------------------------------
     ; The places of the doubles that are not 0, in order: the doubles'
     ; address in word 0, the buffer the places are written to in word 1,
@@ -1869,6 +2033,7 @@
 (Tensor %register! (lit f64-runs) (Tensor %runs-form) (fn (_ compiled) (Tensor %runs-agrees? compiled)))
 (Tensor %register! (lit f64-places) (Tensor %places-form) (fn (_ compiled) (Tensor %places-agrees? compiled)))
 (Tensor %register! (lit f64-run-ids) (Tensor %run-ids-form) (fn (_ compiled) (Tensor %run-ids-agrees? compiled)))
+(Tensor %register! (lit row-pairs) (Tensor %row-pairs-form) (fn (_ compiled) (Tensor %row-pairs-agrees? compiled)))
 
 (doc (provide x/num/tensor Tensor)
   "Tensor: n-dimensional arrays of f64, f32, i64 or c128 packed in bytes, with views that share them, broadcasting element-wise arithmetic and reductions run in kernels that compile once they have run long enough."
