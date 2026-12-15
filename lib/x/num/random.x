@@ -30,7 +30,13 @@
 (def %rand-default-seed 0x92D68CA2) ; 2463534242, a nonzero xorshift seed (Marsaglia)
 ; Cached int prim (#335): ambient % routes through the tower's op
 ; dispatch per draw; every operand here is int by construction.
-(import x/core/doors int%)
+; The xorshift's own operations are int prims for the same reason.
+(import x/core/doors int% int& int^ int<< int>>)
+
+; The two constants of (r float), floats: 2^22 and 2^53.  Made the first
+; time a float is drawn and kept, since Float is late-bound and making a
+; float from an integer costs more than the arithmetic it is for.
+(def %rand-float-parts (pair () ()))
 
 (def-class Random ()
   (doc "A source of random integers with a pluggable entropy backend."
@@ -82,11 +88,11 @@
   ; and on a 4-byte word a register with its top bit set reads negative.
   (method %sw-bits (self)
     (let ((s0 (field 'state)))
-      (let ((s1 (& (^ s0 (<< s0 13)) %rand-mask32)))
-        (let ((s2 (^ s1 (& (>> s1 17) 32767))))
-          (let ((s3 (& (^ s2 (<< s2 5)) %rand-mask32)))
+      (let ((s1 (int& (int^ s0 (int<< s0 13)) %rand-mask32)))
+        (let ((s2 (int^ s1 (int& (int>> s1 17) 32767))))
+          (let ((s3 (int& (int^ s2 (int<< s2 5)) %rand-mask32)))
             (set-field! 'state s3)
-            (& s3 %rand-mask))))))
+            (int& s3 %rand-mask))))))
 
   ; Four bytes from /dev/urandom packed big-endian, masked to 31 bits. The fd is
   ; opened once and cached on the instance (see %fd).
@@ -168,9 +174,14 @@
     ; bit patterns clustered every draw near [0.98, 1) instead of uniform.
     ; The 53 bits are joined in the float, where they are exact on any
     ; word: a 4-byte word holds neither hi * 2^22 nor 2^53.
-    (let ((hi (self %bits)) (lo (self %bits)) (k (Float from 4194304)))
-      (Float / (Float + (Float * (Float from hi) k) (Float from (>> lo 9)))
-               (Float * (Float * (Float from 32768) (Float from 65536)) k))))
+    (if (null? (first %rand-float-parts))
+      (let ((k (Float from 4194304)))
+        (%set-first! %rand-float-parts k)
+        (%set-rest! %rand-float-parts (Float * (Float * (Float from 32768) (Float from 65536)) k)))
+      ())
+    (let ((hi (self %bits)) (lo (self %bits)))
+      (Float / (Float + (Float * (Float from hi) (first %rand-float-parts)) (Float from (int>> lo 9)))
+               (rest %rand-float-parts))))
 
   (method uuid (self)
     (doc "A random version-4 UUID string from this source -- 16 bytes with the version (byte 6) and IETF-variant (byte 8) bits set, rendered 8-4-4-4-12 lowercase hex (#375). A seeded software source yields reproducible UUIDs (tests); (Random hw) yields real ones. Late-bound: needs x/codec/hex loaded."
