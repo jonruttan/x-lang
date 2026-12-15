@@ -9,7 +9,9 @@ the exchanges ask for ('insecure), and one without it is refused: its
 CertificateVerify, RSA-PSS (scheme 2052), holds, and then the
 certificate, made with a common name alone, names no host.  connect
 builds every engine it uses before it dials (ready!), so the file
-carries the weight and the timeout of engine builds.  Last, accept, the
+carries the weight and the timeout of engine builds.  A chain that ends
+at a root made for the run is checked against the roots the caller
+gives.  Last, accept, the
 server's side, against `openssl s_client` and x's own client, and a
 request for a client certificate, declined.
 
@@ -157,6 +159,66 @@ checked; the reader collects between records, as a caller of Tls13 does.
 ```
 ---
     (100000 "db8f1d69251d95e2c88268d3c540533cc5182e0e33065a6f3f322f606a574489")
+
+## roots of the caller's own
+
+### (roots . ROOTS): a private root accepted when given, and nothing else is
+
+Two roots are made for the run, with one subject name and a key each, and
+the first signs a certificate for `localhost`.  `s_server` sends that
+certificate alone.  Given the first root -- as a list of parsed
+certificates, or as a function from an issuer's name to the roots that
+bear it -- the client takes the server and reads its page.  Without the
+option the chain is walked to Mozilla's roots, which do not hold it; the
+second root has the issuer's name and not its key; and an option that is
+present and empty trusts nothing: each is refused.  The name is still
+checked against a private root.
+
+```x
+(do (import x/net/tls13) (import x/net/x509) (import x/sys/socket) (import x/sys/posix) (import x/sys/proc) (import x/sys/file)
+  (def %t13c-dir (Str8 append "/tmp/x-lang-tls13c-" (%number->str (Sys getpid))))
+  (def %t13c-probe (Socket tcp-listen 0))
+  (def %t13c-port (Socket local-port %t13c-probe))
+  (Socket close %t13c-probe)
+  (Proc run! (list "/bin/sh" "-c"
+    (Str8 append "mkdir -p " %t13c-dir " && cd " %t13c-dir
+      " && openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -days 1 -subj /CN=x-lang-spec-root >/dev/null 2>&1"
+      " && openssl req -x509 -newkey rsa:2048 -nodes -keyout other.key -out other.crt -days 1 -subj /CN=x-lang-spec-root >/dev/null 2>&1"
+      " && openssl req -new -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -subj /CN=localhost >/dev/null 2>&1"
+      " && echo subjectAltName=DNS:localhost > ext"
+      " && openssl x509 -req -in leaf.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile ext -out leaf.crt >/dev/null 2>&1"
+      " && { openssl s_server -quiet -www -tls1_3 -accept " (%number->str %t13c-port)
+      " -cert leaf.crt -key leaf.key >/dev/null 2>&1 & echo $! > pid; } && sleep 1")))
+  (def %t13c-roots
+    (fn (_ name)
+      (List map (fn (_ der) (X509 parse der)) (X509 from-pem (File read-all (Str8 append %t13c-dir "/" name))))))
+  (def %t13c-read
+    (fn (self s acc)
+      (let ((r (Tls13 recv-run s 4096)))
+        (if (null? r) acc (self s (Str8 append acc (Str8 slice 0 (rest r) (first r))))))))
+  ; one connection with OPTS: #t when the page came, or the error raised
+  (def %t13c-try
+    (fn (_ opts)
+      (guard (e (list (Err label e) (e msg)))
+        (let ((s (Tls13 connect "127.0.0.1" %t13c-port opts)))
+          (do (Tls13 send s "GET / HTTP/1.0\r\n\r\n")
+              (def page (%t13c-read s ""))
+              (Tls13 close s)
+              (Str8 starts? "HTTP/1.0 200" page))))))
+  (def %t13c-result
+    (guard (e (list 'raised (Err label e) (e msg)))
+      (let ((ca (%t13c-roots "ca.crt")) (other (%t13c-roots "other.crt")))
+        (list (%t13c-try (list (pair 'host "localhost") (pair 'roots ca)))
+              (%t13c-try (list (pair 'host "localhost") (pair 'roots (fn (_ name) ca))))
+              (%t13c-try (list (pair 'host "localhost")))
+              (%t13c-try (list (pair 'host "localhost") (pair 'roots other)))
+              (%t13c-try (list (pair 'host "localhost") (pair 'roots ())))
+              (%t13c-try (list (pair 'host "example.test") (pair 'roots ca)))))))
+  (Proc run! (list "/bin/sh" "-c" (Str8 append "kill $(cat " %t13c-dir "/pid) 2>/dev/null; rm -rf " %t13c-dir)))
+  (write %t13c-result))
+```
+---
+    (#t #t ('io "Tls13: X509: no path to a trusted root") ('io "Tls13: X509: no path to a trusted root") ('io "Tls13: X509: no path to a trusted root") ('io "Tls13: X509: the server's certificate does not name example.test"))
 
 ## the engines
 
