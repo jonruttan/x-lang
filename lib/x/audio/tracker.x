@@ -576,6 +576,8 @@
 ;   e MS,P,N    echo: the note again MS ms later at P percent (50), N times
 ;               (1), each at P percent of the one before
 ;
+; A v or a t of one number is none, and ends the one before.
+;
 ; and three that are the song's time, not the note's, from their row on
 ; (see the module's notes): m NUM,DEN the tick rate, k N the ticks a row,
 ; h N the row held N rows more.
@@ -726,13 +728,13 @@
     (def bends
       (List append (list 0 end)
         (List flat-map (fn (_ sp) (%marks (first sp) (first (rest sp)) tick)) arps)
-        (List flat-map (fn (_ sp) (%marks (first sp) (first (rest sp)) (int/ (vib-per sp) 4))) vibs)
+        (List flat-map (fn (_ sp) (%marks (first sp) (first (rest sp)) (int/ (vib-per sp) 4))) (List filter two? vibs))
         (List flat-map (fn (_ sp) (list (first sp) (first (rest sp)))) slides)
         (if (null? glide) () (list (rest glide)))))
     (list (if (if (null? fades) (null? trems) #f) base
             (%path (%times (List append (List map first base) (list 0 end)
                                         (List flat-map (fn (_ sp) (list (first sp) (first (rest sp)))) fades)
-                                        (List flat-map (fn (_ sp) (%marks (first sp) (first (rest sp)) (int/ (trem-per sp) 2))) trems))
+                                        (List flat-map (fn (_ sp) (%marks (first sp) (first (rest sp)) (int/ (trem-per sp) 2))) (List filter two? trems)))
                            end)
                    (fn (_ t right) (int/ (int* (%env-level base t) (factor t right)) 100))))
           (if (if (null? arps) (if (null? vibs) (if (null? slides) (null? glide) #f) #f) #f) ()
