@@ -1,5 +1,6 @@
 # Tracker: a song of patterns played into a mixer row by row
 # @weight 3
+# @timeout-scale 4
 
 A song is the forms a .xon file reads as. The cases play songs into a
 mixer at 8000 frames a second, 256 a block, and read where they have
