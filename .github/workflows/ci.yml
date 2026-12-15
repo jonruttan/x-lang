@@ -149,6 +149,12 @@ jobs:
         run: make engine
       - name: Build
         run: make
+      # An installed tree's state image (tools/check/image-smoke.sh).  The
+      # gates job runs it on macOS and x86-64 Linux; this leg has no gates
+      # job, and arm64 Linux is where x-os met x-lang#1583's crash.
+      - name: Installed image (arm64)
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: make check-image-smoke
       - name: C specs
         run: make test-c
       # x/sys/sdl's spec loads the host's libSDL3; Linux builds it from the
