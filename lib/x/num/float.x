@@ -4,7 +4,7 @@
 
 (import x/type/class)
 ; Fetch the tokenizer prims from the catalogue (ns `buf`/`tok` are de-registered, R5).
-(import x/core/doors tok-read-str str-append char->int ffi-dlopen ffi-dlsym int% int* int+ int/ int= io-display-to-str obj-make obj-ref obj-set! ptr->int ptr-call ptr-ref str-byte-len str-byte-ref str-byte-sub type-by-atom type-from-cell type-make type-make-instance type-of type-push-call type-push-op type? image-recache-hook! image-transient!)
+(import x/core/doors tok-read-str str-append char->int ffi-dlopen ffi-dlsym int% int* int+ int/ int< int= io-display-to-str obj-make obj-ref obj-set! ptr->int ptr-call ptr-ref str-byte-len str-byte-ref str-byte-sub type-by-atom type-from-cell type-make type-make-instance type-of type-push-call type-push-op type? image-recache-hook! image-transient!)
 
 ; Fetch the type-system helpers from the catalogue (registered by sys/type.x).
 
@@ -261,37 +261,37 @@
 
 (set! float-exp-digits
   (fn (_ buffer score chr)
-    (if (and (>= chr 48) (<= chr 57))
+    (if (if (int< 47 chr) (int< chr 58) #f)
       float-exp-digits
       (%seq (%buffer-unread buffer) (%score-set score 1 buffer)))))
 
 ; After the exponent's sign: one digit at least
 (def float-exp-first
   (fn (_ buffer score chr)
-    (if (and (>= chr 48) (<= chr 57)) float-exp-digits ())))
+    (if (if (int< 47 chr) (int< chr 58) #f) float-exp-digits ())))
 
 ; After e or E: a sign or a digit
 (def float-exp-sign
   (fn (_ buffer score chr)
-    (if (or (= chr 43) (= chr 45))
+    (if (if (int= chr 43) #t (int= chr 45))
       float-exp-first
-      (if (and (>= chr 48) (<= chr 57)) float-exp-digits ()))))
+      (if (if (int< 47 chr) (int< chr 58) #f) float-exp-digits ()))))
 
 ; After first fractional digit: continue digits, start an exponent, or score
 (def float-frac ())
 
 (set! float-frac
   (fn (_ buffer score chr)
-    (if (and (>= chr 48) (<= chr 57))
+    (if (if (int< 47 chr) (int< chr 58) #f)
       float-frac
-      (if (or (= chr 101) (= chr 69))
+      (if (if (int= chr 101) #t (int= chr 69))
         float-exp-sign
         (%seq (%buffer-unread buffer) (%score-set score 1 buffer))))))
 ; Must see at least one digit after '.'
 
 (def float-first-frac
   (fn (_ buffer score chr)
-    (if (and (>= chr 48) (<= chr 57))
+    (if (if (int< 47 chr) (int< chr 58) #f)
       (%seq (%score-set score 1 buffer) float-frac)
       ())))
 ; Integer part: digits until '.'
@@ -300,15 +300,15 @@
 
 (set! float-int-digits
   (fn (_ buffer score chr)
-    (if (and (>= chr 48) (<= chr 57))
+    (if (if (int< 47 chr) (int< chr 58) #f)
       float-int-digits
-      (if (= chr 46) float-first-frac ()))))
+      (if (int= chr 46) float-first-frac ()))))
 ; Sign: a '-' entry must see a digit next, so a lone '-' (the operator)
 ; and '-.' fall through to the symbol type unclaimed.
 
 (def float-neg-int
   (fn (_ buffer score chr)
-    (if (and (>= chr 48) (<= chr 57)) float-int-digits ())))
+    (if (if (int< 47 chr) (int< chr 58) #f) float-int-digits ())))
 ; --- The math library ---
 ; Try libm.so.6 (Linux), libm.dylib (macOS), then fall back to current process
 
@@ -651,47 +651,50 @@
 ; types go in ahead of the one that takes anything.
 (import x/type/base)
 
-(def %text-blank?
-  (fn (_ chr) (if (= chr 32) #t (if (>= chr 9) (<= chr 13) #f))))
-
 (def %text-blank ())
 (set! %text-blank
   (fn (_ buffer score chr)
-    (if (%text-blank? chr)
+    (if (if (int= chr 32) #t (if (int< 8 chr) (int< chr 14) #f))
       %text-blank
       (%seq (%buffer-unread buffer) (%score-set score -1 buffer)))))
 (def %text-blank-entry
-  (fn (_ buffer score chr) (if (%text-blank? chr) %text-blank ())))
+  (fn (_ buffer score chr)
+    (if (if (int= chr 32) #t (if (int< 8 chr) (int< chr 14) #f))
+      %text-blank
+      ())))
 
 (def %text-float-entry
   (fn (_ buffer score chr)
-    (if (and (>= chr 48) (<= chr 57))
+    (if (if (int< 47 chr) (int< chr 58) #f)
       float-int-digits
-      (if (= chr 45) float-neg-int ()))))
+      (if (int= chr 45) float-neg-int ()))))
 
 (def %text-digits ())
 (set! %text-digits
   (fn (_ buffer score chr)
-    (if (and (>= chr 48) (<= chr 57))
+    (if (if (int< 47 chr) (int< chr 58) #f)
       %text-digits
       (%seq (%buffer-unread buffer) (%score-set score 1 buffer)))))
 (def %text-sign
   (fn (_ buffer score chr)
-    (if (and (>= chr 48) (<= chr 57)) %text-digits ())))
+    (if (if (int< 47 chr) (int< chr 58) #f) %text-digits ())))
 (def %text-integer-entry
   (fn (_ buffer score chr)
-    (if (and (>= chr 48) (<= chr 57))
+    (if (if (int< 47 chr) (int< chr 58) #f)
       %text-digits
-      (if (or (= chr 45) (= chr 43)) %text-sign ()))))
+      (if (if (int= chr 45) #t (int= chr 43)) %text-sign ()))))
 
 (def %text-other ())
 (set! %text-other
   (fn (_ buffer score chr)
-    (if (%text-blank? chr)
+    (if (if (int= chr 32) #t (if (int< 8 chr) (int< chr 14) #f))
       (%seq (%buffer-unread buffer) (%score-set score 1 buffer))
       %text-other)))
 (def %text-other-entry
-  (fn (_ buffer score chr) (if (%text-blank? chr) () %text-other)))
+  (fn (_ buffer score chr)
+    (if (if (int= chr 32) #t (if (int< 8 chr) (int< chr 14) #f))
+      ()
+      %text-other)))
 
 ; What a token reads as: one of two symbols, so a read makes no object in
 ; the tokenizer base.

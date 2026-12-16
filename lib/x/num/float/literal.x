@@ -24,9 +24,9 @@
 ; the interpreted one.
 (def %float-literal-analyse
   (eval (lit (fn (_ buffer score chr)
-               (if (and (>= chr 48) (<= chr 57))
+               (if (if (int< 47 chr) (int< chr 58) #f)
                  float-int-digits
-                 (if (= chr 45) float-neg-int ()))))
+                 (if (int= chr 45) float-neg-int ()))))
         (module x/num/float)))
 
 ; The token's text is strtod's to read.
