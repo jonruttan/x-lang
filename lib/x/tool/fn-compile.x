@@ -1201,15 +1201,73 @@
     (set! %fc-either? (first (rest (rest (rest (rest flags))))))
     r))
 
+; The defs of BODY that bind in its own frame: a fn literal's body and a
+; let's body are frames of their own, so their defs are not BODY's.
+(def %fc-frame-defs
+  (fn (_ body)
+    (def acc (pair () ()))
+    ((fn (walk e)
+       (when (pair? e)
+         (match
+           ((eq? (first e) (lit lit)) ())
+           ((and %fc-fn? (eq? (first e) (lit fn))) ())
+           ((and %fc-let? (eq? (first e) (lit let))) ())
+           (#t
+             (do
+               (when (and (eq? (first e) (lit def)) (pair? (rest e)) (symbol? (first (rest e)))
+                          (not (%fc-memq (first (rest e)) (first acc))))
+                 (%set-first! acc (pair (first (rest e)) (first acc))))
+               ((fn (each l) (when (pair? l) (do (walk (first l)) (each (rest l))))) e))))))
+     body)
+    (first acc)))
+
+; The names E reads that nothing in E binds, in the order they first
+; appear.  A fn literal binds its parameters and the defs of its frame in
+; its body; a let binds its names and its frame's defs in its body, and
+; its values are read outside them.  Any other form binds nothing, so a
+; name a form binds that is not one of these is counted as read.
+(def %fc-free-names
+  (fn (_ e)
+    (def acc (pair () ()))
+    (def walk ())
+    (def each (fn (self l bound) (when (pair? l) (do (walk (first l) bound) (self (rest l) bound)))))
+    (def body-of
+      (fn (_ body names bound)
+        (each body (%append names (%append (%fc-frame-defs body) bound)))))
+    (set! walk
+      (fn (_ x bound)
+        (match
+          ((symbol? x)
+            (unless (or (%fc-memq x bound) (%fc-memq x (first acc)))
+              (%set-first! acc (pair x (first acc)))))
+          ((not (pair? x)) ())
+          ((eq? (first x) (lit lit)) ())
+          ((and %fc-fn? (eq? (first x) (lit fn)) (pair? (rest x)))
+            (body-of (rest (rest x)) (%fc-flat (first (rest x))) bound))
+          ((and %fc-let? (eq? (first x) (lit let)) (pair? (rest x))
+                (List list? (first (rest x))) (List all? %fc-let-binding? (first (rest x))))
+            (do
+              (List map (fn (_ b) (walk (first (rest b)) bound)) (first (rest x)))
+              (body-of (rest (rest x)) (List map first (first (rest x))) bound)))
+          ((and %fc-let? (eq? (first x) (lit let)) (pair? (rest x)) (symbol? (first (rest x)))
+                (pair? (rest (rest x))) (List list? (first (rest (rest x))))
+                (List all? %fc-let-binding? (first (rest (rest x)))))
+            (do
+              (List map (fn (_ b) (walk (first (rest b)) bound)) (first (rest (rest x))))
+              (body-of (rest (rest (rest x)))
+                (pair (first (rest x)) (List map first (first (rest (rest x))))) bound)))
+          (#t ((fn (self l) (if (pair? l) (do (walk (first l) bound) (self (rest l))) (walk l bound))) x)))))
+    (walk e ())
+    (List reverse (first acc))))
+
 ; The locals of F the literal R reads, in the order they appear: names of F
-; that are not R's parameters or the defs of its body.
+; that nothing in R binds.
 (def %fc-held-locals
   (fn (_ r m)
     (def known (%append %fc-outer (List map rest m)))
-    (def own (%append (%fc-flat (first (rest r))) (%fc-defs (rest (rest r)))))
     (def held
-      (List filter (fn (_ s) (and (not (eq? s (lit _))) (%fc-memq s known) (not (%fc-memq s own))))
-        (%fc-mentions r)))
+      (List filter (fn (_ s) (and (not (eq? s (lit _))) (%fc-memq s known)))
+        (%fc-free-names r)))
     (when (List any? (fn (_ s) (%fc-memq s held)) (%fc-writes (rest (rest r))))
       (%fc-refuse "a fn literal that sets a local of the function"))
     held))
@@ -1669,7 +1727,11 @@
           (def v (eval sym env))
           (if (and (eq? (Fn label v) (lit fn)) (obj-same? (Fn env v) env)
                    (not (List any? (fn (_ c) (obj-same? c v)) %fc-compiled)))
-            (pair (compile-fn! sym v) acc)
+            ; Each compile's rewrite is garbage once it is done: collected
+            ; here, it is not held while the next closure compiles.
+            (do (def made (compile-fn! sym v))
+                (Heap collect)
+                (pair made acc))
             acc))
         () (Env names env)))))
 
