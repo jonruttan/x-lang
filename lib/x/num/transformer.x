@@ -81,6 +81,7 @@
 (import x/num/matrix)
 (import x/num/neural)
 (import x/num/gpu)
+(import x/sys/darwin/metal)
 (import x/sys/gc)
 (import x/tool/word-form word-form-pure)
 (import x/core/doors int* int+ int- int/ int% int->ptr int< int= mem-cmp mem-copy mem-set obj-ref ptr->int ptr-ref-word ptr-set-word!
@@ -639,10 +640,23 @@
 
 ; The counts a layer's thread may take, each with the name its kernel's
 ; pipeline is kept under and its form.  V3D runs a thread of 8 the faster
-; and Metal one of 4, so both are measured; 16 runs slower than 8 on V3D.
+; than one of 4; 16 runs slower than 8 on V3D.
 (def %tf-layer-counts
   (List map (fn (_ e) (list (first e) (rest e) (%tf-layer-form-of (first e))))
     (list (pair 4 (lit layer-4)) (pair 8 (lit layer-8)))))
+
+; The most columns a layer's thread takes on Metal.  A pass there that
+; runs the kernel of 8 can stop with a GPU hang error
+; (kIOGPUCommandBufferCallbackErrorHang), and Metal runs 4 the faster, so
+; Metal is never given the kernel of 8, to time or to run.
+(def %tf-layer-metal-most 4)
+
+; The entries of %tf-layer-counts this host's device may take.
+(def %tf-layer-counts-here
+  (fn (_)
+    (if (same? (Gpu %backend) Metal)
+      (List filter (fn (_ e) (if (int< %tf-layer-metal-most (first e)) #f #t)) %tf-layer-counts)
+      %tf-layer-counts)))
 
 ; A layer's choice is (ENTRY ADJACENT): an entry of %tf-layer-counts, and
 ; whether its columns are side by side.
@@ -705,8 +719,9 @@
 (def %tf-layer-chosen (pair () ()))
 
 ; The choice the device runs a layer step fastest with: A the input row,
-; W the weight, PART the parts, ROWS by COLS the weight's extent.  Of
-; equal times the earlier in %tf-layer-counts is kept, side by side first.
+; W the weight, PART the parts, ROWS by COLS the weight's extent.  Only
+; the counts the device may take are timed.  Of equal times the earlier
+; in %tf-layer-counts is kept, side by side first.
 (def %tf-layer-measure
   (fn (_ a w part rows cols)
     (let ((timed
@@ -723,7 +738,7 @@
                           (Heap collect)
                           (pair t choice)))))
                   (list #t #f)))
-              %tf-layer-counts)))
+              (%tf-layer-counts-here))))
       (rest (List fold (fn (_ best x) (if (int< (first x) (first best)) x best))
               (first timed) (rest timed))))))
 
@@ -742,9 +757,12 @@
               choice)
             (rest known)))
         (let ((e (List find (fn (_ e) (= (first e) (first forced))) %tf-layer-counts)))
-          (if (null? e)
-            (Err raise (lit value) "Transformer: a layer's thread takes 4 or 8 columns" (first forced))
-            (list e (eq? (List ref 1 forced) (lit adjacent)))))))))
+          (match
+            ((null? e)
+             (Err raise (lit value) "Transformer: a layer's thread takes 4 or 8 columns" (first forced)))
+            ((null? (List find (fn (_ h) (= (first h) (first e))) (%tf-layer-counts-here)))
+             (Err raise (lit value) "Transformer: this device's layer threads do not take that many columns" (first forced)))
+            (#t (list e (eq? (List ref 1 forced) (lit adjacent))))))))))
 
 ; The second adds a column's 32 parts up with its bias, and does with the
 ; sum v what the layer is for: BUFFERS are the kernel's own after the
@@ -1358,11 +1376,18 @@
                             (lit held) held (lit work) (pair () ()) (lit turned) (pair () ())))))))))))
 
     (method %layout (self (param choice LIST|NIL "a count, 4 or 8, and 'adjacent or 'spread; or nil to measure"))
-      (doc "Set the layout the layer steps of work made from now on take: a layer's thread takes the count's columns, side by side ('adjacent) or spread across the layer ('spread). nil, the default, times the four on the device, once for each extent of weight, and takes the fastest. A count other than 4 or 8 raises a label 'value when work is made."
+      (doc "Set the layout the layer steps of work made from now on take: a layer's thread takes the count's columns, side by side ('adjacent) or spread across the layer ('spread). nil, the default, times each layout the device may take, once for each extent of weight, and takes the fastest. Metal takes 4 only. A count other than 4 or 8, or one the device may not take, raises a label 'value when work is made."
         (returns ANY "nil")
-        (sample "(Transformer %layout (list 8 (lit spread)))" "nil"))
+        (sample "(Transformer %layout (list 4 (lit spread)))" "nil"))
       (%set-first! %tf-layout choice)
       ())
+
+    (method %layouts (self)
+      (doc "The layouts %layout may set on this host's device, each a count and 'adjacent or 'spread. The specs run each."
+        (returns LIST "The layouts; on Metal those of 4 columns")
+        (sample "(Transformer %layouts)" "((4 adjacent) (4 spread)) on Metal"))
+      (List flat-map (fn (_ e) (list (list (first e) (lit adjacent)) (list (first e) (lit spread))))
+        (%tf-layer-counts-here)))
 
     (method %score-way (self (param choice SYMBOL|NIL "'score, 'score-row, 'score-rows, 'score-layer, or nil to measure"))
       (doc "Set the way the score step of work made from now on works a score out: a row to a team ('score), a row to a thread ('score-row), four rows to a thread ('score-rows), or as a layer of a turned copy of the items ('score-layer), which takes as much memory again as the items. nil, the default, times the four on the device, once for each extent of the items, and takes the fastest. A name not among them raises a label 'value when work is made."
