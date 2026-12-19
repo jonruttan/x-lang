@@ -217,9 +217,12 @@
     (note "A script reaches the caller only through what (sb bind) gives it.")
     (example "(do (import x/type/script-base) ((ScriptBase make) eval (lit (+ 1 2))))" "3")
     (example "(do (import x/type/script-base) (guard (e e) ((ScriptBase make) eval (lit (first 5)))))" "\"first: takes a pair\""))
-  (doc base "The Base the script runs in.")
-  (doc left "A cell whose first is the steps left, or nil for no limit.")
-  (doc kept "A cell whose first is every word and bound value the base holds, kept here so that a collect in the caller keeps them.")
+  (doc base "The Base the script runs in."
+    (example "(do (import x/type/script-base) (Base base? ((ScriptBase make) base)))" "#t"))
+  (doc left "A cell whose first is the steps left, or nil for no limit."
+    (example "(do (import x/type/script-base) (def sb (ScriptBase make)) (sb steps! 7) (first (sb left)))" "7"))
+  (doc kept "A cell whose first is every word and bound value the base holds, kept here so that a collect in the caller keeps them."
+    (example "(do (import x/type/script-base) (null? (first ((ScriptBase make) kept))))" "#f"))
   (method eval (self (param form ANY "The form to evaluate (quote it -- it is a value here)"))
     (doc "Evaluate FORM in the script base.  What it raises reaches the caller's guard."
       (returns ANY "The form's value")
