@@ -493,16 +493,16 @@
         (def longest-last (fn (_ axes) (longest-last-of axes (most (rest axes) (first axes)))))
         ; The runs of the axes LEFT from the offsets OFFS: the last axis is
         ; the run, and each one before it is stepped along.
+        (def walk-along
+          (fn (go walk each inner offs n steps j)
+            (match
+              ((int< j n) (do (walk each inner offs) (go walk each inner (map2 int+ offs steps) n steps (int+ j 1))))
+              (#t ()))))
         (def walk
-          (fn (_ each left offs)
+          (fn (walk each left offs)
             (match
               ((null? (rest left)) (each offs (rest (first left)) (first (first left))))
-              (#t (walk-along each (rest left) offs (first (first left)) (rest (first left)) 0)))))
-        (def walk-along
-          (fn (go each inner offs n steps j)
-            (match
-              ((int< j n) (do (walk each inner offs) (go each inner (map2 int+ offs steps) n steps (int+ j 1))))
-              (#t ()))))
+              (#t (walk-along walk each (rest left) offs (first (first left)) (rest (first left)) 0)))))
         (def runs-of
           (fn (_ sts each free axes)
             (match
@@ -730,42 +730,42 @@
         (def number? (fn (_ x) (match ((type? x int-t) #t) (#t (type? x float)))))
         ; The extent the nesting gives, read down the first elements.
         (def shape-of
-          (fn (_ x) (match ((pair? x) (pair (len x 0) (shape (first x)))) ((null? x) (list 0)) (#t ()))))
-        (def shape (fn (_ x) (match ((number? x) ()) (#t (shape-of (items x))))))
+          (fn (_ shape x) (match ((pair? x) (pair (len x 0) (shape (first x)))) ((null? x) (list 0)) (#t ()))))
+        (def shape (fn (shape x) (match ((number? x) ()) (#t (shape-of shape (items x))))))
         ; What the elements of XS are: 0 integers all, 1 a real among them,
         ; 2 a complex number among them.
         (def kind-real (fn (_ k) (match ((int< k 1) 1) (#t k))))
         (def kind-within
-          (fn (_ x k) (match ((pair? x) (kind x k)) ((null? x) k) ((cx? x) 2) (#t (kind-real k)))))
+          (fn (_ kind x k) (match ((pair? x) (kind x k)) ((null? x) k) ((cx? x) 2) (#t (kind-real k)))))
         (def kind-with
-          (fn (_ x k)
-            (match ((type? x int-t) k) ((type? x float) (kind-real k)) (#t (kind-within (items x) k)))))
+          (fn (_ kind x k)
+            (match ((type? x int-t) k) ((type? x float) (kind-real k)) (#t (kind-within kind (items x) k)))))
         (def kind
-          (fn (go xs k)
-            (match ((null? xs) k) ((int= k 2) 2) (#t (go (rest xs) (kind-with (first xs) k))))))
+          (fn (kind xs k)
+            (match ((null? xs) k) ((int= k 2) 2) (#t (kind (rest xs) (kind-with kind (first xs) k))))))
         (def differ
           (fn (_ x) (Err raise (lit value) "Tensor from: the lists at one depth differ in length" x)))
         ; The siblings XS, each of extent EXT, stored from element I: the
         ; element after the last stored.  ROW, when not (), stores a list of
         ; elements itself.
         (def lay-within
-          (fn (_ x ext i put a row)
+          (fn (_ lay x ext i put a row)
             (match ((null? row) (lay x (rest ext) i put a row))
                    ((null? (rest ext)) (row x i put a))
                    (#t (lay x (rest ext) i put a row)))))
         (def lay-one
-          (fn (_ x ext i put a row)
+          (fn (_ lay x ext i put a row)
             (match
               ((null? ext) (match ((pair? x) (differ x)) ((null? x) (differ x)) (#t (do (put a i x) (int+ i 1)))))
-              ((pair? x) (match ((int= (len x 0) (first ext)) (lay-within x ext i put a row)) (#t (differ x))))
-              ((null? x) (match ((int= (first ext) 0) (lay-within x ext i put a row)) (#t (differ x))))
+              ((pair? x) (match ((int= (len x 0) (first ext)) (lay-within lay x ext i put a row)) (#t (differ x))))
+              ((null? x) (match ((int= (first ext) 0) (lay-within lay x ext i put a row)) (#t (differ x))))
               (#t (differ x)))))
         (def lay
-          (fn (go xs ext i put a row)
+          (fn (lay xs ext i put a row)
             (match
               ((null? xs) i)
-              (#t (go (rest xs) ext
-                    (lay-one (match ((number? (first xs)) (first xs)) (#t (items (first xs)))) ext i put a row)
+              (#t (lay (rest xs) ext
+                    (lay-one lay (match ((number? (first xs)) (first xs)) (#t (items (first xs)))) ext i put a row)
                     put a row)))))
         ; An f64 tensor's row: a Float's double is stored as it is, and any
         ; other element goes the way lay takes it.
