@@ -270,10 +270,9 @@
     ; A state is (ENC EXTENT STRIDES OFFSET DATA); OTHER is a state or a number.
     (%fast-cell (pair () ()))
     (method %fast (self)
-      (if (null? (first (self %fast-cell)))
-        (%set-first! (self %fast-cell) (self %make-fast))
-        ())
-      (first (self %fast-cell)))
+      (def cell (self %fast-cell))
+      (match ((null? (first cell)) (%set-first! cell (self %make-fast))) (#t ()))
+      (first cell))
 
     ; Scratch words: A 0, B 1, O 2 (addresses), AS 3, BS 4, OS 5 (strides),
     ; CNT 6, K 7, BUDGET 8, the i64 accumulator 13 and fill value 14; the f64
@@ -290,52 +289,66 @@
             (window (self %window)) (step-cost (self %step-cost)) (run-cost (self %run-cost))
             (jit-after (self %jit-after)) (big 1073741823))
         ; --- lists, without a dispatch a call
-        (def len (fn (go l n) (if (null? l) n (go (rest l) (int+ n 1)))))
-        (def nth (fn (go k l) (if (int= k 0) (first l) (go (int- k 1) (rest l)))))
-        (def rev (fn (go l acc) (if (null? l) acc (go (rest l) (pair (first l) acc)))))
-        (def every (fn (go p l) (if (null? l) #t (if (p (first l)) (go p (rest l)) #f))))
-        (def map1 (fn (go f l) (if (null? l) () (pair (f (first l)) (go f (rest l))))))
-        (def map2 (fn (go f a b) (if (null? a) () (pair (f (first a) (first b)) (go f (rest a) (rest b))))))
-        (def map3 (fn (go f a b c) (if (null? a) () (pair (f (first a) (first b) (first c)) (go f (rest a) (rest b) (rest c))))))
-        (def same (fn (go a b) (if (null? a) (null? b) (if (null? b) #f (if (int= (first a) (first b)) (go (rest a) (rest b)) #f)))))
+        ; These closures run for every operation, however small its tensors,
+        ; so they are written in match, def and fn: an if costs 10 objects
+        ; a use and a let 58 or more (x/core/control), a match none and a
+        ; def in a fn's body about 2.
+        (def len (fn (go l n) (match ((null? l) n) (#t (go (rest l) (int+ n 1))))))
+        (def nth (fn (go k l) (match ((int= k 0) (first l)) (#t (go (int- k 1) (rest l))))))
+        (def rev (fn (go l acc) (match ((null? l) acc) (#t (go (rest l) (pair (first l) acc))))))
+        (def every (fn (go p l) (match ((null? l) #t) ((p (first l)) (go p (rest l))) (#t #f))))
+        (def map1 (fn (go f l) (match ((null? l) ()) (#t (pair (f (first l)) (go f (rest l)))))))
+        (def map2 (fn (go f a b) (match ((null? a) ()) (#t (pair (f (first a) (first b)) (go f (rest a) (rest b)))))))
+        (def same
+          (fn (go a b)
+            (match ((null? a) (null? b)) ((null? b) #f) ((int= (first a) (first b)) (go (rest a) (rest b))) (#t #f))))
+        ; One X for each element of L.
+        (def each-as (fn (go l x) (match ((null? l) ()) (#t (pair x (go (rest l) x))))))
         ; --- states
         (def enc-of (fn (_ st) (first st)))
         (def ext-of (fn (_ st) (first (rest st))))
         (def str-of (fn (_ st) (first (rest (rest st)))))
         (def off-of (fn (_ st) (first (rest (rest (rest st))))))
         (def data-of (fn (_ st) (first (rest (rest (rest (rest st)))))))
-        (def size-of (fn (go ext) (if (null? ext) 1 (int* (first ext) (go (rest ext))))))
-        (def row-major
-          (fn (go ext) (if (null? ext) () (let ((r (go (rest ext)))) (pair (if (null? r) 1 (int* (first (rest ext)) (first r))) r)))))
-        (def contig? (fn (_ st) (if (int< (size-of (ext-of st)) 2) #t (same (row-major (ext-of st)) (str-of st)))))
+        (def size-of (fn (go ext) (match ((null? ext) 1) (#t (int* (first ext) (go (rest ext)))))))
+        (def row-major-on (fn (_ ext r) (pair (match ((null? r) 1) (#t (int* (first (rest ext)) (first r)))) r)))
+        (def row-major (fn (go ext) (match ((null? ext) ()) (#t (row-major-on ext (go (rest ext)))))))
+        (def contig?
+          (fn (_ st) (match ((int< (size-of (ext-of st)) 2) #t) (#t (same (row-major (ext-of st)) (str-of st))))))
         (def width (fn (_ enc) (match ((eq? enc c128) 16) ((eq? enc f32) 4) (#t 8))))
         ; f64 and f32 are the encodings whose elements a kernel holds as doubles.
-        (def real? (fn (_ enc) (if (eq? enc f64) #t (eq? enc f32))))
+        (def real? (fn (_ enc) (match ((eq? enc f64) #t) (#t (eq? enc f32)))))
         ; The address of element 0's region: a string's bytes, or the address
         ; of bytes another module keeps.
-        (def base
-          (fn (_ st)
-            (let ((d (data-of st)))
-              (if (pair? d)
-                (if (int= (first d) 0) (Err raise (lit state) "Tensor: its bytes were given back" ()) (first d))
-                (ptr->int (str->ptr d))))))
+        (def base-of
+          (fn (_ d)
+            (match
+              ((pair? d)
+                (match ((int= (first d) 0) (Err raise (lit state) "Tensor: its bytes were given back" ()))
+                       (#t (first d))))
+              (#t (ptr->int (str->ptr d))))))
+        (def base (fn (_ st) (base-of (data-of st))))
         (def addr (fn (_ st) (int+ (base st) (int* (width (enc-of st)) (off-of st)))))
         (def make (fn (_ enc ext str off data) (list enc ext str off data)))
+        (def at-least-1 (fn (_ n) (match ((int< n 1) 1) (#t n))))
         (def new
           (fn (_ enc ext)
-            (make enc ext (row-major ext) 0 (str-make (int* (width enc) (let ((n (size-of ext))) (if (int< n 1) 1 n)))))))
+            (list enc ext (row-major ext) 0 (str-make (int* (width enc) (at-least-1 (size-of ext)))))))
         (def view (fn (_ st ext str off) (make (enc-of st) ext str off (data-of st))))
         ; --- elements
         (def bits
           (fn (_ x) (match ((type? x float) (first x)) ((type? x int-t) (i->d x)) (#t (first (float-of x))))))
         (def int-of
-          (fn (_ x) (if (type? x int-t) x (Err raise (lit type) "Tensor: an i64 element is an integer" x))))
+          (fn (_ x) (match ((type? x int-t) x) (#t (Err raise (lit type) "Tensor: an i64 element is an integer" x)))))
         (def cx-cell (pair () ()))
-        (def cx (fn (_) (if (null? (first cx-cell)) (%set-first! cx-cell (Tensor %complex)) ()) (first cx-cell)))
-        (def cx? (fn (_ x) (if (type? x int-t) #f (if (type? x float) #f (type? x (first (cx)))))))
+        (def cx
+          (fn (_) (match ((null? (first cx-cell)) (%set-first! cx-cell (Tensor %complex))) (#t ())) (first cx-cell)))
+        (def cx? (fn (_ x) (match ((type? x int-t) #f) ((type? x float) #f) (#t (type? x (first (cx)))))))
         (def make-complex (fn (_ re im) ((rest (cx)) re im)))
-        (def re-of (fn (_ x) (if (cx? x) (first (first x)) x)))
-        (def im-of (fn (_ x) (if (cx? x) (rest (first x)) 0)))
+        (def re-of (fn (_ x) (match ((cx? x) (first (first x))) (#t x))))
+        (def im-of (fn (_ x) (match ((cx? x) (rest (first x))) (#t 0))))
+        (def no-complex
+          (fn (_ x) (match ((cx? x) (Err raise (lit type) "Tensor: a complex number needs a c128 tensor" x)) (#t ()))))
         ; A single read as a double and a double stored as a single, (GET . SET),
         ; made at the first f32 element read or written here: making them
         ; makes the float stubs, which a tensor of integers never needs.
@@ -362,64 +375,84 @@
         (def put
           (fn (_ enc)
             (match
-              ((eq? enc f64)
-                (fn (_ a i x)
-                  (if (cx? x) (Err raise (lit type) "Tensor: a complex number needs a c128 tensor" x) ())
-                  (fset a i (bits x))))
+              ((eq? enc f64) (fn (_ a i x) (no-complex x) (fset a i (bits x))))
               ((eq? enc f32)
                 (let ((sset (rest (single))))
-                  (fn (_ a i x)
-                    (if (cx? x) (Err raise (lit type) "Tensor: a complex number needs a c128 tensor" x) ())
-                    (sset a i (bits x)))))
+                  (fn (_ a i x) (no-complex x) (sset a i (bits x)))))
               ((eq? enc c128)
                 (fn (_ a i x) (fset a (int* 2 i) (bits (re-of x))) (fset a (int+ (int* 2 i) 1) (bits (im-of x)))))
               (#t (fn (_ a i x) (ptr-set-word! (int->ptr a) (int* 8 i) (int-of x)))))))
+        ; I as an index along an axis of N, counted from the end when negative.
+        (def index-in
+          (fn (_ i j n)
+            (match ((int< j 0) (Err raise (lit value) "Tensor: index out of range" i))
+                   ((int< j n) j)
+                   (#t (Err raise (lit value) "Tensor: index out of range" i)))))
+        (def index-go
+          (fn (go idx ext str acc)
+            (match
+              ((null? idx) acc)
+              (#t (go (rest idx) (rest ext) (rest str)
+                    (int+ acc
+                      (int* (first str)
+                        (index-in (first idx)
+                          (match ((int< (first idx) 0) (int+ (first idx) (first ext))) (#t (first idx)))
+                          (first ext)))))))))
         (def index
           (fn (_ st idx)
-            (if (int= (len idx 0) (len (ext-of st) 0)) ()
-              (Err raise (lit value) "Tensor: one index per axis" idx))
-            (def go
-              (fn (go idx ext str acc)
-                (if (null? idx) acc
-                  (let ((n (first ext)) (i (first idx)))
-                    (let ((j (if (int< i 0) (int+ i n) i)))
-                      (if (if (int< j 0) #t (not (int< j n)))
-                        (Err raise (lit value) "Tensor: index out of range" i) ())
-                      (go (rest idx) (rest ext) (rest str) (int+ acc (int* j (first str)))))))))
-            (go idx (ext-of st) (str-of st) (off-of st))))
+            (match ((int= (len idx 0) (len (ext-of st) 0)) ())
+                   (#t (Err raise (lit value) "Tensor: one index per axis" idx)))
+            (index-go idx (ext-of st) (str-of st) (off-of st))))
         ; --- memory and the lane
         (def owe!
           (fn (_ k)
-            (let ((d (int+ (first debt) k)))
-              (if (int< d window) (%set-first! debt d)
-                (do (%set-first! debt 0) (Heap collect))))))
+            (def d (int+ (first debt) k))
+            (match ((int< d window) (%set-first! debt d))
+                   (#t (do (%set-first! debt 0) (Heap collect))))))
+        ; Kernel NAME's lane.  One found past the front is moved there: an
+        ; operation uses a few kernels again and again, and there are dozens.
+        (def lane-front
+          (fn (_ before l)
+            (%set-rest! before (rest l))
+            (%set-rest! l (first lanes))
+            (%set-first! lanes l)
+            (first l)))
+        (def lane-in
+          (fn (go name before l)
+            (match
+              ((null? l) (Tensor %lane-new name))
+              ((eq? (first (first l)) name) (lane-front before l))
+              (#t (go name l (rest l))))))
         (def lane
           (fn (_ name)
-            (def find (fn (go l) (if (null? l) () (if (eq? (first (first l)) name) (first l) (go (rest l))))))
-            (let ((e (find (first lanes))))
-              (if (null? e) (Tensor %lane-new name) e))))
+            (def l (first lanes))
+            (match
+              ((null? l) (Tensor %lane-new name))
+              ((eq? (first (first l)) name) (first l))
+              (#t (lane-in name l (rest l))))))
         (def ran!
           (fn (_ name steps)
             (owe! (int* steps step-cost))
-            (let ((e (lane name)))
-              (let ((t (int+ (nth 3 e) steps)))
-                (%set-first! (rest (rest (rest e))) t)
-                (if (int< t jit-after) () (Tensor %jit name))))))
+            (def e (lane name))
+            (def t (int+ (nth 3 e) steps))
+            (%set-first! (rest (rest (rest e))) t)
+            (match ((int< t jit-after) ()) (#t (Tensor %jit name)))))
         (def set-word! (fn (_ s i v) (ptr-set-word! (str->ptr s) (int* i %word-size) v)))
+        ; Kernel NAME run on the scratch S, at address SA, its budget in the
+        ; word at AT, until its run is done.
+        (def drive-on
+          (fn (go name s sa at)
+            (def e (lane name))
+            (def c (nth 1 e))
+            (def b (match (c big) (#t (int/ window step-cost))))
+            (ptr-set-word! (str->ptr s) at b)
+            (def r ((nth 2 e) sa))
+            (match (c ()) (#t (ran! name (int- b (ptr-ref-word (str->ptr s) at)))))
+            (match ((int= r 0) (go name s sa at)) (#t ()))))
         (def drive
           (fn (_ name s)
-            (let ((at (int* 8 %word-size)) (sa (ptr->int (str->ptr s))))
-              (def go
-                (fn (go)
-                  (let ((e (lane name)))
-                    (let ((c (nth 1 e)) (k (nth 2 e)))
-                      (let ((b (if c big (int/ window step-cost))))
-                        (ptr-set-word! (str->ptr s) at b)
-                        (let ((r (k sa)))
-                          (if c () (ran! name (int- b (ptr-ref-word (str->ptr s) at))))
-                          (if (int= r 0) (go) ())))))))
-              (go)
-              (owe! run-cost))))
+            (drive-on name s (ptr->int (str->ptr s)) (int* 8 %word-size))
+            (owe! run-cost)))
         ; --- runs
         ; (each OFFS STRIDES COUNT) for each run: OFFS each state's element
         ; offset at the run's start, STRIDES its stride along the run.  STS
@@ -435,252 +468,305 @@
         ; With FREE the order is the caller's to give up, and the longest
         ; axis is made the run: a row added to each of 13 rows of 2 is 2
         ; runs of 13.
+        (def axes-on (fn (_ n steps more) (match ((int= n 1) more) (#t (pair (pair n steps) more)))))
         (def axes-of
           (fn (go ext strs)
-            (if (null? ext) ()
-              (let ((more (go (rest ext) (map1 rest strs))))
-                (if (int= (first ext) 1) more (pair (pair (first ext) (map1 first strs)) more))))))
+            (match ((null? ext) ())
+                   (#t (axes-on (first ext) (map1 first strs) (go (rest ext) (map1 rest strs)))))))
+        ; Whether each of XS is N of the step beside it in YS.
+        (def steps-of?
+          (fn (go xs n ys)
+            (match ((null? xs) #t) ((int= (first xs) (int* n (first ys))) (go (rest xs) n (rest ys))) (#t #f))))
+        (def join (fn (_ a b r) (pair (pair (int* (first a) (first b)) (rest b)) (rest r))))
+        (def joined-on
+          (fn (_ a r) (match ((steps-of? (rest a) (first (first r)) (rest (first r))) (join a (first r) r)) (#t (pair a r)))))
         (def joined
           (fn (go axes)
-            (if (if (null? axes) #t (null? (rest axes))) axes
-              (let ((a (first axes)) (r (go (rest axes))))
-                (let ((b (first r)))
-                  (if (same (rest a) (map1 (fn (_ s) (int* (first b) s)) (rest b)))
-                    (pair (pair (int* (first a) (first b)) (rest b)) (rest r))
-                    (pair a r)))))))
+            (match ((null? axes) axes) ((null? (rest axes)) axes) (#t (joined-on (first axes) (go (rest axes)))))))
         ; AXES with its longest last.
-        (def longest-last
-          (fn (_ axes)
-            (def most (fn (go l m) (if (null? l) m (go (rest l) (if (int< (first m) (first (first l))) (first l) m)))))
-            (def without (fn (go l x) (if (eq? (first l) x) (rest l) (pair (first l) (go (rest l) x)))))
-            (let ((m (most (rest axes) (first axes))))
-              (if (eq? m (nth (int- (len axes 0) 1) axes)) axes
-                (rev (pair m (rev (without axes m) ())) ())))))
+        (def most
+          (fn (go l m)
+            (match ((null? l) m) ((int< (first m) (first (first l))) (go (rest l) (first l))) (#t (go (rest l) m)))))
+        (def without (fn (go l x) (match ((eq? (first l) x) (rest l)) (#t (pair (first l) (go (rest l) x))))))
+        (def last-of (fn (go l) (match ((null? (rest l)) (first l)) (#t (go (rest l))))))
+        (def longest-last-of (fn (_ axes m) (match ((eq? m (last-of axes)) axes) (#t (rev (pair m (rev (without axes m) ())) ())))))
+        (def longest-last (fn (_ axes) (longest-last-of axes (most (rest axes) (first axes)))))
+        ; The runs of the axes LEFT from the offsets OFFS: the last axis is
+        ; the run, and each one before it is stepped along.
+        (def walk-along
+          (fn (go walk each inner offs n steps j)
+            (match
+              ((int< j n) (do (walk each inner offs) (go walk each inner (map2 int+ offs steps) n steps (int+ j 1))))
+              (#t ()))))
+        (def walk
+          (fn (walk each left offs)
+            (match
+              ((null? (rest left)) (each offs (rest (first left)) (first (first left))))
+              (#t (walk-along walk each (rest left) offs (first (first left)) (rest (first left)) 0)))))
+        (def runs-of
+          (fn (_ sts each free axes)
+            (match
+              ((null? axes) (each (map1 off-of sts) (each-as sts 0) 1))
+              ((null? (rest axes)) (walk each axes (map1 off-of sts)))
+              (free (walk each (longest-last axes) (map1 off-of sts)))
+              (#t (walk each axes (map1 off-of sts))))))
         (def runs
           (fn (_ sts ext each free)
             (match
               ((int= (size-of ext) 0) ())
-              ((every contig? sts) (each (map1 off-of sts) (map1 (fn (_ st) 1) sts) (size-of ext)))
-              (#t
-                (let ((axes (joined (axes-of ext (map1 str-of sts)))))
-                  (def go
-                    (fn (go left offs)
-                      (if (null? (rest left))
-                        (each offs (rest (first left)) (first (first left)))
-                        (let ((n (first (first left))) (steps (rest (first left))))
-                          (def walk
-                            (fn (walk j offs)
-                              (if (int< j n)
-                                (do (go (rest left) offs)
-                                    (walk (int+ j 1) (map2 int+ offs steps)))
-                                ())))
-                          (walk 0 offs)))))
-                  (match
-                    ((null? axes) (each (map1 off-of sts) (map1 (fn (_ st) 0) sts) 1))
-                    ((null? (rest axes)) (go axes (map1 off-of sts)))
-                    (#t (go (if free (longest-last axes) axes) (map1 off-of sts)))))))))
+              ((every contig? sts) (each (map1 off-of sts) (each-as sts 1) (size-of ext)))
+              (#t (runs-of sts each free (joined (axes-of ext (map1 str-of sts))))))))
+        ; Each state's (ADDRESS . WIDTH), and a run's addresses and strides
+        ; stored in the scratch S at the operands' slots.
+        (def bases-of
+          (fn (go sts)
+            (match ((null? sts) ())
+                   (#t (pair (pair (base (first sts)) (width (enc-of (first sts)))) (go (rest sts)))))))
+        (def slot!
+          (fn (_ s slot b off stride)
+            (set-word! s (first slot) (int+ (first b) (int* (rest b) off)))
+            (set-word! s (rest slot) stride)))
+        (def slots!
+          (fn (go s slots bases offs strides)
+            (match
+              ((null? slots) ())
+              (#t (do (slot! s (first slots) (first bases) (first offs) (first strides))
+                      (go s (rest slots) (rest bases) (rest offs) (rest strides)))))))
         ; FREE says the elements may be met in any order: no state shares
         ; another's bytes and nothing is added up along the way.
         (def apply-kernel
           (fn (_ name s sts slots ext free)
-            (let ((bases (map2 pair (map1 base sts) (map1 (fn (_ st) (width (enc-of st))) sts))))
-              (runs sts ext
-                (fn (_ offs strides cnt)
-                  (map3 (fn (_ slot a o) (set-word! s (first slot) (int+ (first a) (int* (rest a) o)))) slots bases offs)
-                  (map2 (fn (_ slot st) (set-word! s (rest slot) st)) slots strides)
-                  (set-word! s 6 cnt)
-                  (set-word! s 7 0)
-                  (drive name s))
-                free))))
-        ; A kernel's name, ENC-WHICH, made once and kept: (ENC WHICH NAME).
+            (def bases (bases-of sts))
+            (runs sts ext
+              (fn (_ offs strides cnt)
+                (slots! s slots bases offs strides)
+                (set-word! s 6 cnt)
+                (set-word! s 7 0)
+                (drive name s))
+              free)))
+        ; The operands' slots, made once.
+        (def slot-a (pair 0 3))
+        (def slot-b (pair 1 4))
+        (def slot-o (pair 2 5))
+        (def slots-o (list slot-o))
+        (def slots-a (list slot-a))
+        (def slots-ao (list slot-a slot-o))
+        (def slots-abo (list slot-a slot-b slot-o))
+        (def slots-bao (list slot-b slot-a slot-o))
+        ; A kernel's name, made once and kept as (A B NAME): A-B for the
+        ; kernel B of the encoding A, and A->B for the cast from A to B.  No
+        ; kernel is named as an encoding is, so one list holds both.
         (def knames (pair () ()))
-        (def kname
-          (fn (_ enc which)
-            (def find
-              (fn (go l)
-                (if (null? l) ()
-                  (if (if (eq? (first (first l)) enc) (eq? (first (rest (first l))) which) #f)
-                    (first (rest (rest (first l))))
-                    (go (rest l))))))
-            (let ((k (find (first knames))))
-              (if (null? k)
-                (let ((made (str->sym (Str8 append (symbol->str enc) "-" (symbol->str which)))))
-                  (%set-first! knames (pair (list enc which made) (first knames)))
-                  made)
-                k))))
+        (def kname-in
+          (fn (go l a b)
+            (match
+              ((null? l) ())
+              ((eq? (first (first l)) a)
+                (match ((eq? (first (rest (first l))) b) (first (rest (rest (first l))))) (#t (go (rest l) a b))))
+              (#t (go (rest l) a b)))))
+        (def kname-new
+          (fn (_ a b between)
+            (def made (str->sym (Str8 append (symbol->str a) between (symbol->str b))))
+            (%set-first! knames (pair (list a b made) (first knames)))
+            made))
+        (def kname-or (fn (_ k a b between) (match ((null? k) (kname-new a b between)) (#t k))))
+        (def kname (fn (_ enc which) (kname-or (kname-in (first knames) enc which) enc which "-")))
+        (def cast-name (fn (_ src dst) (kname-or (kname-in (first knames) src dst) src dst "->")))
         ; --- broadcasting
-        (def broadcast
-          (fn (_ ea eb)
-            (def go
-              (fn (go ra rb acc)
-                (match
-                  ((if (null? ra) (null? rb) #f) acc)
-                  ((null? ra) (go ra (rest rb) (pair (first rb) acc)))
-                  ((null? rb) (go (rest ra) rb (pair (first ra) acc)))
-                  ((int= (first ra) (first rb)) (go (rest ra) (rest rb) (pair (first ra) acc)))
-                  ((int= (first ra) 1) (go (rest ra) (rest rb) (pair (first rb) acc)))
-                  ((int= (first rb) 1) (go (rest ra) (rest rb) (pair (first ra) acc)))
-                  (#t (Err raise (lit value) "Tensor: the extents do not broadcast" (list ea eb))))))
-            (go (rev ea ()) (rev eb ()) ())))
-        ; ST as a view of extent EXT: missing leading axes and stretched ones step 0.
+        (def broadcast-on
+          (fn (go ea eb ra rb acc)
+            (match
+              ((null? ra) (match ((null? rb) acc) (#t (go ea eb ra (rest rb) (pair (first rb) acc)))))
+              ((null? rb) (go ea eb (rest ra) rb (pair (first ra) acc)))
+              ((int= (first ra) (first rb)) (go ea eb (rest ra) (rest rb) (pair (first ra) acc)))
+              ((int= (first ra) 1) (go ea eb (rest ra) (rest rb) (pair (first rb) acc)))
+              ((int= (first rb) 1) (go ea eb (rest ra) (rest rb) (pair (first ra) acc)))
+              (#t (Err raise (lit value) "Tensor: the extents do not broadcast" (list ea eb))))))
+        (def broadcast (fn (_ ea eb) (match ((same ea eb) ea) (#t (broadcast-on ea eb (rev ea ()) (rev eb ()) ())))))
+        ; ST as a view of extent EXT: missing leading axes and stretched ones
+        ; step 0.  A state of that extent is its own view.
+        (def stretched
+          (fn (go i pad ext es ss)
+            (match
+              ((null? ext) ())
+              ((int< i pad) (pair 0 (go (int+ i 1) pad (rest ext) es ss)))
+              (#t (pair (match ((int= (first es) 1) (match ((int= (first ext) 1) (first ss)) (#t 0))) (#t (first ss)))
+                        (go (int+ i 1) pad (rest ext) (rest es) (rest ss)))))))
         (def stretch
           (fn (_ st ext)
-            (let ((pad (int- (len ext 0) (len (ext-of st) 0))))
-              (def go
-                (fn (go i ext es ss)
-                  (match
-                    ((null? ext) ())
-                    ((int< i pad) (pair 0 (go (int+ i 1) (rest ext) es ss)))
-                    (#t (pair (if (if (int= (first es) 1) (not (int= (first ext) 1)) #f) 0 (first ss))
-                              (go (int+ i 1) (rest ext) (rest es) (rest ss)))))))
-              (view st ext (go 0 ext (ext-of st) (str-of st)) (off-of st)))))
+            (match
+              ((same ext (ext-of st)) st)
+              (#t (view st ext
+                    (stretched 0 (int- (len ext 0) (len (ext-of st) 0)) ext (ext-of st) (str-of st))
+                    (off-of st))))))
         ; --- operations
         (def fill!
           (fn (_ st x)
-            (let ((s (str-make 256)) (enc (enc-of st)))
-              (match
-                ((real? enc) (fset (ptr->int (str->ptr s)) 17 (bits x)))
-                ((eq? enc c128)
-                  (do (fset (ptr->int (str->ptr s)) 16 (bits (re-of x))) (fset (ptr->int (str->ptr s)) 17 (bits (im-of x)))))
-                (#t (set-word! s 14 (int-of x))))
-              (apply-kernel (kname enc (lit fill)) s (list st) (list (pair 2 5)) (ext-of st) #t)
-              st)))
+            (def s (str-make 256))
+            (def enc (enc-of st))
+            (match
+              ((real? enc) (fset (ptr->int (str->ptr s)) 17 (bits x)))
+              ((eq? enc c128)
+                (do (fset (ptr->int (str->ptr s)) 16 (bits (re-of x))) (fset (ptr->int (str->ptr s)) 17 (bits (im-of x)))))
+              (#t (set-word! s 14 (int-of x))))
+            (apply-kernel (kname enc (lit fill)) s (list st) slots-o (ext-of st) #t)
+            st))
         (def convert
           (fn (_ st enc)
-            (if (if (eq? (enc-of st) c128) (not (eq? enc c128)) #f)
-              (Err raise (lit value) "Tensor: a c128 tensor has no real copy; take its real or imaginary part" enc) ())
-            (let ((out (new enc (ext-of st))))
-              (if (if (eq? enc (enc-of st)) (contig? st) #f)
-                (mem-copy (str->ptr (data-of out)) (int->ptr (addr st)) (int* (width enc) (size-of (ext-of st))))
-                (apply-kernel
-                  (if (eq? enc (enc-of st)) (kname enc (lit copy))
-                    (str->sym (Str8 append (symbol->str (enc-of st)) "->" (symbol->str enc))))
-                  (str-make 256) (list st out) (list (pair 0 3) (pair 2 5)) (ext-of st) #t))
-              out)))
+            (match
+              ((eq? enc c128) ())
+              ((eq? (enc-of st) c128)
+                (Err raise (lit value) "Tensor: a c128 tensor has no real copy; take its real or imaginary part" enc))
+              (#t ()))
+            (def out (new enc (ext-of st)))
+            (match
+              ((eq? enc (enc-of st))
+                (match
+                  ((contig? st)
+                    (mem-copy (str->ptr (data-of out)) (int->ptr (addr st)) (int* (width enc) (size-of (ext-of st)))))
+                  (#t (apply-kernel (kname enc (lit copy)) (str-make 256) (list st out) slots-ao (ext-of st) #t))))
+              (#t (apply-kernel (cast-name (enc-of st) enc) (str-make 256) (list st out) slots-ao (ext-of st) #t)))
+            out))
         ; A number as a rank-0 state, in the encoding an operation with ENC needs.
-        (def scalar
+        (def scalar-enc
           (fn (_ x enc)
-            (let ((e (match ((cx? x) c128)
-                            ((if (eq? enc (lit i64)) (type? x int-t) #f) (lit i64))
-                            ((eq? enc f32) f32)
-                            (#t f64))))
-              (let ((st (new e ())))
-                ((put e) (addr st) 0 x)
-                st))))
+            (match ((cx? x) c128)
+                   ((eq? enc (lit i64)) (match ((type? x int-t) enc) (#t f64)))
+                   ((eq? enc f32) f32)
+                   (#t f64))))
+        (def scalar-of (fn (_ x e st) ((put e) (addr st) 0 x) st))
+        (def scalar (fn (_ x enc) (scalar-of x (scalar-enc x enc) (new (scalar-enc x enc) ()))))
+        ; OTHER as a state beside A, and a state in the encoding ENC.
+        (def beside (fn (_ a other) (match ((pair? other) other) (#t (scalar other (enc-of a))))))
+        (def as-enc (fn (_ st enc) (match ((eq? (enc-of st) enc) st) (#t (convert st enc)))))
+        ; The encoding of WHICH of two operands: c128 wins, then f64, then f32.
+        (def zip-enc
+          (fn (_ ea eb which)
+            (match ((eq? ea c128) c128) ((eq? eb c128) c128)
+                   ((eq? ea f64) f64) ((eq? eb f64) f64)
+                   ((eq? ea f32) f32) ((eq? eb f32) f32)
+                   ((eq? which (lit div)) f64)
+                   (#t (lit i64)))))
+        ; Kernel NAME over A and B broadcast to EXT, into OUT, which it answers.
+        (def into
+          (fn (_ name a b ext out slots)
+            (apply-kernel name (str-make 256) (list (stretch a ext) (stretch b ext) out) slots ext #t)
+            out))
+        (def zip-as
+          (fn (_ which enc a b)
+            (def ext (broadcast (ext-of a) (ext-of b)))
+            (into (kname enc which) a b ext (new enc ext) slots-abo)))
         (def zip
           (fn (_ which a other)
-            (let ((b (if (pair? other) other (scalar other (enc-of a)))))
-              (let ((enc (match
-                           ((if (eq? (enc-of a) c128) #t (eq? (enc-of b) c128)) c128)
-                           ((if (eq? (enc-of a) f64) #t (eq? (enc-of b) f64)) f64)
-                           ((if (eq? (enc-of a) f32) #t (eq? (enc-of b) f32)) f32)
-                           ((eq? which (lit div)) f64)
-                           (#t (lit i64)))))
-                (if (if (eq? enc c128) (if (eq? which (lit min)) #t (eq? which (lit max))) #f)
-                  (Err raise (lit value) "Tensor: complex numbers have no order" which) ())
-                (let ((a (if (eq? (enc-of a) enc) a (convert a enc)))
-                      (b (if (eq? (enc-of b) enc) b (convert b enc))))
-                  (let ((ext (broadcast (ext-of a) (ext-of b))))
-                    (let ((out (new enc ext)))
-                      (apply-kernel (kname enc which) (str-make 256)
-                        (list (stretch a ext) (stretch b ext) out) (list (pair 0 3) (pair 1 4) (pair 2 5)) ext #t)
-                      out)))))))
+            (def b (beside a other))
+            (def enc (zip-enc (enc-of a) (enc-of b) which))
+            (match
+              ((eq? enc c128)
+                (match ((eq? which (lit min)) (Err raise (lit value) "Tensor: complex numbers have no order" which))
+                       ((eq? which (lit max)) (Err raise (lit value) "Tensor: complex numbers have no order" which))
+                       (#t ())))
+              (#t ()))
+            (zip-as which enc (as-enc a enc) (as-enc b enc))))
         ; WHICH of A against OTHER, element by element: an f64 state of 1s
         ; and 0s.  With SWAP the operands change sides, so greater is less
         ; swapped and at-least is at-most swapped.
+        (def compare-enc
+          (fn (_ ea eb)
+            (match ((eq? ea f64) f64) ((eq? eb f64) f64) ((eq? ea f32) f32) ((eq? eb f32) f32) (#t (lit i64)))))
+        (def compare-as
+          (fn (_ which enc a b swap)
+            (def ext (broadcast (ext-of a) (ext-of b)))
+            (into (kname enc which) a b ext (new f64 ext) (match (swap slots-bao) (#t slots-abo)))))
         (def compare
           (fn (_ which a other swap)
-            (let ((b (if (pair? other) other (scalar other (enc-of a)))))
-              (if (if (eq? (enc-of a) c128) #t (eq? (enc-of b) c128))
-                (Err raise (lit value) "Tensor: complex numbers are not compared" which) ())
-              (let ((enc (match
-                           ((if (eq? (enc-of a) f64) #t (eq? (enc-of b) f64)) f64)
-                           ((if (eq? (enc-of a) f32) #t (eq? (enc-of b) f32)) f32)
-                           (#t (lit i64)))))
-                (let ((a (if (eq? (enc-of a) enc) a (convert a enc)))
-                      (b (if (eq? (enc-of b) enc) b (convert b enc))))
-                  (let ((ext (broadcast (ext-of a) (ext-of b))))
-                    (let ((out (new f64 ext)))
-                      (apply-kernel (kname enc which) (str-make 256)
-                        (list (stretch a ext) (stretch b ext) out)
-                        (if swap (list (pair 1 4) (pair 0 3) (pair 2 5)) (list (pair 0 3) (pair 1 4) (pair 2 5)))
-                        ext #t)
-                      out)))))))
+            (def b (beside a other))
+            (match
+              ((eq? (enc-of a) c128) (Err raise (lit value) "Tensor: complex numbers are not compared" which))
+              ((eq? (enc-of b) c128) (Err raise (lit value) "Tensor: complex numbers are not compared" which))
+              (#t ()))
+            (def enc (compare-enc (enc-of a) (enc-of b)))
+            (compare-as which enc (as-enc a enc) (as-enc b enc) swap)))
+        (def reduce-none
+          (fn (_ which enc)
+            (match
+              ((eq? which (lit sum))
+                (match ((real? enc) (float-of 0)) ((eq? enc c128) (make-complex (float-of 0) (float-of 0))) (#t 0)))
+              (#t (Err raise (lit value) "Tensor: no least or greatest of no elements" ())))))
+        (def reduce-over
+          (fn (_ which st enc)
+            (def s (str-make 256))
+            (def init (match ((eq? which (lit sum)) 0) (#t ((get enc) (base st) (off-of st)))))
+            (match
+              ((real? enc) (fset (ptr->int (str->ptr s)) 16 (bits init)))
+              ((eq? enc c128) (do (fset (ptr->int (str->ptr s)) 16 (bits 0)) (fset (ptr->int (str->ptr s)) 17 (bits 0))))
+              (#t (set-word! s 13 init)))
+            (apply-kernel (kname enc which) s (list st) slots-a (ext-of st) #f)
+            (match
+              ((real? enc) (type-make-instance float (fget (ptr->int (str->ptr s)) 16)))
+              ((eq? enc c128)
+                (make-complex (type-make-instance float (fget (ptr->int (str->ptr s)) 16))
+                              (type-make-instance float (fget (ptr->int (str->ptr s)) 17))))
+              (#t (ptr-ref-word (str->ptr s) (int* 13 %word-size))))))
         (def reduce
           (fn (_ which st)
-            (let ((enc (enc-of st)))
-              (if (if (eq? enc c128) (not (eq? which (lit sum))) #f)
-                (Err raise (lit value) "Tensor: complex numbers have no order" which) ())
-              (if (int= (size-of (ext-of st)) 0)
-                (if (eq? which (lit sum))
-                  (match ((real? enc) (float-of 0)) ((eq? enc c128) (make-complex (float-of 0) (float-of 0))) (#t 0))
-                  (Err raise (lit value) "Tensor: no least or greatest of no elements" ()))
-                (let ((s (str-make 256)))
-                  (let ((init (if (eq? which (lit sum)) 0 ((get enc) (base st) (off-of st)))))
-                    (match
-                      ((real? enc) (fset (ptr->int (str->ptr s)) 16 (bits init)))
-                      ((eq? enc c128) (do (fset (ptr->int (str->ptr s)) 16 (bits 0)) (fset (ptr->int (str->ptr s)) 17 (bits 0))))
-                      (#t (set-word! s 13 init))))
-                  (apply-kernel (kname enc which) s (list st) (list (pair 0 3)) (ext-of st) #f)
-                  (match
-                    ((real? enc) (type-make-instance float (fget (ptr->int (str->ptr s)) 16)))
-                    ((eq? enc c128)
-                      (make-complex (type-make-instance float (fget (ptr->int (str->ptr s)) 16))
-                                    (type-make-instance float (fget (ptr->int (str->ptr s)) 17))))
-                    (#t (ptr-ref-word (str->ptr s) (int* 13 %word-size)))))))))
+            (match
+              ((eq? which (lit sum)) ())
+              ((eq? (enc-of st) c128) (Err raise (lit value) "Tensor: complex numbers have no order" which))
+              (#t ()))
+            (match
+              ((int= (size-of (ext-of st)) 0) (reduce-none which (enc-of st)))
+              (#t (reduce-over which st (enc-of st))))))
         ; SRC broadcast into DST, an f64 state, converted from f32 or i64 if it is one.
         (def assign!
           (fn (_ dst src)
             (apply-kernel
-              (if (eq? (enc-of src) f64) (kname f64 (lit copy))
-                (str->sym (Str8 append (symbol->str (enc-of src)) "->f64")))
-              (str-make 256) (list (stretch src (ext-of dst)) dst) (list (pair 0 3) (pair 2 5)) (ext-of dst) #f)
+              (match ((eq? (enc-of src) f64) (kname f64 (lit copy))) (#t (cast-name (enc-of src) f64)))
+              (str-make 256) (list (stretch src (ext-of dst)) dst) slots-ao (ext-of dst) #f)
             dst))
         ; --- from nested lists, with no dispatch an element
         ; A vector's elements as a list.  A list is asked nothing: a vector
         ; is neither a pair nor ().
         (def items (fn (_ x) (match ((pair? x) x) ((null? x) x) ((Vector vector? x) (Vector ->list x)) (#t x))))
-        (def number? (fn (_ x) (if (type? x int-t) #t (type? x float))))
+        (def number? (fn (_ x) (match ((type? x int-t) #t) (#t (type? x float)))))
         ; The extent the nesting gives, read down the first elements.
-        (def shape
-          (fn (go x)
-            (if (number? x) ()
-              (let ((x (items x)))
-                (match ((pair? x) (pair (len x 0) (go (first x)))) ((null? x) (list 0)) (#t ()))))))
+        (def shape-of
+          (fn (_ shape x) (match ((pair? x) (pair (len x 0) (shape (first x)))) ((null? x) (list 0)) (#t ()))))
+        (def shape (fn (shape x) (match ((number? x) ()) (#t (shape-of shape (items x))))))
         ; What the elements of XS are: 0 integers all, 1 a real among them,
         ; 2 a complex number among them.
+        (def kind-real (fn (_ k) (match ((int< k 1) 1) (#t k))))
+        (def kind-within
+          (fn (_ kind x k) (match ((pair? x) (kind x k)) ((null? x) k) ((cx? x) 2) (#t (kind-real k)))))
+        (def kind-with
+          (fn (_ kind x k)
+            (match ((type? x int-t) k) ((type? x float) (kind-real k)) (#t (kind-within kind (items x) k)))))
         (def kind
-          (fn (go xs k)
-            (match
-              ((null? xs) k)
-              ((int= k 2) 2)
-              (#t (let ((x (first xs)))
-                    (go (rest xs)
-                      (match
-                        ((type? x int-t) k)
-                        ((type? x float) (if (int< k 1) 1 k))
-                        (#t (let ((x (items x)))
-                              (match
-                                ((pair? x) (go x k))
-                                ((null? x) k)
-                                ((cx? x) 2)
-                                (#t (if (int< k 1) 1 k))))))))))))
+          (fn (kind xs k)
+            (match ((null? xs) k) ((int= k 2) 2) (#t (kind (rest xs) (kind-with kind (first xs) k))))))
         (def differ
           (fn (_ x) (Err raise (lit value) "Tensor from: the lists at one depth differ in length" x)))
         ; The siblings XS, each of extent EXT, stored from element I: the
         ; element after the last stored.  ROW, when not (), stores a list of
         ; elements itself.
+        (def lay-within
+          (fn (_ lay x ext i put a row)
+            (match ((null? row) (lay x (rest ext) i put a row))
+                   ((null? (rest ext)) (row x i put a))
+                   (#t (lay x (rest ext) i put a row)))))
+        (def lay-one
+          (fn (_ lay x ext i put a row)
+            (match
+              ((null? ext) (match ((pair? x) (differ x)) ((null? x) (differ x)) (#t (do (put a i x) (int+ i 1)))))
+              ((pair? x) (match ((int= (len x 0) (first ext)) (lay-within lay x ext i put a row)) (#t (differ x))))
+              ((null? x) (match ((int= (first ext) 0) (lay-within lay x ext i put a row)) (#t (differ x))))
+              (#t (differ x)))))
         (def lay
-          (fn (go xs ext i put a row)
-            (if (null? xs) i
-              (let ((x (if (number? (first xs)) (first xs) (items (first xs)))))
-                (go (rest xs) ext
-                  (if (null? ext)
-                    (if (if (pair? x) #t (null? x)) (differ x) (do (put a i x) (int+ i 1)))
-                    (if (if (pair? x) (int= (len x 0) (first ext)) (if (null? x) (int= (first ext) 0) #f))
-                      (if (if (null? row) #f (null? (rest ext))) (row x i put a) (go x (rest ext) i put a row))
-                      (differ x)))
-                  put a row)))))
+          (fn (lay xs ext i put a row)
+            (match
+              ((null? xs) i)
+              (#t (lay (rest xs) ext
+                    (lay-one lay (match ((number? (first xs)) (first xs)) (#t (items (first xs)))) ext i put a row)
+                    put a row)))))
         ; An f64 tensor's row: a Float's double is stored as it is, and any
         ; other element goes the way lay takes it.
         (def reals
@@ -690,16 +776,16 @@
               ((type? (first xs) float) (do (fset a i (first (first xs))) (go (rest xs) (int+ i 1) put a)))
               (#t (go (rest xs) (lay (list (first xs)) () i put a ()) put a)))))
         ; The state holding the numbers of X; ENC () reads the encoding off them.
+        (def kind-enc
+          (fn (_ k)
+            (match ((int= k 2) c128)
+                   ((int= k 0) (match ((int= %word-size 8) (lit i64)) (#t f64)))
+                   (#t f64))))
         (def from
           (fn (_ x enc)
-            (let ((ext (shape x)))
-              (let ((st (new (if (null? enc)
-                               (let ((k (kind (list x) 0)))
-                                 (match ((int= k 2) c128) ((if (int= k 0) (int= %word-size 8) #f) (lit i64)) (#t f64)))
-                               enc)
-                             ext)))
-                (lay (list x) ext 0 (put (enc-of st)) (addr st) (if (eq? (enc-of st) f64) reals ()))
-                st))))
+            (def st (new (match ((null? enc) (kind-enc (kind (list x) 0))) (#t enc)) (shape x)))
+            (lay (list x) (ext-of st) 0 (put (enc-of st)) (addr st) (match ((eq? (enc-of st) f64) reals) (#t ())))
+            st))
         (Vector of size-of row-major contig? new get put zip reduce fill! convert view index addr drive bits
           broadcast assign! base compare from)))
 
@@ -707,11 +793,13 @@
     ; As x/num/frequency's: what the pure kernels allocate is owed in objects
     ; and the heap collected once the debt passes %window.  A pure step
     ; makes %step-cost objects (arm64's first, armv7's second) and a run's
-    ; dispatch %run-cost.  A kernel compiles once it has run %jit-after pure
-    ; steps, about as long as compiling it takes.
+    ; dispatch %run-cost: a Matrix of 13 rows times a number, one run,
+    ; makes 3,415 from the send to the result (arm64, kernels compiled).
+    ; A kernel compiles once it has run %jit-after pure steps, about as
+    ; long as compiling it takes.
     (%window 4400000)
     (%step-cost (if (int= %word-size 8) 280 2200))
-    (%run-cost 6000)
+    (%run-cost 3400)
     (%jit-after 50000)
     (%debt-cell (pair 0 ()))
     ; Each kernel's lane: (NAME COMPILED? FN STEPS TRIED?).
