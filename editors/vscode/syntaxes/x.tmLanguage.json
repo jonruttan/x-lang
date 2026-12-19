@@ -1,0 +1,128 @@
+{
+  "$comment": "x-lang for VS Code and Codium. Each (?#constructs), (?#binders) and (?#class-binders) group is written by tools/dev/editor-grammars.x from lib/x/constructs.x; the rest is edited by hand, in step with editors/sublime/x.sublime-syntax.",
+  "name": "x-lang",
+  "scopeName": "source.x",
+  "fileTypes": ["x", "xon"],
+  "patterns": [
+    { "include": "#main" }
+  ],
+  "repository": {
+    "main": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#interpolated" },
+        { "include": "#string" },
+        { "include": "#regexp" },
+        { "include": "#char" },
+        { "include": "#parens" },
+        { "include": "#quote" },
+        { "include": "#atoms" }
+      ]
+    },
+    "comment": {
+      "match": "(;).*$",
+      "name": "comment.line.semicolon.x",
+      "captures": { "1": { "name": "punctuation.definition.comment.x" } }
+    },
+    "escape": {
+      "match": "\\\\(?:x[0-9a-fA-F]{2}|[\\s\\S])",
+      "name": "constant.character.escape.x"
+    },
+    "string": {
+      "begin": "\"",
+      "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.x" } },
+      "end": "\"",
+      "endCaptures": { "0": { "name": "punctuation.definition.string.end.x" } },
+      "name": "string.quoted.double.x",
+      "patterns": [ { "include": "#escape" } ]
+    },
+    "interpolated": {
+      "comment": "The string scope sits on the text runs, not over the whole literal: TextMate cannot clear a scope, so a hole inside one would colour its code as string.",
+      "begin": "#\"",
+      "beginCaptures": { "0": { "name": "string.interpolated.x punctuation.definition.string.begin.x" } },
+      "end": "\"",
+      "endCaptures": { "0": { "name": "string.interpolated.x punctuation.definition.string.end.x" } },
+      "patterns": [
+        { "match": "\\{\\{|\\}\\}", "name": "string.interpolated.x constant.character.escape.x" },
+        { "match": "\\\\(?:x[0-9a-fA-F]{2}|[\\s\\S])", "name": "string.interpolated.x constant.character.escape.x" },
+        { "match": "[^\"\\\\{}]+", "name": "string.interpolated.x" },
+        {
+          "begin": "\\{",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.x" } },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.x" } },
+          "name": "meta.interpolation.x",
+          "patterns": [ { "include": "#main" } ]
+        }
+      ]
+    },
+    "regexp": {
+      "begin": "#/",
+      "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.x" } },
+      "end": "/",
+      "endCaptures": { "0": { "name": "punctuation.definition.string.end.x" } },
+      "name": "string.regexp.x",
+      "patterns": [ { "match": "\\\\[\\s\\S]", "name": "constant.character.escape.x" } ]
+    },
+    "char": {
+      "match": "#\\\\[\\s\\S][^\\s();}]*",
+      "name": "constant.character.x"
+    },
+    "parens": {
+      "patterns": [
+        {
+          "match": "(\\()\\s*((?#class-binders)(?:def-class|def-record))\\s+([^\\s();\"'`,}][^\\s();}]*)",
+          "captures": {
+            "1": { "name": "punctuation.section.parens.begin.x" },
+            "2": { "name": "keyword.control.x" },
+            "3": { "name": "entity.name.class.x" }
+          }
+        },
+        {
+          "match": "(\\()\\s*((?#binders)(?:def|def-generic|def-trait))\\s+([^\\s();\"'`,}][^\\s();}]*)",
+          "captures": {
+            "1": { "name": "punctuation.section.parens.begin.x" },
+            "2": { "name": "keyword.control.x" },
+            "3": { "name": "entity.name.function.x" }
+          }
+        },
+        {
+          "match": "(\\()\\s*(?!(?#constructs)(?:def|set!|fn|op|if|do|begin|let|match|cond|guard|def-class|def-record|def-generic|def-trait|and|or|lit|quasi|include|when|unless|import|provide|module|param|returns|example|sample|see|note|known-as)(?=[\\s();]|$)|[+-]?(?:0[xX][0-9a-fA-F]+|\\d+(?:/\\d+|(?:\\.\\d+)?(?:[eE][+-]?\\d+)?(?:[+-]\\d+(?:\\.\\d+)?i|i|d|q\\d+)?))(?=[\\s();]|$)|[%A-Z#])([^\\s();\"'`,}][^\\s();}]*)",
+          "captures": {
+            "1": { "name": "punctuation.section.parens.begin.x" },
+            "2": { "name": "variable.function.x" }
+          }
+        },
+        { "match": "#\\(", "name": "punctuation.section.parens.begin.x" },
+        { "match": "\\(", "name": "punctuation.section.parens.begin.x" },
+        { "match": "\\)", "name": "punctuation.section.parens.end.x" }
+      ]
+    },
+    "quote": {
+      "patterns": [
+        {
+          "match": "(')[^\\s();\"'`,}][^\\s();}]*",
+          "name": "constant.other.symbol.x",
+          "captures": { "1": { "name": "punctuation.definition.symbol.x" } }
+        },
+        { "match": "'|`|,@|,", "name": "keyword.operator.macro.x" }
+      ]
+    },
+    "atoms": {
+      "patterns": [
+        { "match": "#[tf](?=[\\s();]|$)", "name": "constant.language.boolean.x" },
+        {
+          "match": "[+-]?(?:0[xX][0-9a-fA-F]+|\\d+(?:/\\d+|(?:\\.\\d+)?(?:[eE][+-]?\\d+)?(?:[+-]\\d+(?:\\.\\d+)?i|i|d|q\\d+)?))(?=[\\s();]|$)",
+          "name": "constant.numeric.x"
+        },
+        {
+          "match": "(?#constructs)(?:def|set!|fn|op|if|do|begin|let|match|cond|guard|def-class|def-record|def-generic|def-trait|and|or|lit|quasi|include|when|unless|import|provide|module|param|returns|example|sample|see|note|known-as)(?=[\\s();]|$)",
+          "name": "keyword.control.x"
+        },
+        { "match": "%[^\\s();}]*", "name": "variable.other.private.x" },
+        { "match": "[A-Z][^\\s();}]*", "name": "support.class.x" },
+        { "match": "[^\\s();\"'`,}][^\\s();}]*" }
+      ]
+    }
+  }
+}

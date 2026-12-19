@@ -315,6 +315,8 @@ out to git want a clone.
 - `tools/dev/doc.x` -- Markdown doc generation from source (per-file filter)
 - `tools/dev/doc-index.x` -- the `docs/ref` master index (filter)
 - `tools/dev/doc-sweep.sh` -- generate the reference from the library source
+- `tools/dev/editor-grammars.x` -- write the construct names into the editor
+  grammars in `editors/`, or check them (`-- --check`)
 - `tools/dev/fmt-sweep.sh` -- format, or check the format of, the whole library
 - `tools/dev/highlight.x`, `highlight-sweep.sh` -- render the x-lang code
   blocks in Markdown as highlighted HTML, in place
