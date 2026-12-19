@@ -705,6 +705,33 @@ constructions, the loop around an empty thunk subtracted.
 ---
     (2 #t)
 
+### constructing costs the same however many methods the class has
+
+A class with no %init hook is known to have none once its tables are
+built, so a construction does not walk its methods looking for one.  Ten
+constructions of a class with one field and no methods, against ten of a
+class with one field and twelve methods.
+
+```x
+(do
+  (import x/sys/gc)
+  (def-class Bare () a)
+  (def-class Busy () a
+    (method m1 (self) 1) (method m2 (self) 2) (method m3 (self) 3) (method m4 (self) 4)
+    (method m5 (self) 5) (method m6 (self) 6) (method m7 (self) 7) (method m8 (self) 8)
+    (method m9 (self) 9) (method m10 (self) 10) (method m11 (self) 11) (method m12 (self) 12))
+  (def %cost
+    (fn (_ f)
+      (f)
+      (def c0 (Heap count))
+      ((fn (loop i) (if (= i 0) () (do (f) (loop (- i 1))))) 10)
+      (- (Heap count) c0)))
+  (list ((new-from Busy (list 'a 7)) m12)
+        (= (%cost (fn (_) (new-from Bare (list 'a 7)))) (%cost (fn (_) (new-from Busy (list 'a 7)))))))
+```
+---
+    (12 #t)
+
 ## super correctness
 
 ### super from an inherited method resolves to the defining class's parent
