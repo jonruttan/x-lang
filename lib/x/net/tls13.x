@@ -890,6 +890,6 @@
       (%get session %verify))))
 
 (doc (provide x/net/tls13 Tls13)
-  (note "TLS 1.3 written in x: X25519, ChaCha20-Poly1305, SHA-256. The server's certificate is not yet checked; ('insecure) is required until it is.")
+  (note "TLS 1.3 written in x: X25519, ChaCha20-Poly1305, SHA-256. The client authenticates the server before connect returns: its CertificateVerify signature and its chain to one of Mozilla's roots, or to the roots (roots . ROOTS) gives, for the host asked for. ('insecure) skips the check, for a self-signed development endpoint.")
   (sample "(Tls13 connect \"127.0.0.1\" 8443 (list 'insecure))" "a session with a self-signed development server")
   "TLS 1.3 in x (RFC 8446): a client -- connect, or over descriptors already open -- with send, recv-run, recv-bytes and close as x/net/tls has them, and accept, the server's side.")
