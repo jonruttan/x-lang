@@ -473,6 +473,13 @@ added pair test. Enforcement is opt-in per class: undeclared members stay
 public, and the `%` prefix remains a naming convention for protocol hooks, not
 a privacy marker.
 
+A name has one door. A method shadows a field of the same name, and the
+mark belongs to the name, so a field and a same-named method must carry the
+same mark: `def-class` refuses a `(protected row)` field beside a public
+`(method row ...)`, naming both marks. A read-only field is a plain field
+with a same-named reader method, which reads it with `(field 'row)`; the
+method takes the door, so `(c row 5)` reaches the method, not the field.
+
 > **Caveat:** reflection remains the documented escape, exactly as at the C
 > level: `(help)` and the introspection functions still list guarded members,
 > an instance still stores its payload in slot 0, and `(first a)` or the
