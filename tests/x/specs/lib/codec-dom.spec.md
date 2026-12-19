@@ -74,3 +74,93 @@ made of them, as x/codec/dom's nodes; (Dom) reads and searches them.
 ```
 ---
     (("a" "c") ("b") () "div" () ("a" "b" "c" "d") ())
+
+## changing a tree
+
+### text! gives a run of text its text, and any other node one run of text for its children, or none
+
+```x
+(do (import x/codec/html) (import x/codec/dom)
+  (def t (Html tree "<p id=a>one <b>two</b></p><p id=b>x</p>"))
+  (def a (Dom by-id "a" t))
+  (def b (first (Dom by-tag "b" t)))
+  (Dom text! "three" (first (Dom children a)))
+  (def one (Dom outline t))
+  (Dom text! "new" a)
+  (list one (Dom outline t) (Dom parent b) (Dom text b) (Dom text! "" (Dom by-id "b" t)) (Dom children (Dom by-id "b" t))))
+```
+---
+    ("p id=\"a\"\n  \"three\"\n  b\n    \"two\"\np id=\"b\"\n  \"x\"\n" "p id=\"a\"\n  \"new\"\np id=\"b\"\n  \"x\"\n" () "two" "" ())
+
+### attr! sets an attribute where it stands or after the rest, and nil takes it away; only an element has any
+
+```x
+(do (import x/codec/html) (import x/codec/dom)
+  (def t (Html tree "<p id=a class=x>hi</p>"))
+  (def p (first (Dom children t)))
+  (list (Dom attr! "id" "b" p) (Dom attr! "title" "t" p) (Dom attr! "class" () p) (Dom attrs p)
+        (Dom attr! "id" "z" (first (Dom children p))) (Dom name (Dom by-id "b" t)) (Dom by-id "a" t) (Dom by-id "z" t)))
+```
+---
+    ("b" "t" () (("id" . "b") ("title" . "t")) "z" "p" () ())
+
+### append! adds a new node last, and moves one that had a parent
+
+```x
+(do (import x/codec/html) (import x/codec/dom)
+  (def t (Html tree "<ul><li>a</ul><ol></ol>"))
+  (def ul (first (Dom by-tag "ul" t)))
+  (def ol (first (Dom by-tag "ol" t)))
+  (def li (Dom element "li"))
+  (Dom append! (Dom run "b") li)
+  (Dom append! li ul)
+  (def one (Dom outline t))
+  (Dom append! (first (Dom children ul)) ol)
+  (list one (Dom outline t) (Dom name (Dom parent li)) (Dom kind li) (Dom attrs li)))
+```
+---
+    ("ul\n  li\n    \"a\"\n  li\n    \"b\"\nol\n" "ul\n  li\n    \"b\"\nol\n  li\n    \"a\"\n" "ul" 'element ())
+
+### remove! takes a node from its parent with its own children; a node with no parent stays as it is
+
+```x
+(do (import x/codec/html) (import x/codec/dom)
+  (def t (Html tree "<p>a<b>b<i>c</i></b>d</p>"))
+  (def b (first (Dom by-tag "b" t)))
+  (Dom remove! b)
+  (list (Dom text t) (Dom parent b) (Dom text b) (same? (Dom remove! b) b) (same? (Dom remove! t) t)))
+```
+---
+    ("ad" () "bc" #t #t)
+
+### append! refuses a run of text to add to, the document as a child, and a node under itself
+
+```x
+(do (import x/codec/html) (import x/codec/dom)
+  (def t (Html tree "<div><p>a</p></div>"))
+  (def div (first (Dom by-tag "div" t)))
+  (def p (first (Dom by-tag "p" t)))
+  (list (guard (e (Err label e)) (Dom append! p (first (Dom children p))))
+        (guard (e (Err label e)) (Dom append! t div))
+        (guard (e (Err label e)) (Dom append! div p))
+        (guard (e (Err label e)) (Dom append! p p))
+        (Dom outline t)))
+```
+---
+    ('value 'value 'value 'value "div\n  p\n    \"a\"\n")
+
+### the styles are worked out again after a change
+
+```x
+(do (import x/codec/html) (import x/codec/dom) (import x/codec/css)
+  (def t (Html tree "<p class=x>a</p>"))
+  (def sheets (list (Css parse ".x { color: blue } .hot { color: red }")))
+  (def p (first (Dom by-tag "p" t)))
+  (Css style! t sheets)
+  (def before (Css value "color" p))
+  (Dom attr! "class" "hot" p)
+  (Css style! t sheets)
+  (list before (Css value "color" p)))
+```
+---
+    ((0 0 255 255) (255 0 0 255))

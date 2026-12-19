@@ -13,8 +13,12 @@
 ; The parent is held in a closure so that writing a node does not walk
 ; back up to it; (Dom outline) writes one.
 ;
-; The tree is read here, not changed: its nodes, names, attributes and
-; text.  A codec makes one with dom-node, children before their parent, and
+; (Dom text!), (Dom attr!), (Dom append!) and (Dom remove!) change a tree,
+; and (Dom element) and (Dom run) make a node to add to one.  A style
+; x/codec/css worked out is not kept in step: its caller works the styles
+; out again after a change.
+;
+; A codec makes a tree with dom-node, children before their parent, and
 ; reads it with dom-kind, dom-name, dom-attr, dom-kids and dom-parent, which
 ; cost a call where a class send costs hundreds of objects.  x/codec/css
 ; keeps an element's style with it by dom-style!.
@@ -22,7 +26,7 @@
 (module x/codec/dom)
 (import x/type/class)
 (import x/type/vector)
-(import x/core/doors char->int heap-collect int& int+ int= int< io-write-to-str obj-ref obj-set! obj-make str-byte-len str-byte-ref)
+(import x/core/doors char->int heap-collect int& int+ int= int< io-write-to-str obj-ref obj-set! obj-make obj-same? str-byte-len str-byte-ref)
 (def %dm-vector ((prim-ref (lit type) (lit of)) (Vector make 0 ())))
 
 ; A node of KIND, named NAME, holding DATA, its attributes or its text, over
@@ -141,8 +145,46 @@
      nd 0)
     (%str-concat (%dm-reverse out ()))))
 
+; ND taken out of its parent's children, its parent then nil.
+(def %dm-detach!
+  (fn (_ nd)
+    ((fn (_ p)
+       (match ((null? p) ())
+              (#t (do (obj-set! p 4 ((fn (self l) (match ((eq? l ()) ()) ((obj-same? (first l) nd) (rest l)) (#t (pair (first l) (self (rest l)))))) (%dm-kids p)))
+                      (obj-set! nd 5 ())))))
+     (%dm-parent nd))))
+; Whether X is ND or a node above it.
+(def %dm-above? (fn (self x nd) (match ((null? nd) #f) ((obj-same? x nd) #t) (#t (self x (%dm-parent nd))))))
+; KID made the last child of ND, taken from where it was.
+(def %dm-append!
+  (fn (_ kid nd)
+    (match ((%dm-text? nd) (Err raise (lit value) "Dom append!: a run of text has no children" ()))
+           ((eq? (%dm-kind kid) (lit document)) (Err raise (lit value) "Dom append!: the document is no node's child" ()))
+           ((%dm-above? kid nd) (Err raise (lit value) "Dom append!: a node is not its own child, nor a child of one below it" ()))
+           (#t (do (%dm-detach! kid)
+                   (obj-set! nd 4 (%dm-reverse (pair kid (%dm-reverse (%dm-kids nd) ())) ()))
+                   (obj-set! kid 5 (fn (_) nd))
+                   kid)))))
+; ND's attributes AL with NAME set to VALUE where it stands, or last; with
+; NAME left out when VALUE is nil.
+(def %dm-attr-set
+  (fn (self name value al)
+    (match ((eq? al ()) (match ((null? value) ()) (#t (pair (pair name value) ()))))
+           ((str=? name (first (first al))) (match ((null? value) (rest al)) (#t (pair (pair name value) (rest al)))))
+           (#t (pair (first al) (self name value (rest al)))))))
+; ND's text made TEXT: a run of text its own, any other node's children
+; one run of text, or none when TEXT is empty.
+(def %dm-text!
+  (fn (_ text nd)
+    (match ((%dm-text? nd) (obj-set! nd 3 text))
+           (#t (do ((fn (self l) (match ((eq? l ()) ()) (#t (do (obj-set! (first l) 5 ()) (self (rest l)))))) (%dm-kids nd))
+                   (obj-set! nd 4 ())
+                   (match ((int= (str-byte-len text) 0) ())
+                          (#t (%dm-append! (dom-node (lit text) "#text" text ()) nd))))))
+    text))
+
 (def-class Dom ()
-  (doc "A page's element tree, as (Html tree) answers it: each node the document, an element or a run of text, read by (Dom name), (Dom attr), (Dom children), (Dom parent) and (Dom text), and searched by (Dom by-id), (Dom by-tag) and (Dom by-class)."
+  (doc "A page's element tree, as (Html tree) answers it: each node the document, an element or a run of text, read by (Dom name), (Dom attr), (Dom children), (Dom parent) and (Dom text), searched by (Dom by-id), (Dom by-tag) and (Dom by-class), and changed by (Dom text!), (Dom attr!), (Dom append!) and (Dom remove!)."
     (example "(do (import x/codec/html) (Dom name (first (Dom children (Html tree \"<p>hi</p>\")))))" "\"p\"")
     (see Html/tree) (see outline))
   (static
@@ -201,6 +243,38 @@
         (returns LIST "The elements")
         (example "(do (import x/codec/html) (List map (fn (_ n) (Dom text n)) (Dom by-class \"x\" (Html tree \"<p class='x y'>a<p class=xy>b<p class=' y x'>c\"))))""(\"a\" \"c\")"))
       (%dm-all (fn (_ x) ((fn (_ v) (match ((null? v) #f) (#t (%dm-word? name v)))) (%dm-attr "class" x))) node))
+    (method element (self (param name STRING "An element name, lower case"))
+      (doc "A new element named NAME, with no attributes, no children and no parent: (Dom append!) puts it in a tree."
+        (returns ANY "The element")
+        (example "(Dom name (Dom element \"p\"))" "\"p\""))
+      (dom-node (lit element) name () ()))
+    (method run (self (param text STRING "The text"))
+      (doc "A new run of text, with no parent."
+        (returns ANY "The run of text")
+        (example "(Dom text (Dom run \"hi\"))" "\"hi\""))
+      (dom-node (lit text) "#text" text ()))
+    (method text! (self (param text STRING "The new text") (param node ANY "A node"))
+      (doc "Make NODE's text TEXT: a run of text takes it as its own, and any other node's children become one run of text, or none when TEXT is empty."
+        (returns STRING "text")
+        (example "(do (import x/codec/html) (def t (Html tree \"<p>one <b>two</b></p>\")) (Dom text! \"three\" (first (Dom children t))) (Dom outline t))" "\"p\\n  \\\"three\\\"\\n\""))
+      (%dm-text! text node))
+    (method attr! (self (param name STRING "An attribute name, lower case") (param value ANY "The value, or nil to take the attribute away") (param node ANY "An element"))
+      (doc "Set NODE's attribute NAME to VALUE, where it stands among the attributes or after them; nil takes it away.  A node that is not an element is left as it is."
+        (returns ANY "value")
+        (example "(do (import x/codec/html) (def p (first (Dom children (Html tree \"<p id=a class=x>hi</p>\")))) (Dom attr! \"id\" \"b\" p) (Dom attr! \"title\" \"t\" p) (Dom attr! \"class\" () p) (Dom attrs p))" "((\"id\" . \"b\") (\"title\" . \"t\"))"))
+      (match ((%dm-element? node) (obj-set! node 3 (%dm-attr-set name value (%dm-data node)))) (#t ()))
+      value)
+    (method append! (self (param child ANY "The node to add") (param node ANY "The node to add it to"))
+      (doc "Make CHILD the last child of NODE, taking it from the parent it had.  Refused for a NODE that is a run of text, a CHILD that is the document, and a CHILD that is NODE or above it."
+        (returns ANY "child")
+        (example "(do (import x/codec/html) (def t (Html tree \"<ul><li>a</ul>\")) (def li (Dom element \"li\")) (Dom text! \"b\" li) (Dom append! li (first (Dom children t))) (Dom outline t))" "\"ul\\n  li\\n    \\\"a\\\"\\n  li\\n    \\\"b\\\"\\n\""))
+      (%dm-append! child node))
+    (method remove! (self (param node ANY "A node"))
+      (doc "Take NODE out of its parent's children; it keeps its own children and has no parent.  A node with no parent is left as it is."
+        (returns ANY "node")
+        (example "(do (import x/codec/html) (def t (Html tree \"<p>a<b>b</b>c</p>\")) (Dom remove! (first (Dom by-tag \"b\" t))) (Dom text t))" "\"ac\""))
+      (%dm-detach! node)
+      node)
     (method outline (self (param node ANY "A node"))
       (doc "NODE and the nodes below it as text, a line each, indented two spaces a level: an element its name and its attributes, each NAME=\"VALUE\"; a run of text its text written as a string, a run of white space alone left out.  The root itself has no line."
         (returns STRING "The outline")
