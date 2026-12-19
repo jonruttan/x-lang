@@ -61,6 +61,7 @@
 (module x/audio/tracker)
 
 (import x/audio/mixer)
+(import x/sys/gc)
 (import x/core/doors int* int+ int- int/ int% int< int= obj-make obj-ref obj-set! obj-same? str-byte-len str-byte-ref str->sym char->int)
 
 (def %fail (fn (_ what) (Err raise (lit value) (Str8 append "Tracker: " what) ())))
@@ -287,7 +288,11 @@
     (def lets (%lets props))
     (def names (List append %own-names (List map first lets)))
     (def instruments (List map (fn (_ f) (pair (first (rest f)) (%instrument f names))) (%props props (lit instrument))))
-    (def patterns (List map (fn (_ f) (%pattern f instruments names)) (%props props (lit pattern))))
+    ; A pattern's cells are read through many short strings, and its
+    ; times a row of every channel at a time: what the pattern before
+    ; left is collected, here and at the times, so a long song is read
+    ; in the room of one pattern.
+    (def patterns (List map (fn (_ f) (Heap collect) (%pattern f instruments names)) (%props props (lit pattern))))
     (def order ((fn (_ f) (if (null? f) () (rest f))) (%prop props (lit order))))
     (when (null? order) (%fail "the song has no order"))
     (List for-each (fn (_ p) (when (null? (Assoc entry p patterns)) (%fail (Str8 append "no pattern named " (symbol->str p)))))
@@ -303,6 +308,7 @@
                                                           (rest ch)))
                                     (rest p)))
             patterns))
+    (def times (List map (fn (_ p) (Heap collect) (pair (first p) (%pattern-times (rest p)))) patterns))
     (list (first (rest form)) (%prop1 props (lit bpm) 90) (%prop1 props (lit rows) 4)
           (%prop1 props (lit tension-bpm) 0)
           effects
@@ -310,7 +316,7 @@
           lets named-effects
           (if named-effects #t (if named-cells #t (List any? (fn (_ i) (List ref 5 (rest i))) instruments)))
           (if (null? rate) () (%fraction (rest rate) "tick-rate"))
-          (List map (fn (_ p) (pair (first p) (%pattern-times (rest p)))) patterns))))
+          times)))
 
 (def %s-bpm (fn (_ s) (List ref 1 s)))
 (def %s-rows (fn (_ s) (List ref 2 s)))
