@@ -425,6 +425,22 @@ extent can be counted.
 ---
     (('paragraph (('image "pictures/owl.jpg" "An owl (Strix) — at night" ("owl")))) ('paragraph (('image "b.jpg" "plain" ("bee")))))
 
+### a picture among text is read back in its line: in a sentence, inside a link, in a heading and in a table's cell
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text) (import x/codec/bytes)
+  (def %pti-jpeg (Bytes of-hex "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080008000801011100ffc40014000100000000000000000000000000000005ffc40014100100000000000000000000000000000000ffda0008010100003f003dffd9"))
+  (def %pti-img (fn (_ alt) (list (lit image) "k.jpg" () (list alt))))
+  (def %pti-r (PdfWrite bytes (list (list (lit paragraph) (list "Press " (%pti-img "key") " to go on."))
+                                    (list (lit paragraph) (list "A " (list (lit link) "/u" () (list "linked " (%pti-img "icon"))) " here."))
+                                    (list (lit heading) 1 (list "Keys " (%pti-img "k")))
+                                    (list (lit table) #f (list () ()) (list (list (list "a " (%pti-img "cell")) (list "b")) (list (list "c") (list "d")))))
+                              () (list (pair "k.jpg" %pti-jpeg))))
+  (PdfText parse (first %pti-r) (List ref 2 %pti-r)))
+```
+---
+    (('paragraph ("Press " ('image "k.jpg" () ("key")) " to go on.")) ('paragraph ("A " ('link "/u" () ("linked " ('image "k.jpg" () ("icon")))) " here.")) ('heading 1 ("Keys " ('image "k.jpg" () ("k")))) ('table #f (() ()) ((("a " ('image "k.jpg" () ("cell"))) ("b")) (("c") ("d")))))
+
 ### an image XObject painted is a picture where it stands, with the /Alt of the marked content around it, inline or named in /Properties
 
 ```x

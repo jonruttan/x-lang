@@ -224,6 +224,19 @@ objects, where its runs are placed, and the document its text spells.
 ---
     (("/Span<</Alt(wide)/Src(w)>>BDC q 468 0 0 4.68 72 715.32 cm /Im1 Do Q EMC\n" "/Span<</Alt(tall)/Src(t)>>BDC q 3.24 0 0 648 72 72 cm /Im2 Do Q EMC\n" "/Span<</Alt(again)/Src(w)>>BDC q 468 0 0 4.68 72 715.32 cm /Im1 Do Q EMC\n") ((1000 ()) (() 10) (1000 ())) 22)
 
+### a picture among text is set on its line between text objects, its bottom on the baseline, made smaller to the text's size when taller
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf) (import x/codec/bytes)
+  (def %pws-tall (Bytes of-hex "ffd8ffc000110807d0000a03011100021100031100ffd9"))
+  (def %pws-lf (%pws-open (PdfWrite bytes (list (list (lit paragraph) (list "go " (list (lit image) "t" () (list "tall")) " here")))
+                                          () (list (pair "t" %pws-tall)))))
+  (list (%pws-page-text %pws-lf (first (Pdf pages %pws-lf)))
+        (Pdf lookup %pws-lf (%pws-xobject %pws-lf (first (Pdf pages %pws-lf)) "Im1") "Width")))
+```
+---
+    ("BT 72 709 Td /F0 11 Tf (go ) Tj ET\n/Span<</Alt(tall)/Src(t)>>BDC q 0.05 0 0 11 87.29 709 cm /Im1 Do Q EMC\nBT 87.34 709 Td /F0 11 Tf ( here) Tj ET\n" 10)
+
 ## characters
 
 ### WinAnsi's characters are their bytes, a character outside it a question mark; a link is read back, an image is its alternative text, raw HTML nothing
