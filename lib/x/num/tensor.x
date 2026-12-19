@@ -117,12 +117,7 @@
         (example "((Tensor from '(1 2.5)) ->list)" "(1.0 2.5)")
         (example "((Tensor from '(1 2) 'f64) ->list)" "(1.0 2.0)")
         (example "((Tensor from (list 1 (Complex make 0 2))) ->list)" "(1.0+0.0i 0.0+2.0i)"))
-      (let ((f (self %fast)) (ext (self %extent-of x)) (xs (self %flatten x)))
-        (let ((st ((obj-ref f 4) (self %enc-or enc (self %enc-of xs)) ext)))
-          (let ((a ((obj-ref f 13) st)) (put ((obj-ref f 6) (first st))))
-            (def go (fn (go i xs) (if (null? xs) () (do (put a i (first xs)) (go (int+ i 1) (rest xs))))))
-            (go 0 xs))
-          (self %make st))))
+      (self %make ((obj-ref (self %fast) 20) x (if (null? enc) () (self %enc-or enc ())))))
 
     (method range (self (param n INTEGER "The count, at least 0")
                         . (param enc SYMBOL "Optional encoding: i64 (the default) or f64"))
@@ -263,24 +258,6 @@
         (if (List all? (fn (_ n) (if (type? n (type-of 0)) (not (int< n 0)) #f)) e) e
           (Err raise (lit value) "Tensor: an extent is axis lengths, integers of at least 0" ext))))
 
-    (method %extent-of (self x)
-      (match
-        ((Vector vector? x) (self %extent-of (Vector ->list x)))
-        ((pair? x)
-          (let ((inner (List map (fn (_ y) (self %extent-of y)) x)))
-            (if (List all? (fn (_ e) (equal? e (first inner))) inner)
-              (pair (List length x) (first inner))
-              (Err raise (lit value) "Tensor from: the lists at one depth differ in length" x))))
-        ((null? x) (list 0))
-        (#t ())))
-
-    (method %flatten (self x)
-      (match
-        ((Vector vector? x) (self %flatten (Vector ->list x)))
-        ((pair? x) (List flat-map (fn (_ y) (self %flatten y)) x))
-        ((null? x) ())
-        (#t (list x))))
-
     ; --- the fast closures ------------------------------------------------
     ; Made once, kept in a vector; (obj-ref F K) is closure K:
     ;    1 size-of EXT          2 row-major EXT         3 contiguous? ST
@@ -289,7 +266,7 @@
     ;   10 convert ST ENC      11 view ST EXT STR OFF  12 index ST IDX
     ;   13 addr ST             14 drive NAME S        15 bits X
     ;   16 broadcast EA EB      17 assign! DST SRC     18 base ST
-    ;   19 compare WHICH ST OTHER SWAP
+    ;   19 compare WHICH ST OTHER SWAP                 20 from X ENC
     ; A state is (ENC EXTENT STRIDES OFFSET DATA); OTHER is a state or a number.
     (%fast-cell (pair () ()))
     (method %fast (self)
@@ -659,8 +636,72 @@
                 (str->sym (Str8 append (symbol->str (enc-of src)) "->f64")))
               (str-make 256) (list (stretch src (ext-of dst)) dst) (list (pair 0 3) (pair 2 5)) (ext-of dst) #f)
             dst))
+        ; --- from nested lists, with no dispatch an element
+        ; A vector's elements as a list.  A list is asked nothing: a vector
+        ; is neither a pair nor ().
+        (def items (fn (_ x) (match ((pair? x) x) ((null? x) x) ((Vector vector? x) (Vector ->list x)) (#t x))))
+        (def number? (fn (_ x) (if (type? x int-t) #t (type? x float))))
+        ; The extent the nesting gives, read down the first elements.
+        (def shape
+          (fn (go x)
+            (if (number? x) ()
+              (let ((x (items x)))
+                (match ((pair? x) (pair (len x 0) (go (first x)))) ((null? x) (list 0)) (#t ()))))))
+        ; What the elements of XS are: 0 integers all, 1 a real among them,
+        ; 2 a complex number among them.
+        (def kind
+          (fn (go xs k)
+            (match
+              ((null? xs) k)
+              ((int= k 2) 2)
+              (#t (let ((x (first xs)))
+                    (go (rest xs)
+                      (match
+                        ((type? x int-t) k)
+                        ((type? x float) (if (int< k 1) 1 k))
+                        (#t (let ((x (items x)))
+                              (match
+                                ((pair? x) (go x k))
+                                ((null? x) k)
+                                ((cx? x) 2)
+                                (#t (if (int< k 1) 1 k))))))))))))
+        (def differ
+          (fn (_ x) (Err raise (lit value) "Tensor from: the lists at one depth differ in length" x)))
+        ; The siblings XS, each of extent EXT, stored from element I: the
+        ; element after the last stored.  ROW, when not (), stores a list of
+        ; elements itself.
+        (def lay
+          (fn (go xs ext i put a row)
+            (if (null? xs) i
+              (let ((x (if (number? (first xs)) (first xs) (items (first xs)))))
+                (go (rest xs) ext
+                  (if (null? ext)
+                    (if (if (pair? x) #t (null? x)) (differ x) (do (put a i x) (int+ i 1)))
+                    (if (if (pair? x) (int= (len x 0) (first ext)) (if (null? x) (int= (first ext) 0) #f))
+                      (if (if (null? row) #f (null? (rest ext))) (row x i put a) (go x (rest ext) i put a row))
+                      (differ x)))
+                  put a row)))))
+        ; An f64 tensor's row: a Float's double is stored as it is, and any
+        ; other element goes the way lay takes it.
+        (def reals
+          (fn (go xs i put a)
+            (match
+              ((null? xs) i)
+              ((type? (first xs) float) (do (fset a i (first (first xs))) (go (rest xs) (int+ i 1) put a)))
+              (#t (go (rest xs) (lay (list (first xs)) () i put a ()) put a)))))
+        ; The state holding the numbers of X; ENC () reads the encoding off them.
+        (def from
+          (fn (_ x enc)
+            (let ((ext (shape x)))
+              (let ((st (new (if (null? enc)
+                               (let ((k (kind (list x) 0)))
+                                 (match ((int= k 2) c128) ((if (int= k 0) (int= %word-size 8) #f) (lit i64)) (#t f64)))
+                               enc)
+                             ext)))
+                (lay (list x) ext 0 (put (enc-of st)) (addr st) (if (eq? (enc-of st) f64) reals ()))
+                st))))
         (Vector of size-of row-major contig? new get put zip reduce fill! convert view index addr drive bits
-          broadcast assign! base compare)))
+          broadcast assign! base compare from)))
 
     ; --- the lanes ----------------------------------------------------------
     ; As x/num/frequency's: what the pure kernels allocate is owed in objects

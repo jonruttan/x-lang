@@ -79,6 +79,26 @@ on a 4-byte word only when i64 is refused there.
 ---
     'value
 
+### a number beside a list, or a list beside a number, is refused
+
+```x
+(import x/num/tensor)
+(list (guard (e (Err label e)) (Tensor from '((1 2) 3)))
+      (guard (e (Err label e)) (Tensor from '(1 (2 3))))
+      (guard (e (Err label e)) (Tensor from '((1.5 (2.5)) (3.5 4.5)) 'f64)))
+```
+---
+    ('value 'value 'value)
+
+### an f64 row of integers and reals stores each as a real
+
+```x
+(import x/num/tensor)
+((Tensor from '((1 2.5) (3.5 4)) 'f64) ->list)
+```
+---
+    ((1.0 2.5) (3.5 4.0))
+
 ### an unknown encoding is refused
 
 ```x
