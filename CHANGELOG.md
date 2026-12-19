@@ -5,6 +5,83 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+## [0.71.0] - 2026-12-18
+
+**Tls13 connect and over take the roots a server's chain may end at.**
+([#1611]) A `(roots . ROOTS)` option names the trusted roots in place of
+Mozilla's, for a certificate authority of one's own: a list of parsed
+certificates, or a function from a name's DER bytes to the roots with
+that subject, as `X509 verify-chain` takes them. The host name, the
+dates and the CertificateVerify signature are checked either way.
+
+**A project with a `pin.xon` boots from the dialect's state image.**
+([#1614]) Its manifest is armed after the image loads, so the first run
+in a pinned project takes under a second where it took four or five
+writing an image of the project's own, and an edited manifest rewrites
+nothing. With a prelude or a bundle loaded beside the dialect the image
+is still the project's own, in `.images/` beside the manifest.
+
+**A bundle's release is written in x.** ([#1616]) The shared
+`bundle-release.yml` writes the tarball, its digest and the pin with
+x-bundle's `bundle release`, in place of `roll.sh`; a new `x-bundle`
+input names the ref it runs at.
+
+**`compile-fn!` compiles a function whose fn literals bind names of
+their own, and `compile-module!` and `compile-root!` hold far less
+memory.** ([#1618]) A name a fn literal binds itself, with a `let`, an
+inner `fn` or a `def` of its own, was taken for a local of the
+function, and the function was refused as reading a local it defines
+later. Each closure's compile is collected before the next one starts,
+so a module's compile no longer keeps every closure's rewrite until the
+end.
+
+**A tracker `/v` or `/t` of one number no longer fails the render, and
+`Tracker make` takes a song of many wide patterns.** ([#1615], [#1624])
+`/v0` and `/t0` parse and are meant to end a vibrato or a tremolo, but a
+song holding one stopped with "List ref: index out of range"; they now
+play as none, and end the one before. A song's patterns were read, and
+their time effects worked out, with nothing collected between them, so
+a song of 80 patterns of 153 channels passed 3.5 GB before it was made.
+The heap is collected between patterns; that song is made at 1.6 GB,
+and a small song costs a collect a pattern more.
+
+**`Lzo` compresses through a compiled loop.** ([#1613]) A block of 16KB
+or more is written by a compiled engine where the host has one (ARM64,
+x86-64, 32-bit ARM), adopted only after it writes a set of check blocks
+exactly as the pure-x loop does; `(Lzo jit!)` builds it ahead of time
+and answers whether it is active. The bytes are the same either way. On
+arm64, 16KB of incompressible bytes went from 623ms to 0.75ms; the
+build costs 365ms once.
+
+**`Table join` pairs its rows in a compiled kernel.** ([#1612]) Once the
+kernel has compiled, a join allocates less than half of what it did.
+
+**`Tensor from` and `Matrix from` build a small tensor about five times
+faster.** ([#1623]) A 13 by 2 list of floats takes 0.80 ms, down from
+4.28 ms. The nesting is read in one pass with no class call an element.
+Results and refusals are unchanged.
+
+**`Random float` is faster.** ([#1617]) The constants it multiplies and
+divides by are made once and kept, and the software source's shifts and
+masks skip the numeric tower. A float from a software source on an
+M-series Mac: 0.67 -> 0.40 ms. A seed draws the same numbers.
+
+**`float-of` reads text with fewer objects outside the numeric tower.**
+([#1620]) In helium and neon, converting a string to a float costs
+about a fifth less. Values and refusals are unchanged.
+
+[#1611]: https://github.com/jonruttan/x-lang/pull/1611
+[#1612]: https://github.com/jonruttan/x-lang/pull/1612
+[#1613]: https://github.com/jonruttan/x-lang/pull/1613
+[#1614]: https://github.com/jonruttan/x-lang/pull/1614
+[#1615]: https://github.com/jonruttan/x-lang/pull/1615
+[#1616]: https://github.com/jonruttan/x-lang/pull/1616
+[#1617]: https://github.com/jonruttan/x-lang/pull/1617
+[#1618]: https://github.com/jonruttan/x-lang/pull/1618
+[#1620]: https://github.com/jonruttan/x-lang/pull/1620
+[#1623]: https://github.com/jonruttan/x-lang/pull/1623
+[#1624]: https://github.com/jonruttan/x-lang/pull/1624
+
 ## [0.70.0] - 2026-12-14
 
 **Dns asks name servers for a name's records.** ([#1608]) The new
