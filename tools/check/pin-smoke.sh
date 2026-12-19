@@ -90,6 +90,18 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p "$_TMP/proj/deps/acme" "$_TMP/proj/alt/acme" "$_TMP/proj/deps/x/core"
 
+# Every boot below goes through $TIMEOUT_CMD, so that is where each is
+# timed: the closing lines say how many there were, what they took of the
+# whole run, and which were slowest.
+_T0=$(date +%s)
+cat > "$_TMP/timed.sh" <<EOF
+_s=\$(date +%s)
+$TIMEOUT_CMD "\$@"; _rc=\$?
+printf '%s %s\n' "\$(( \$(date +%s) - _s ))" "\$*" | head -n 1 >> "$_TMP/times"
+exit \$_rc
+EOF
+TIMEOUT_CMD="sh $_TMP/timed.sh"
+
 fail() {
   echo "pin-smoke: FAIL: $1" >&2
   shift
@@ -1223,4 +1235,6 @@ else
   echo "pin-smoke: image case skipped -- this engine cannot write a state image (--image exited $status)" >&2
 fi
 
+echo "pin-smoke: $(awk '{ s += $1 } END { printf "%d boots took %d s", NR, s }' "$_TMP/times") of $(( $(date +%s) - _T0 )) s; slowest:"
+sort -rn "$_TMP/times" | head -n 8 | sed "s|$_TMP/||g; s|^|  |" | cut -c1-110
 echo "pin-smoke: ok"
