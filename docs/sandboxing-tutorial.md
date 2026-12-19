@@ -262,6 +262,43 @@ do not intern into the parent, so `(Type name child-handle)` answers nil
 `#f` on them — walk them with raw `first`/`rest` (the `%count` above),
 never the canonical `List` walkers.
 
+## Code you do not trust
+
+A base keeps two programs apart; it does not check what either one does.
+A fresh base's words are the engine's own, and those take what they are
+given: `(first 5)` in a child reads memory that is not a pair's, and
+`(%base)` answers the base itself. `x/type/script-base` makes a base
+whose every word has been written over. A word a script gets checks its
+arguments and raises a string; every other word of the base raises by
+its name:
+
+```x-repl
+> (do (import x/type/script-base) (def sb (ScriptBase make)) 'made)
+'made
+> (sb eval '(+ 1 2))
+3
+> (guard (e e) (sb eval '(first 5)))
+"first: takes a pair"
+> (guard (e e) (sb eval '(%base)))
+"%base: not a script's word"
+```
+
+A script reaches the caller only through what `(sb bind NAME VALUE)`
+gives it. `(sb steps! N)` allows N calls of the functions a script
+makes, which is the only way a script repeats:
+
+```x-repl
+> (sb steps! 1000)
+1000
+> (guard (e e) (sb eval '((fn (again) (again)))))
+"script: out of steps"
+```
+
+Two things are the caller's to do. What a script allocates is freed by
+the caller's `(Heap collect)`. And a script that calls itself some
+thousands deep without a tail call ends the process, as any x program
+does: the steps a script is allowed bound how deep it can go.
+
 ## Raw bases, and when you need them
 
 The instance is the right thing to hold almost always. The raw object —
@@ -289,5 +326,6 @@ seams:
 - `engine/tools/contract/base-paths.x` — the layout contract both `cell`
   walkers read; `(Base fields)` / `(Type fields)` list its rows.
 - `tests/x/specs/core/sandbox.spec.md`,
+  `tests/x/specs/lib/script-base.spec.md`,
   `tests/x/specs/lib/type.spec.md`,
   `tests/x/specs/meta/printer.spec.md` — the pinned behaviour.
