@@ -1,0 +1,24 @@
+{
+  "name": "x-lang",
+  "displayName": "x-lang",
+  "description": "Syntax highlighting for x-lang",
+  "version": "0.1.0",
+  "publisher": "jonruttan",
+  "license": "MIT-0",
+  "repository": { "type": "git", "url": "https://github.com/jonruttan/x-lang" },
+  "engines": { "vscode": "^1.50.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "x",
+        "aliases": ["x-lang", "x"],
+        "extensions": [".x", ".xon"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "x", "scopeName": "source.x", "path": "./syntaxes/x.tmLanguage.json" }
+    ]
+  }
+}
