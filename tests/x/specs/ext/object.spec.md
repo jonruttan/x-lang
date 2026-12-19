@@ -1556,6 +1556,69 @@ naming convention, and introspection/(help) still lists everything.
 ---
     9
 
+### a marked field beside a public method of its name is refused
+
+The method takes the name's one dispatch entry, so the field's mark would
+land on the method.
+
+```x
+(guard (e e)
+  (def-class Cell ()
+    (protected row)
+    (method row (self) (field 'row))))
+```
+---
+    "Cell: row is declared protected as a field and public as a method -- the method takes the field's door, so give both one mark"
+
+### the refusal names a method's own mark too
+
+```x
+(guard (e e)
+  (def-class Cell ()
+    (protected row)
+    (private (method row (self) (field 'row)))))
+```
+---
+    "Cell: row is declared protected as a field and private as a method -- the method takes the field's door, so give both one mark"
+
+### the static side is checked on its own
+
+```x
+(guard (e e)
+  (def-class S ()
+    (static
+      (private k)
+      (method k (self) 1))))
+```
+---
+    "S: k is declared private as a field and public as a method -- the method takes the field's door, so give both one mark"
+
+### a field and its method under one mark are accepted
+
+```x
+(do
+  (def-class Cell ()
+    (protected row
+      (method row (self) (field 'row)))
+    (method at (self) (self row)))
+  (def c (new Cell row 3))
+  (list (c at) (guard (e 'blocked) (c row))))
+```
+---
+    (3 'blocked)
+
+### an unmarked field read through a same-named method stays public
+
+```x
+(do
+  (def-class Cell ()
+    row
+    (method row (self) (field 'row)))
+  ((new Cell row 3) row))
+```
+---
+    3
+
 ## what a send costs
 
 Dispatch binds with `def` in its own activation, never `let`: a `let`

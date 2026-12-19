@@ -1543,6 +1543,57 @@
                     (str-append (symbol->str (first (first ms)))
                       " -- declared twice in one class body (a (doc NAME ...) form also declares)")))))
               (loop (rest ms))))))
+      ; A name has one dispatch entry, a method takes it from a field of
+      ; the same name, and a (private ...) or (protected ...) mark is
+      ; recorded by name.  A field marked one way beside a same-named
+      ; method marked another (or not at all) would hand the field's mark
+      ; to the method, so it is refused, naming both marks.  One body's
+      ; own forms only; each side, instance and (static ...), on its own.
+      ; LOCAL fns, as above.
+      (def %method-form?
+        (fn (_ f) (if (pair? f) (eq? (first f) (lit method)) #f)))
+      (def %vis-rows                         ; forms -> ((name method? . vis) ...)
+        (fn (loop fs)
+          (if (null? fs) ()
+            (let ((f (first fs))
+                  (more (loop (rest fs))))
+              (match
+                ((not (null? (%block-vis f)))
+                  (%append2
+                    (%map (fn (_ g)
+                            (pair (%decl-name g) (pair (%method-form? g) (%block-vis f))))
+                      (rest f))
+                    more))
+                ((%method-form? f) (pair (pair (first (rest f)) (pair #t ())) more))
+                (#t more))))))
+      (def %vis-word
+        (fn (_ v) (if (null? v) "public" (symbol->str v))))
+      (def %check-shadowed-vis!
+        (fn (loop rows all)
+          (unless (null? rows)
+            (do
+              (let ((r (first rows)))
+                (unless (first (rest r))             ; a field row
+                  (%map (fn (_ m)
+                          (when (if (eq? (first m) (first r))
+                                  (if (first (rest m))
+                                    (not (eq? (rest (rest m)) (rest (rest r))))
+                                    #f)
+                                  #f)
+                            (error (str-append (symbol->str name)
+                              (str-append ": "
+                                (str-append (symbol->str (first r))
+                                  (str-append " is declared "
+                                    (str-append (%vis-word (rest (rest r)))
+                                      (str-append " as a field and "
+                                        (str-append (%vis-word (rest (rest m)))
+                                          " as a method -- the method takes the field's door, so give both one mark"))))))))))
+                          all)))
+              (loop (rest rows) all)))))
+      (let ((irows (%vis-rows body0)))
+        (%check-shadowed-vis! irows irows))
+      (let ((srows (%vis-rows (%find-form body (lit static)))))
+        (%check-shadowed-vis! srows srows))
       (let ((dform (%find-doc-form body)))           ; class-level (doc ...) -> doc registry
         (unless (null? dform) (%stash-class-doc! name dform)))
       (def %sx (%explode-vis (%find-form body (lit static))))
