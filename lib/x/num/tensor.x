@@ -393,11 +393,30 @@
             (let ((d (int+ (first debt) k)))
               (if (int< d window) (%set-first! debt d)
                 (do (%set-first! debt 0) (Heap collect))))))
+        ; The cell of list L whose entry is NAME's lane, or ().
+        (def lane-cell
+          (fn (go name l) (if (null? l) () (if (eq? (first (first l)) name) l (go name (rest l))))))
+        ; The lanes again, the one found last first: a run of one kernel
+        ; finds its lane at the head, where the list of lanes, in the order
+        ; they were made, would walk past every lane made after it.  A lane
+        ; found is swapped to the head; one not here yet is found in the
+        ; lanes, or made, and put at the head.
+        (def recent (pair () ()))
         (def lane
           (fn (_ name)
-            (def find (fn (go l) (if (null? l) () (if (eq? (first (first l)) name) (first l) (go (rest l))))))
-            (let ((e (find (first lanes))))
-              (if (null? e) (Tensor %lane-new name) e))))
+            (let ((h (first recent)))
+              (if (if (null? h) #f (eq? (first (first h)) name))
+                (first h)
+                (let ((c (lane-cell name h)))
+                  (if (null? c)
+                    (let ((e (let ((m (lane-cell name (first lanes))))
+                               (if (null? m) (Tensor %lane-new name) (first m)))))
+                      (%set-first! recent (pair e h))
+                      e)
+                    (let ((e (first c)))
+                      (%set-first! c (first h))
+                      (%set-first! h e)
+                      e)))))))
         (def ran!
           (fn (_ name steps)
             (owe! (int* steps step-cost))
@@ -481,7 +500,7 @@
                     (#t (go (if free (longest-last axes) axes) (map1 off-of sts)))))))))
         ; FREE says the elements may be met in any order: no state shares
         ; another's bytes and nothing is added up along the way.
-        (def apply-kernel
+        (def apply-runs
           (fn (_ name s sts slots ext free)
             (let ((bases (map2 pair (map1 base sts) (map1 (fn (_ st) (width (enc-of st))) sts))))
               (runs sts ext
@@ -492,6 +511,19 @@
                   (set-word! s 7 0)
                   (drive name s))
                 free))))
+        ; One contiguous state is one run, written to the scratch here with
+        ; no list made for it.
+        (def apply-kernel
+          (fn (_ name s sts slots ext free)
+            (if (if (null? (rest sts)) (contig? (first sts)) #f)
+              (let ((n (size-of ext)))
+                (if (int= n 0) ()
+                  (do (set-word! s (first (first slots)) (addr (first sts)))
+                      (set-word! s (rest (first slots)) 1)
+                      (set-word! s 6 n)
+                      (set-word! s 7 0)
+                      (drive name s))))
+              (apply-runs name s sts slots ext free))))
         ; A kernel's name, ENC-WHICH, made once and kept: (ENC WHICH NAME).
         (def knames (pair () ()))
         (def kname
