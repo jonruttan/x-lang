@@ -26,16 +26,18 @@
 ; writer's, and a reader that does not know it shows the lines as they
 ; are.  An image is a picture
 ; when the writer is given its file's bytes and they are a JPEG, PNG or
-; GIF it sets, standing on lines of its own with its alternative text as
-; the picture's /Alt, its destination and title as /Src and /Title, keys
-; of this writer's; else it is that text.  A form's field is its value,
-; and raw HTML is left out.  Lengths are integers in thousandths of a
-; point: a width in the tables times a size is one.
+; GIF it sets, with its alternative text as the picture's /Alt, its
+; destination and title as /Src and /Title, keys of this writer's; else it
+; is that text.  A paragraph of one picture has lines of its own; a
+; picture among text, in a heading or a cell, is set on the line, its
+; bottom on the baseline, made smaller when it is taller than the text's
+; size.  A form's field is its value, and raw HTML is left out.  Lengths
+; are integers in thousandths of a point: a width in the tables times a
+; size is one.
 ;
 ; The file is plain but for its pictures: its content streams are not
 ; compressed, and the only bytes past ASCII are text's and pictures'.  Not
-; yet here: an image's title, a picture inside a line or a table, other
-; page sizes and fonts, and justified text.
+; yet here: other page sizes and fonts, and justified text.
 
 (module x/codec/pdf-write)
 (import x/type/class)
@@ -152,10 +154,13 @@
 ; Inlines become chunks, the runs of text between spaces: a chunk is a list
 ; of pieces, each (FONT CODES WIDTH LINK), its codes most recent first, its
 ; width in thousandths of the size, and the link it is in, the (link DEST
-; TITLE INLINES) itself, or nil.  A line may end after any chunk; the
-; symbol break among the chunks ends one.
+; TITLE INLINES) itself, or nil.  A picture is a piece (-1 () WIDTH LINK
+; ENTRY IMAGE W H) of the state S's, set at SIZE: W by H in thousandths of
+; a point, no taller than SIZE.  With S nil an image is its alternative
+; text.  A line may end after any chunk; the symbol break among the
+; chunks ends one.
 (def %pw-chunks
-  (fn (_ inlines style)
+  (fn (_ inlines base s size)
     (def codes ())
     (def wide 0)
     (def font 0)
@@ -175,10 +180,10 @@
           (set! chunks (pair (List reverse pieces) chunks))
           (set! pieces ()))))
     (def text!
-      (fn (_ s f)
+      (fn (_ t f)
         (unless (int= f font) (end-piece!) (set! font f))
-        (def p (str->ptr s))
-        (def n (str-byte-len s))
+        (def p (str->ptr t))
+        (def n (str-byte-len t))
         ((fn (self i)
            (when (int< i n)
              ((fn (_ at)
@@ -187,7 +192,7 @@
                 (self (rest at)))
               (%pw-cp p i n))))
          0)))
-    ((fn (walk l style)
+    (def walk (fn (_ l style)
        (unless (null? l)
          ((fn (_ x)
             (match
@@ -202,12 +207,14 @@
                 (do (end-piece!) (set! link x)
                     (walk (List ref 3 x) style)
                     (end-piece!) (set! link ())))
-              ((eq? (first x) (lit image)) (walk (List ref 3 x) style))
+              ((eq? (first x) (lit image))
+                ((fn (_ p) (match ((null? p) (walk (List ref 3 x) style)) (#t (do (end-piece!) (set! pieces (pair p pieces))))))
+                 (%pw-picture-piece s x link size)))
               ((eq? (first x) (lit field)) (when (str? (List ref 3 x)) (text! (List ref 3 x) style)))
               (#t ())))
           (first l))
-         (walk (rest l) style)))
-     inlines style)
+         (walk (rest l) style))))
+    (walk inlines base)
     (end-chunk!)
     (List reverse chunks)))
 ; The operators SHOWN that set a line of a code block whose info string
@@ -226,10 +233,27 @@
               ((null? codes) ())
               (#t (list (list (list 4 codes (int* 600 (List length codes)) ()))))))
      0 ())))
+; LENGTH times NUM over DEN, to a hundredth of a point, so a product stays
+; inside a 32-bit word.
+(def %pw-side (fn (_ length num den) (int* (int/ (int* (int/ length 10) num) den) 10)))
+; The piece of the IMAGE in LINK on a line of text at SIZE when it is a
+; picture in the state S, else nil: a CSS pixel a pixel, made smaller to
+; SIZE's height when it is taller.
+(def %pw-picture-piece
+  (fn (_ s image link size)
+    ((fn (_ entry)
+       (match ((null? entry) ())
+              (#t ((fn (_ across down)
+                     ((fn (_ wh) (list -1 () (int/ (first wh) size) link entry image (first wh) (rest wh)))
+                      (match ((int< (int* size 1000) (int* down %pw-px)) (pair (%pw-side (int* size 1000) across down) (int* size 1000)))
+                             (#t (pair (int* across %pw-px) (int* down %pw-px))))))
+                   (List ref 1 entry) (List ref 2 entry)))))
+     (%pw-entry s image))))
 (def %pw-chunk-width(fn (_ chunk) (List fold (fn (_ w piece) (int+ w (List ref 2 piece))) 0 chunk)))
 ; The space after CHUNK: its last piece's font's, so a styled word's space
-; is the plain text's when plain text follows the word in its chunk.
-(def %pw-space (fn (_ chunk) (%pw-wide (first (List last chunk)) 32)))
+; is the plain text's when plain text follows the word in its chunk, and
+; the plain text's after a picture.
+(def %pw-space (fn (_ chunk) (%pw-wide (%pw-max 0 (first (List last chunk))) 32)))
 ; CHUNKS as lines no wider than ROOM, in thousandths of the size: each a
 ; list of chunks.  A chunk wider than the room has a line to itself.
 (def %pw-lines
@@ -336,11 +360,14 @@
                             (#t (self (rest l) next (List ref 3 piece) at (close at)))))
                    (first l) (int+ at (int* (List ref 2 (first l)) size))))))
      pieces x () x ())))
-; The text operators that show a line's chunks from X on the baseline Y at
-; SIZE: a font named when it changes, a space between chunks.
+; The operators that show a line's chunks from X on the baseline Y at
+; SIZE: a font named when it changes, a space between chunks, and each
+; picture between text objects, its bottom on the baseline.
 (def %pw-show
   (fn (_ chunks x y size)
-    (def out (list (Str8 append "BT " (%pw-number x) " " (%pw-number y) " Td")))
+    (def out ())
+    (def open? #f)
+    (def at x)
     (def font -1)
     (def codes ())
     (def flush!
@@ -352,7 +379,10 @@
     ; A string ends where the font or the link changes, so a link's text is
     ; a string of its own and a reader can tell it from the text beside it.
     (def piece!
-      (fn (_ f cs to)
+      (fn (_ f cs to wide)
+        (unless open?
+          (set! out (pair (Str8 append "BT " (%pw-number at) " " (%pw-number y) " Td") out))
+          (set! open? #t))
         (unless (same? to link)
           (flush!)
           (set! link to))
@@ -360,15 +390,36 @@
           (flush!)
           (set! font f)
           (set! out (pair (Str8 append " /F" (Str8 str f) " " (Str8 str size) " Tf") out)))
-        (set! codes (List append cs codes))))
+        (set! codes (List append cs codes))
+        (set! at (int+ at (int* wide size)))))
+    (def picture!
+      (fn (_ p)
+        (flush!)
+        (when open? (set! out (pair " ET\n" out)) (set! open? #f))
+        (set! font -1)
+        (set! out (pair (%pw-span (List ref 4 p) (List ref 5 p) at y (List ref 6 p) (List ref 7 p)) out))
+        (set! at (int+ at (List ref 6 p)))))
     ((fn (self l prev)
        (unless (null? l)
-         (unless (null? prev) (piece! font (list 32) (%pw-between prev (first l))))
-         (List for-each (fn (_ piece) (piece! (first piece) (List ref 1 piece) (List ref 3 piece))) (first l))
+         (unless (null? prev)
+           ((fn (_ f) (piece! f (list 32) (%pw-between prev (first l)) (%pw-wide f 32))) (%pw-max 0 font)))
+         (List for-each
+           (fn (_ piece) (match ((int< (first piece) 0) (picture! piece)) (#t (piece! (first piece) (List ref 1 piece) (List ref 3 piece) (List ref 2 piece)))))
+           (first l))
          (self (rest l) (first l))))
      chunks ())
     (flush!)
-    (%str-concat (List reverse (pair " ET\n" out)))))
+    (when open? (set! out (pair " ET\n" out)))
+    (%str-concat (List reverse out))))
+; The numbers of the pictures LINE, a list of chunks, shows.
+(def %pw-line-pictures
+  (fn (_ line)
+    (List map (fn (_ p) (first (List ref 4 p)))
+      (List filter (fn (_ p) (int< (first p) 0)) (List flat-map (fn (_ c) c) line)))))
+; Note the pictures LINE shows on the page being set.
+(def %pw-shown!
+  (fn (_ s line)
+    (List for-each (fn (_ n) (unless (List includes? n (obj-ref s 8)) (obj-set! s 8 (pair n (obj-ref s 8))))) (%pw-line-pictures line))))
 ; Set CHUNKS as lines from the left edge X at SIZE, LEADING apart.
 (def %pw-set!
   (fn (_ s chunks x size leading)
@@ -376,6 +427,7 @@
       (fn (_ line)
         (%pw-need! s leading)
         (unless (null? line)
+          (%pw-shown! s line)
           (%pw-put! s (%pw-show line x (int- (%pw-y s) (int* size 1000)) size))
           (obj-set! s 4 (List append (List reverse (%pw-annotations line x (int- (%pw-y s) (int* size 1000)) size)) (obj-ref s 4))))
         (obj-set! s 1 (int- (%pw-y s) leading)))
@@ -438,6 +490,7 @@
   (fn (self s ls at room align base)
     (unless (null? ls)
       ((fn (_ x)
+         (%pw-shown! s (first ls))
          (%pw-put! s (%pw-show (first ls) x base %pw-body))
          (obj-set! s 4 (List append (List reverse (%pw-annotations (first ls) x base %pw-body)) (obj-ref s 4))))
        (int+ at ((fn (_ wide)
@@ -482,7 +535,7 @@
     (def rows
       ((fn (self l k)
          (match ((null? l) ())
-                (#t (pair (List map (fn (_ c) (%pw-chunks c (match ((match (head? (int= k 0)) (#t #f)) 1) (#t 0)))) (first l))
+                (#t (pair (List map (fn (_ c) (%pw-chunks c (match ((match (head? (int= k 0)) (#t #f)) 1) (#t 0)) s size)) (first l))
                           (self (rest l) (int+ k 1))))))
        (List ref 3 b) 0))
     (def cols (List fold (fn (_ m row) (%pw-max m (List length row))) 0 rows))
@@ -597,11 +650,12 @@
              (#t ())))))
 ; The picture the inline X stands for, as (NUMBER W H STREAMS), or nil:
 ; one when X is an image whose destination's file was given and is a
-; picture.  A destination's picture is made once, numbered from 1 in the
-; order made.
+; picture, in the state S, and none when S is nil.  A destination's
+; picture is made once, numbered from 1 in the order made.
 (def %pw-entry
   (fn (_ s x)
-    (match ((str? x) ())
+    (match ((null? s) ())
+           ((str? x) ())
            ((not (eq? (first x) (lit image))) ())
            ((null? (obj-ref s 6)) ())
            (#t ((fn (_ dest)
@@ -630,52 +684,46 @@
                  ((List includes? (first x) (list (lit softbreak) (lit hardbreak))) " ")
                  (#t "")))
         inlines))))
-; A paragraph's INLINES as what is set one after another: (text . INLINES)
-; for a run of inlines, (picture ENTRY IMAGE) for an IMAGE that is a picture.
-(def %pw-parts
-  (fn (_ s inlines)
-    ((fn (self l run acc)
-       (def close (fn (_) (match ((null? run) acc) (#t (pair (pair (lit text) (List reverse run)) acc)))))
-       (match ((null? l) (List reverse (close)))
-              (#t ((fn (_ e)
-                     (match ((null? e) (self (rest l) (pair (first l) run) acc))
-                            (#t (self (rest l) () (pair (list (lit picture) e (first l)) (close))))))
-                   (%pw-entry s (first l))))))
-     inlines () ())))
-; Set the picture ENTRY from the left edge X, a CSS pixel a pixel, made
-; smaller to fit the width right of X and a page's height, on the next page
-; when this one has no room.  It is a marked-content sequence whose /Alt
-; is the IMAGE's alternative text, /Src its destination and /Title its
-; title, each when it has one.
+; The operators that paint the picture ENTRY W by H with its lower left
+; at (X, Y): a marked-content sequence whose /Alt is the IMAGE's
+; alternative text, /Src its destination and /Title its title, each when
+; it has one.
+(def %pw-span
+  (fn (_ entry image x y w h)
+    (def text (fn (_ key value) (match ((match ((null? value) #t) (#t (str=? value ""))) "") (#t (Str8 append "/" key (%pw-text-string value))))))
+    (Str8 append "/Span<</Alt" (%pw-text-string (%pw-plain (List ref 3 image)))
+                 (text "Src" (List ref 1 image)) (text "Title" (List ref 2 image)) ">>BDC q " (%pw-number w) " 0 0 " (%pw-number h) " "
+                 (%pw-number x) " " (%pw-number y) " cm /Im" (Str8 str (first entry)) " Do Q EMC\n")))
+; Set the picture ENTRY, the IMAGE, from the left edge X, a CSS pixel a
+; pixel, made smaller to fit the width right of X and a page's height, on
+; the next page when this one has no room.
 (def %pw-picture!
   (fn (_ s entry image x)
-    (def text (fn (_ key value) (match ((match ((null? value) #t) (#t (str=? value ""))) "") (#t (Str8 append "/" key (%pw-text-string value))))))
     (def room (int- (int- %pw-width %pw-margin) x))
     (def tall (int- %pw-height (int* 2 %pw-margin)))
     (def across (List ref 1 entry))
     (def down (List ref 2 entry))
-    ; LENGTH times NUM over DEN, to a hundredth of a point, so a product
-    ; stays inside a 32-bit word.
-    (def side (fn (_ length num den) (int* (int/ (int* (int/ length 10) num) den) 10)))
     (def w1 (match ((int< room (int* across %pw-px)) room) (#t (int* across %pw-px))))
-    (def h1 (match ((int< room (int* across %pw-px)) (side room down across)) (#t (int* down %pw-px))))
-    (def w (match ((int< tall h1) (side tall across down)) (#t w1)))
+    (def h1 (match ((int< room (int* across %pw-px)) (%pw-side room down across)) (#t (int* down %pw-px))))
+    (def w (match ((int< tall h1) (%pw-side tall across down)) (#t w1)))
     (def h (match ((int< tall h1) tall) (#t h1)))
     (%pw-need! s h)
-    (%pw-put! s (Str8 append "/Span<</Alt" (%pw-text-string (%pw-plain (List ref 3 image)))
-                             (text "Src" (List ref 1 image)) (text "Title" (List ref 2 image)) ">>BDC q " (%pw-number w) " 0 0 " (%pw-number h) " "
-                             (%pw-number x) " " (%pw-number (int- (%pw-y s) h)) " cm /Im" (Str8 str (first entry)) " Do Q EMC\n"))
+    (%pw-put! s (%pw-span entry image x (int- (%pw-y s) h) w h))
     (unless (List includes? (first entry) (obj-ref s 8)) (obj-set! s 8 (pair (first entry) (obj-ref s 8))))
     (obj-set! s 1 (int- (%pw-y s) h))))
-; Set a paragraph's INLINES from the left edge X: its runs of text as lines,
-; its pictures between them.
+; Set a paragraph's INLINES from the left edge X: as a picture with lines
+; of its own when they are one image that is a picture, the spaces and
+; line ends beside it aside, else as lines, a picture among them on its
+; line.
 (def %pw-paragraph!
   (fn (_ s inlines x)
-    (List for-each
-      (fn (_ part)
-        (match ((eq? (first part) (lit picture)) (%pw-picture! s (List ref 1 part) (List ref 2 part) x))
-               (#t (%pw-set! s (%pw-chunks (rest part) 0) x %pw-body 14000))))
-      (%pw-parts s inlines))))
+    (def shown
+      (List filter
+        (fn (_ i) (match ((str? i) (not (str=? (Str8 trim i) ""))) (#t (not (List includes? (first i) (list (lit softbreak) (lit hardbreak)))))))
+        inlines))
+    (def entry (match ((int= (List length shown) 1) (%pw-entry s (first shown))) (#t ())))
+    (match ((null? entry) (%pw-set! s (%pw-chunks inlines 0 s %pw-body) x %pw-body 14000))
+           (#t (%pw-picture! s entry (first shown) x)))))
 
 ; Set BLOCKS from the left edge X.  TIGHT? leaves less after a paragraph.
 (def %pw-blocks!
@@ -691,7 +739,7 @@
                ((fn (_ size)
                   (%pw-down! s (int* size 500))
                   (%pw-need! s (int* size 3000))
-                  (%pw-set! s (%pw-chunks (List ref 2 b) 1) x size (int* size 1250))
+                  (%pw-set! s (%pw-chunks (List ref 2 b) 1 s size) x size (int* size 1250))
                   (%pw-down! s (int* size 300)))
                 (List ref (int- (List ref 1 b) 1) %pw-sizes)))
              ((eq? kind (lit code-block))
@@ -712,7 +760,7 @@
                (do ((fn (self items n)
                       (unless (null? items)
                         (%pw-need! s 14000)
-                        (%pw-put! s (%pw-show (%pw-chunks (list (match ((List ref 1 b) (Str8 append (Str8 str n) ".")) (#t "\xe2\x80\xa2"))) 0)
+                        (%pw-put! s (%pw-show (%pw-chunks (list (match ((List ref 1 b) (Str8 append (Str8 str n) ".")) (#t "\xe2\x80\xa2"))) 0 () %pw-body)
                                               x (int- (%pw-y s) (int* %pw-body 1000)) %pw-body))
                         (blocks! s (first items) (int+ x %pw-indent) (List ref 3 b))
                         (self (rest items) (int+ n 1))))
@@ -850,7 +898,7 @@
   (static
     (method bytes (self (param blocks LIST "A document's blocks")
                         . (param more ANY "Optionally the document's title for the file's /Info, or nil; then the image files, each (DEST . FILE): the bytes of the file an image's destination DEST names, a region (BUF START LEN)"))
-      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination, its title the /Contents. A code block with an info string has each line in a /Code marked-content sequence holding it as /Info. An image whose file is given and is a JPEG, PNG or GIF is a picture on lines of its own, a CSS pixel a pixel, made smaller to fit the width and a page, its alternative text its /Alt, its destination its /Src and its title its /Title; any other image is its alternative text. A field is its value; raw HTML is left out."
+      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination, its title the /Contents. A code block with an info string has each line in a /Code marked-content sequence holding it as /Info. An image whose file is given and is a JPEG, PNG or GIF is a picture, a CSS pixel a pixel: on lines of its own when it is a paragraph alone, made smaller to fit the width and a page, else on its line, its bottom on the baseline, made smaller to the text's size; its alternative text its /Alt, its destination its /Src and its title its /Title; any other image is its alternative text. A field is its value; raw HTML is left out."
         (returns LIST "(BUF START LENGTH): the file")
         (example "(do (import x/codec/pdf-text) (def r (PdfWrite bytes (list (list 'heading 1 (list \"Hi\")) (list 'paragraph (list \"a \" (list 'strong (list \"b\")) \" c\"))) \"T\")) (list (PdfText title (first r) (List ref 2 r)) (PdfText parse (first r) (List ref 2 r))))" "(\"T\" (('heading 1 (\"Hi\")) ('paragraph (\"a \" ('strong (\"b\")) \" c\"))))"))
       (def s (%pw-state (match ((null? more) ()) ((null? (rest more)) ()) (#t (first (rest more))))))

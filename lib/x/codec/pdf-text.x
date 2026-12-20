@@ -51,11 +51,13 @@
 ; shown in (a key of PdfWrite's), and "" without one; lines with
 ; different info strings are not one block.
 ;
-; An image XObject painted is a picture: a paragraph of one (image SRC
-; TITLE ALT), set among the lines by its top, ALT the /Alt of the marked
-; content it is painted in, SRC its /Src or "" and TITLE its /Title or
-; nil (keys of PdfWrite's); a file without them holds the picture and not
-; where it came from.
+; An image XObject painted is a picture: (image SRC TITLE ALT), ALT the
+; /Alt of the marked content it is painted in, SRC its /Src or "" and
+; TITLE its /Title or nil (keys of PdfWrite's); a file without them holds
+; the picture and not where it came from.  A picture whose bottom is on a
+; line's baseline, beside its text, is in that line, where it stands among
+; the line's runs; any other is a paragraph of one, set among the lines by
+; its top.
 ;
 ; A code is a character through the font's /ToUnicode map; with none, a
 ; simple font's /Encoding and its /Differences, or the encoding an embedded
@@ -655,6 +657,111 @@
             (%pt-get s %S-IMAGES)))))
 ; A page's runs, in the order shown.
 (def %pt-runs (fn (_ f page) (List reverse (%pt-get (%pt-read f page) %S-RUNS))))
+
+; --- pictures in a line -----------------------------------------------------
+; A picture whose bottom is on a run's baseline, beside the run, is in that
+; run's line: it is read as a run there, its text the object replacement
+; character U+FFFC either side of its number among the document's pictures
+; in lines, and the blocks read have each such text made the image.
+(def %pt-object "\xef\xbf\xbc")
+; Whether the run R is on the line whose baseline is Y at SIZE.
+(def %pt-on? (fn (_ r y size) (int< (int* (%pt-abs (int- (%pt-nth r 1) y)) 100) (int* size 35))))
+; The first of RUNS the picture IM, (LEFT TOP RIGHT BOTTOM ALT SRC TITLE),
+; is in the line of, or nil.
+(def %pt-beside
+  (fn (_ im runs)
+    (List find
+      (fn (_ r)
+        (match ((not (%pt-on? r (%pt-nth im 3) (%pt-nth r 2))) #f)
+               ((int< (int+ (int+ (first r) (%pt-nth r 3)) (int* 2 (%pt-nth r 2))) (first im)) #f)
+               ((int< (int+ (%pt-nth im 2) (int* 2 (%pt-nth r 2))) (first r)) #f)
+               (#t #t)))
+      runs)))
+; RUNS with the run P put in its line: before the first run there that
+; starts right of it, else after the last run there.
+(def %pt-put-in
+  (fn (_ runs p)
+    (def on? (fn (_ r) (%pt-on? r (%pt-nth p 1) (%pt-nth p 2))))
+    ((fn (self l last? acc)
+       (match ((null? l) (List reverse (pair p acc)))
+              ((match ((on? (first l)) (int< (first p) (first (first l)))) (#t #f)) (List append (List reverse (pair p acc)) l))
+              ((match (last? (not (on? (first l)))) (#t #f)) (List append (List reverse (pair p acc)) l))
+              (#t (self (rest l) (on? (first l)) (pair (first l) acc)))))
+     runs #f ())))
+; A page's RUNS and IMAGES, the pictures in lines numbered from BASE:
+; (RUNS STANDING PICTURES), the runs with a run for each picture in a
+; line, the pictures standing apart, and the images the pictures in lines
+; are, in the order numbered.
+(def %pt-lined
+  (fn (_ runs images base)
+    ((fn (self l runs standing pictures)
+       (match ((null? l) (list runs (List reverse standing) (List reverse pictures)))
+              (#t ((fn (_ im r)
+                     (match ((null? r) (self (rest l) runs (pair im standing) pictures))
+                            (#t (self (rest l)
+                                      (%pt-put-in runs (list (first im) (%pt-nth r 1) (%pt-nth r 2) (int- (%pt-nth im 2) (first im))
+                                                             (Str8 append %pt-object (Str8 str (int+ base (List length pictures))) %pt-object) 0))
+                                      standing
+                                      (pair (list (lit image) (match ((null? (%pt-nth im 5)) "") (#t (%pt-nth im 5))) (%pt-nth im 6)
+                                                  (match ((null? (%pt-nth im 4)) ()) (#t (list (%pt-nth im 4)))))
+                                            pictures)))))
+                   (first l) (%pt-beside (first l) runs)))))
+     (List reverse images) runs () ())))
+; The number written in the bytes of T, below N, or nil.
+(def %pt-numbered
+  (fn (_ t n)
+    (def len (str-byte-len t))
+    ((fn (self i v)
+       (match ((int< i len) ((fn (_ c) (match ((int< c 48) ()) ((int< 57 c) ()) (#t (self (int+ i 1) (int+ (int* v 10) (int- c 48)))))) (char->int (str-byte-ref t i))))
+              ((int= len 0) ())
+              ((int< v n) v)
+              (#t ())))
+     0 0)))
+; The text T as inlines, each picture's text in it made the picture it
+; numbers among PICTURES.
+(def %pt-pictured-text
+  (fn (self t pictures)
+    (def n (str-byte-len t))
+    (def a (Str8 index-of %pt-object t))
+    (def after (fn (_ i) (str-byte-sub t i (int- n i))))
+    (match ((null? a) (match ((int= n 0) ()) (#t (list t))))
+           (#t ((fn (_ tail)
+                  ((fn (_ b)
+                     ((fn (_ k)
+                        (match ((null? k) ((fn (_ more) (match ((match ((null? more) #f) (#t (str? (first more)))) (pair (Str8 append (str-byte-sub t 0 (int+ a 3)) (first more)) (rest more)))
+                                                               (#t (pair (str-byte-sub t 0 (int+ a 3)) more))))
+                                           (self tail pictures)))
+                               (#t (List append (match ((int= a 0) ()) (#t (list (str-byte-sub t 0 a))))
+                                                (pair (List ref k pictures) (self (str-byte-sub tail (int+ b 3) (int- (str-byte-len tail) (int+ b 3))) pictures))))))
+                      (match ((null? b) ()) (#t (%pt-numbered (str-byte-sub tail 0 b) (List length pictures))))))
+                   (Str8 index-of %pt-object tail)))
+                (after (int+ a 3)))))))
+; BLOCKS with each picture's text in their inlines made the picture it
+; numbers among PICTURES.
+(def %pt-pictured
+  (fn (blocks! blocks pictures)
+    (def inlines
+      (fn (self l)
+        (List flat-map
+          (fn (_ x)
+            (match ((str? x) (%pt-pictured-text x pictures))
+                   ((%pt-tagged? x (lit link)) (list (list (lit link) (%pt-nth x 1) (%pt-nth x 2) (self (%pt-nth x 3)))))
+                   ((match ((%pt-tagged? x (lit strong)) #t) (#t (%pt-tagged? x (lit emph)))) (list (list (first x) (self (%pt-nth x 1)))))
+                   (#t (list x))))
+          l)))
+    (match
+      ((null? pictures) blocks)
+      (#t (List map
+            (fn (_ b)
+              (match ((eq? (first b) (lit paragraph)) (list (lit paragraph) (inlines (%pt-nth b 1))))
+                     ((eq? (first b) (lit heading)) (list (lit heading) (%pt-nth b 1) (inlines (%pt-nth b 2))))
+                     ((eq? (first b) (lit block-quote)) (list (lit block-quote) (blocks! (%pt-nth b 1) pictures)))
+                     ((eq? (first b) (lit list))
+                       (list (lit list) (%pt-nth b 1) (%pt-nth b 2) (%pt-nth b 3) (List map (fn (_ item) (blocks! item pictures)) (%pt-nth b 4))))
+                     ((eq? (first b) (lit table))
+                       (list (lit table) (%pt-nth b 1) (%pt-nth b 2) (List map (fn (_ row) (List map inlines row)) (%pt-nth b 3))))
+                     (#t b)))
+            blocks)))))
 ; A page followed: the state its content streams leave.
 (def %pt-read
   (fn (_ f page)
@@ -1687,24 +1794,28 @@
       (doc "The file's text as blocks: each page's runs gathered into lines, the lines into headings, paragraphs, items and code, and those nested by where they start and the quote bars beside them. A paragraph ends with its page."
         (returns LIST "A document's blocks")
         (sample "(PdfText blocks (Pdf open bytes size))" "what (PdfText parse bytes size) answers"))
-      ; Each page's lines, and the destinations of the links met so far: a
-      ; link's number is its place among them, so it is one number in
-      ; the whole file.
-      ((fn (_ read) (%pt-blocks (List reverse (first read)) (rest read)))
+      ; Each page's lines, the destinations of the links met so far, and
+      ; the pictures in lines: a link's number is its place among them,
+      ; and a picture's, so each is one number in the whole file.
+      ((fn (_ read) (%pt-pictured (%pt-blocks (List reverse (first read)) (%pt-nth read 1)) (%pt-nth read 2)))
        (List fold
          (fn (_ acc page)
-           ((fn (_ annotations)
-              ((fn (_ lines)
-                 (heap-collect)
-                 (pair (pair lines (first acc)) (List append (rest acc) (List map (fn (_ a) (pair (%pt-nth a 4) (%pt-nth a 5))) annotations))))
-               ((fn (_ followed) (%pt-page-lines followed (%pt-linked (List reverse (%pt-get followed %S-RUNS)) annotations (List length (rest acc)))))
-                (%pt-read f page))))
-            (%pt-annotations f page)))
-         (pair () ())
+           ((fn (_ annotations followed)
+              ((fn (_ lined)
+                 (%pt-put! followed %S-IMAGES (%pt-nth lined 1))
+                 ((fn (_ lines)
+                    (heap-collect)
+                    (list (pair lines (first acc))
+                          (List append (%pt-nth acc 1) (List map (fn (_ a) (pair (%pt-nth a 4) (%pt-nth a 5))) annotations))
+                          (List append (%pt-nth acc 2) (%pt-nth lined 2))))
+                  (%pt-page-lines followed (%pt-linked (first lined) annotations (List length (%pt-nth acc 1))))))
+               (%pt-lined (List reverse (%pt-get followed %S-RUNS)) (%pt-get followed %S-IMAGES) (List length (%pt-nth acc 2)))))
+            (%pt-annotations f page) (%pt-read f page)))
+         (list () () ())
          (Pdf pages f))))
     (method parse (self (param s STRING "Bytes holding a PDF file")
                         . (param length INTEGER "How many bytes; default s's length to its first NUL"))
-      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), or a (hardbreak) where the next line's first word would have fitted and the document sets its paragraphs apart, a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST TITLE INLINES), TITLE its /Contents or nil. A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Lines all in a fixed-width font are (code-block INFO TEXT), each line indented by where it starts, INFO the /Info of the marked content they are shown in or \"\". The blocks right of an item's marker are the item's, a list inside it among them, and the blocks beside a plumb rule are a (block-quote BLOCKS). An image painted is a paragraph of (image SRC TITLE ALT), ALT the /Alt of the marked content around it, SRC its /Src or \"\" and TITLE its /Title or nil. Raises a label 'value for a file (Pdf open) refuses."
+      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), or a (hardbreak) where the next line's first word would have fitted and the document sets its paragraphs apart, a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST TITLE INLINES), TITLE its /Contents or nil. A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Lines all in a fixed-width font are (code-block INFO TEXT), each line indented by where it starts, INFO the /Info of the marked content they are shown in or \"\". The blocks right of an item's marker are the item's, a list inside it among them, and the blocks beside a plumb rule are a (block-quote BLOCKS). An image painted is (image SRC TITLE ALT), ALT the /Alt of the marked content around it, SRC its /Src or \"\" and TITLE its /Title or nil: an inline where its bottom is on a line's baseline beside its text, else a paragraph of one. Raises a label 'value for a file (Pdf open) refuses."
         (returns LIST "A document's blocks")
         (sample "(PdfText parse bytes size)" "(('heading 1 (\"1 Hello\")) ('paragraph (\"This is a small paragraph\" ('softbreak) \"of text.\")))"))
       (PdfText blocks (Pdf open s (match ((null? length) (str-byte-len s)) (#t (first length))))))
