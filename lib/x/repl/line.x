@@ -372,7 +372,13 @@
                   (let ((b0 (%ln-byte head 0))) (and (>= b0 65) (<= b0 90)))))))
         (let ((qual (if qualified? (str-append head (str-append "/" word)) ())))
           (let ((qnames (if (null? qual) () (%ln-completions qual))))
-            (if (not (null? qnames)) (pair qual qnames)
+            ; A qualified name stands for more than is on screen: the word is
+            ; what Tab replaces, and a name goes back without the head.
+            (if (not (null? qnames))
+              (let ((k (+ 1 (str-byte-len head))))
+                (pair (list word qual
+                            (fn (_ name whole?) (str-byte-sub name k (- (str-byte-len name) k))))
+                      qnames))
               (pair word (%ln-completions word)))))))))
 
 ; The candidate source, as a value, the way %repl-paint holds the painter.
@@ -400,10 +406,62 @@
                         (self (trim (str-byte-len acc)) (rest rest-names))))))))
         (go (first names) (rest names))))))
 
-; Everything of `name` that is not yet on screen.
-(def %ln-tail
-  (fn (_ name typed)
-    (str-byte-sub name (str-byte-len typed) (- (str-byte-len name) (str-byte-len typed)))))
+; What a completer's typed text comes to: (raw meant write) -- the bytes
+; before the point that a completion takes the place of, what they stand for,
+; and how a name is written back, given whether it is a whole name or only
+; the part several share.  A shell answers a list so that a name with a space
+; in it is put back quoted; a plain string is all three at once, the names
+; written as they are.
+(def %ln-as-written (fn (_ name whole?) name))
+(def %ln-typed-parts
+  (fn (_ typed)
+    (if (str? typed) (list typed typed %ln-as-written) typed)))
+
+; The k bytes before the point give way to s, and the point follows it.
+(def %ln-replace!
+  (fn (_ ed k s)
+    (let ((t (ed text)) (p (ed point)))
+      (let ((start (- p k)))
+        (ed set-text! (str-append (str-byte-sub t 0 start)
+                        (str-append s (str-byte-sub t p (- (str-byte-len t) p))))
+                      (+ start (str-byte-len s)))))))
+
+; n spaces.
+(def %ln-spaces
+  (fn (self n) (if (<= n 0) "" (str-append " " (self (- n 1))))))
+
+; How many columns a name takes on screen.
+(def %ln-width (fn (_ s) (%ln-columns s 0 (str-byte-len s) 0)))
+
+; The names, at most forty, set out in columns down the window the way ls
+; and a shell set them: each column as wide as its widest name and two
+; spaces more, as many columns as fit, read down then across.
+(def %ln-list!
+  (fn (_ fd names cols)
+    (let ((shown (List take 40 names)))
+      (let ((width (+ 2 (List max (List map %ln-width shown))))
+            (n (List length shown)))
+        (let ((across (if (< cols width) 1 (/ cols width))))
+          (let ((down (/ (+ n (- across 1)) across)))
+            (let ((cell (fn (self r c line)
+                          (let ((i (+ r (* c down))))
+                            (if (>= i n) line
+                              (let ((name (List ref i shown)))
+                                (self r (+ c 1)
+                                  (str-append line
+                                    (if (< (+ i down) n)
+                                      (str-append name (%ln-spaces (- width (%ln-width name))))
+                                      name))))))))
+                  (row (fn (self r cell)
+                         (when (< r down)
+                           (do (Term emit fd (str-append (cell r 0 "") "\r\n"))
+                               (self (+ r 1) cell))))))
+              (do
+                (Term emit fd "\r\n")
+                (row 0 cell)
+                (when (> (List length names) 40)
+                  (Term emit fd (str-append "... "
+                    (str-append (Str8 str (- (List length names) 40)) " more\r\n"))))))))))))
 
 ; Whether only spaces and tabs come before the point.
 (def %ln-blank-before?
@@ -415,37 +473,65 @@
                       (if (if (= b 32) #t (= b 9)) (self (+ i 1)) #f))))))
         (go 0)))))
 
-; Tab.  With candidates the unique one is filled in, or the prefix all of them
-; share, or on the second Tab the list.  With nothing to complete -- no
-; completer, or one with no answer -- a Tab after only whitespace inserts a
-; tab, so an indented line in a lang that reads indentation is typed as it is
-; in a file; after text it changes nothing, and ctrl-v Tab inserts one there.
+; Tab.  With candidates the unique one is written over the word, or the
+; prefix all of them share, or on the second Tab the list.  With nothing to
+; complete -- no completer, or one with no answer -- a Tab after only
+; whitespace inserts a tab, so an indented line in a lang that reads
+; indentation is typed as it is in a file; after text it changes nothing, and
+; ctrl-v Tab inserts one there.  Answers (typed . names) when it listed them,
+; so that the Tab after can go through them, and otherwise nil.
 (def %ln-complete!
   (fn (_ fd ed)
     ; With no completer installed there is nothing to destructure, and
     ; first/rest are unchecked prims, so the test comes before the walk.
     (let ((c (if (null? %repl-complete) () (%repl-complete ed))))
-      (let ((typed (if (null? c) "" (first c)))
+      (let ((typed (%ln-typed-parts (if (null? c) "" (first c))))
             (names (if (null? c) () (rest c))))
-        (match
-          ((null? names) (when (%ln-blank-before? ed) (ed insert! "\t")))
-          ; One answer: finish the word.
-          ((null? (rest names)) (ed insert! (%ln-tail (first names) typed)))
-          (#t
-            ; Several: extend as far as they agree, and if that added
-            ; nothing, show them -- the shell's bargain, and the reason a
-            ; second Tab is what lists rather than the first.
-            (let ((common (%ln-common-prefix names)))
-              (if (> (str-byte-len common) (str-byte-len typed))
-                (ed insert! (%ln-tail common typed))
-                (do
-                  (Term emit fd "\r\n")
-                  (List for-each
-                        (fn (_ n) (Term emit fd (str-append "  " (str-append n "\r\n"))))
-                        (List take 40 names))
-                  (when (> (List length names) 40)
-                    (Term emit fd (str-append "  ... "
-                      (str-append (Str8 str (- (List length names) 40)) " more\r\n")))))))))))))
+        (let ((raw (first typed)) (meant (first (rest typed)))
+              (put (first (rest (rest typed)))))
+          (match
+            ((null? names) (do (when (%ln-blank-before? ed) (ed insert! "\t")) ()))
+            ; One answer: finish the word.
+            ((null? (rest names))
+              (do (%ln-replace! ed (str-byte-len raw) (put (first names) #t)) ()))
+            (#t
+              ; Several: extend as far as they agree, and if that added
+              ; nothing, show them -- the shell's bargain, and the reason a
+              ; second Tab is what lists rather than the first.
+              (let ((common (%ln-common-prefix names)))
+                (if (> (str-byte-len common) (str-byte-len meant))
+                  (do (%ln-replace! ed (str-byte-len raw) (put common #f)) ())
+                  (do (%ln-list! fd names (first (Term window fd)))
+                      (pair typed names)))))))))))
+
+; The Tab after a list goes through the names one at a time, each written
+; over the word in turn, and Shift-Tab goes back; past the last it comes
+; round to the first.  Once one is shown, Enter keeps it and leaves the line
+; to be edited further, ctrl-g puts back what was typed, and any other key
+; keeps it and is then handled as usual.  A key other than Tab before any is
+; shown is simply handled.  Answers as a search does: 'done, or (apply . key).
+(def %ln-menu
+  (fn (_ fd prompt ed read-byte typed names)
+    (let ((raw (first typed)) (put (first (rest (rest typed))))
+          (n (List length names)))
+      (let ((go (fn (self i on-screen)
+                  (let ((k (do (%ln-redraw fd prompt ed (first (Term window fd)))
+                               (Line %key fd read-byte))))
+                    (let ((show (fn (_ j)
+                                  (let ((s (put (List ref j names) #t)))
+                                    (do (%ln-replace! ed (str-byte-len on-screen) s)
+                                        (self j s))))))
+                      (match
+                        ((eq? k (lit complete))
+                          (show (if (null? i) 0 (if (= (+ i 1) n) 0 (+ i 1)))))
+                        ((eq? k (lit complete-back))
+                          (show (if (null? i) (- n 1) (if (= i 0) (- n 1) (- i 1)))))
+                        ((null? i) (pair (lit apply) k))
+                        ((eq? k (lit enter)) (lit done))
+                        ((eq? k (lit abort))
+                          (do (%ln-replace! ed (str-byte-len on-screen) raw) (lit done)))
+                        (#t (pair (lit apply) k))))))))
+        (go () raw)))))
 
 ; ctrl-v, readline's quoted-insert: the key after it goes into the buffer as
 ; text, whatever it would have done on its own.  A Tab is the case that
@@ -593,6 +679,14 @@
                 ((eq? r (lit eof)) (lit eof))
                 ((eq? r (lit done)) (self fd prompt ed read-byte))
                 (#t (self fd prompt ed read-byte (rest r))))))
+          ; A Tab that listed the names hands the keys after it to the menu,
+          ; which ends the way a search does.
+          ((eq? k (lit complete))
+            (let ((listed (%ln-complete! fd ed)))
+              (if (null? listed) (self fd prompt ed read-byte)
+                (let ((r (%ln-menu fd prompt ed read-byte (first listed) (rest listed))))
+                  (if (eq? r (lit done)) (self fd prompt ed read-byte)
+                    (self fd prompt ed read-byte (rest r)))))))
           ((eq? k (lit interrupt)) (lit cancel))
           ((eq? k (lit eof))
             ; ctrl-d ends the session only on an EMPTY line; on a line with
@@ -617,7 +711,6 @@
                 ((eq? k (lit kill-bol))   (ed kill-bol!))
                 ((eq? k (lit kill-word))  (ed kill-word-back!))
                 ((eq? k (lit yank))       (ed yank!))
-                ((eq? k (lit complete))   (%ln-complete! fd ed))
                 ((eq? k (lit quoted-insert)) (%ln-quoted! ed read-byte))
                 ((eq? k (lit clear))      (Term emit fd %ln-clear-screen))
                 ; 'escape and 'unbound: a chord with no binding changes
@@ -667,7 +760,7 @@
       %ln-fd)
 
     (method completer (self . (param f CALLABLE "The completer to install; () turns Tab off. Omit to read the one in force"))
-      (doc "The function Tab asks for candidates, and installs one when given it. It is handed the Edit buffer and answers (typed . names) -- the text being completed, and every name it could become. The seam itself is %repl-complete; this reads and sets it."
+      (doc "The function Tab asks for candidates, and installs one when given it. It is handed the Edit buffer and answers (typed . names) -- the text being completed, and every name it could become. typed is a string the names extend, or a list (raw meant write): raw the bytes before the cursor that a completion takes the place of, meant what they stand for, which the names extend, and write a function of (name whole?) answering the bytes that put a name back, whole? false when it is only the part several names share. A shell answers the list, so that a name holding a space goes back quoted. The seam itself is %repl-complete; this reads and sets it."
         (returns ANY "The completer in force, or nil when Tab does nothing")
         (note "The default prefix-searches the doc registry, which holds what x-lang modules document. A lang that parses its own syntax has none of its names there, so it installs its own here, the way it sets %repl-paint for the colour. Filling a unique answer, extending to the common prefix and listing on the second Tab stay whichever completer is installed.")
         (example "(procedure? (Line completer))" "#t")

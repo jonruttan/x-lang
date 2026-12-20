@@ -105,7 +105,10 @@ inside:
 `Str8` at the head of the open form is put back on the front of `sta` before
 the search, because `Str8/starts?` is what the registry actually calls it. A
 Tab that could mean several things extends as far as they agree; a second Tab
-lists them.
+lists them, in columns. A Tab after the list writes the first over the word,
+each Tab after it the next, coming round after the last, and Shift-Tab goes
+back. Enter keeps the one shown without running the line, ctrl-g puts back
+what was typed, and any other key keeps it and does what it does.
 
 A Tab with nothing to complete and only whitespace before the cursor inserts a
 tab, so an indented line in a language that reads indentation is typed at the

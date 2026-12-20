@@ -5,8 +5,9 @@ Tab has two halves. Finding the candidates reads x-lang: `%ln-candidates`
 walks parens and quotes to find the head of the open form, then prefix-searches
 the doc registry, which holds what x-lang modules document. A lang that parses
 its own syntax has none of its names there. Filling a unique answer, extending
-to the common prefix and listing on the second Tab are the same job whatever
-the syntax is, and stay whichever completer is installed.
+to the common prefix, listing on the second Tab and going through the list on
+the Tabs after are the same job whatever the syntax is, and stay whichever
+completer is installed.
 
 `(Line completer f)` installs one, `()` turns Tab off, and the colour has the
 same seam in `%repl-paint`.
@@ -141,6 +142,103 @@ which is how a tab is put after text.
 ```
 ---
     "ab"
+
+## going through the names
+
+The Tab after a list writes the names over the word one at a time. These
+cases drive the editor's own key loop with canned bytes, as the history
+search cases below do, its redraws and its list written to `/dev/null`.
+The completer offers three names for `Sta`; the bytes are Tab 9, Enter 13,
+ctrl-g 7, and Shift-Tab as `ESC [ Z`.
+
+### each Tab after the list shows the next name, coming round after the last
+
+The first Enter keeps the name shown; the second runs the line.
+
+```x
+(do (import x/repl/line) (import x/sys/file)
+    (let ((loop (eval (lit %ln-loop) (module x/repl/line)))
+          (fd (File open "/dev/null" 'wronly)))
+      (let ((run (fn (_ bytes)
+                   (let ((bs bytes) (ed (Edit make)))
+                     (ed set-text! "cd Sta")
+                     (loop fd "> " ed
+                           (fn (_) (if (null? bs) () (let ((b (first bs))) (set! bs (rest bs)) b))))))))
+        (Line completer (fn (_ e) (pair "Sta" (list "Stand By Me" "Star Trek" "Star Wars"))))
+        (let ((r (list (run (list 9 9 13 13))
+                       (run (list 9 9 9 9 13 13))
+                       (run (list 9 9 9 9 9 13 13))
+                       (run (list 9 27 91 90 13 13)))))
+          (File close fd)
+          r))))
+```
+---
+    ("cd Stand By Me" "cd Star Wars" "cd Stand By Me" "cd Star Wars")
+
+### ctrl-g puts back what was typed, another key keeps the name, and Enter before one is shown runs the line
+
+```x
+(do (import x/repl/line) (import x/sys/file)
+    (let ((loop (eval (lit %ln-loop) (module x/repl/line)))
+          (fd (File open "/dev/null" 'wronly)))
+      (let ((run (fn (_ bytes)
+                   (let ((bs bytes) (ed (Edit make)))
+                     (ed set-text! "cd Sta")
+                     (loop fd "> " ed
+                           (fn (_) (if (null? bs) () (let ((b (first bs))) (set! bs (rest bs)) b))))))))
+        (Line completer (fn (_ e) (pair "Sta" (list "Stand By Me" "Star Trek" "Star Wars"))))
+        (let ((r (list (run (list 9 9 9 7 13))
+                       (run (list 9 9 9 120 13))
+                       (run (list 9 13)))))
+          (File close fd)
+          r))))
+```
+---
+    ("cd Sta" "cd Star Trekx" "cd Sta")
+
+### a completer that says how a name is written back has it written that way
+
+Its typed text is (raw meant write). This one writes a name in double
+quotes, left open when it is only the part several names share.
+
+```x
+(do (import x/repl/line) (import x/sys/file)
+    (let ((loop (eval (lit %ln-loop) (module x/repl/line)))
+          (fd (File open "/dev/null" 'wronly))
+          (q (fn (_ name whole?) (Str8 append "\"" (if whole? (Str8 append name "\"") name)))))
+      (let ((run (fn (_ start bytes)
+                   (let ((bs bytes) (ed (Edit make)))
+                     (ed set-text! start)
+                     (loop fd "> " ed
+                           (fn (_) (if (null? bs) () (let ((b (first bs))) (set! bs (rest bs)) b))))))))
+        (let ((r (list (do (Line completer (fn (_ e) (pair (list "Sta" "Sta" q) (list "Stand By Me" "Star Trek" "Star Wars"))))
+                           (run "cd Sta" (list 9 9 9 13 13)))
+                       (do (Line completer (fn (_ e) (pair (list "Star" "Star" q) (list "Star Trek" "Star Wars"))))
+                           (run "cd Star" (list 9 13)))
+                       (do (Line completer (fn (_ e) (pair (list "\"Star T" "Star T" q) (list "Star Trek"))))
+                           (run "cd \"Star T" (list 9 13))))))
+          (File close fd)
+          r))))
+```
+---
+    ("cd \"Star Trek\"" "cd \"Star " "cd \"Star Trek\"")
+
+### the list is set out in columns, read down then across
+
+At 26 columns each column is the widest name and two spaces, so two fit.
+
+```x
+(do (import x/repl/line) (import x/sys/file)
+    (let ((list! (eval (lit %ln-list!) (module x/repl/line)))
+          (tmp (File temp "/tmp/x-line-list-")))
+      (list! (first tmp) (list "Stand By Me" "Star Trek" "Star Wars") 26)
+      (File close (first tmp))
+      (let ((out (File read-all (rest tmp))))
+        (File unlink (rest tmp))
+        out)))
+```
+---
+    "\r\nStand By Me  Star Wars\r\nStar Trek\r\n"
 
 ### ctrl-v Tab inserts a tab after text
 

@@ -548,7 +548,8 @@
     ;   a SYMBOL  -- a named key: 'up 'down 'left 'right 'home 'end 'delete
     ;                'page-up 'page-down 'enter 'backspace 'tab 'interrupt 'eof 'clear 'kill-eol
     ;                'kill-bol 'kill-word 'yank 'word-left 'word-right 'escape
-    ;                'complete 'quoted-insert 'search-back 'search-forward 'abort
+    ;                'complete 'complete-back 'quoted-insert 'search-back
+    ;                'search-forward 'abort
     ;                'f1 to 'f12, and 'kp0 to 'kp9 from a keypad in
     ;                application mode
     ;   a LIST    -- (mouse ACTION BUTTON ROW COL MODS), once mouse! has asked
@@ -697,6 +698,8 @@
           ((= final 66) (lit down))
           ((= final 67) (if ctrl? (lit word-right) (lit right)))
           ((= final 68) (if ctrl? (lit word-left) (lit left)))
+          ; ESC [ Z: Shift-Tab, which steps back through a completion list.
+          ((= final 90) (lit complete-back))
           ((= final 72) (lit home))
           ((= final 70) (lit end))
           ; F1 to F4 with a modifier: ESC [ 1 ; m P to S
