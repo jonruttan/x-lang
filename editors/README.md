@@ -17,6 +17,14 @@ private. The name after `def`, `def-generic` and `def-trait` is a function
 definition, and after `def-class` and `def-record` a class definition, so
 it appears in Goto Symbol and the Outline.
 
+Doc prose is Markdown, and both grammars colour it as Markdown inside the
+string: code spans, bold and italic, links, list markers, headings and
+fenced blocks. Prose is the string after `(doc` or `(doc NAME`, `(note`,
+`(param NAME TYPE` and `(returns TYPE`. An `(example ...)` string is code
+and stays a plain string, and so does the description at the end of a
+`(doc (def ...) ...)` form, which a grammar cannot tell from code. This
+part is the editors' own: `x/tool/syntax` colours a doc string as a string.
+
 ## Install
 
 Sublime Text, from the repository root (on Linux the directory is

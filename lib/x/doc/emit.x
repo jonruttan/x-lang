@@ -21,6 +21,7 @@
 (module x/doc/emit)
 (import x/type/class)
 (import x/core/list)
+(import x/doc/registry)
 
 (def-class DocEmit ()
   (doc "The documentation output protocol: the operations doc-gen's walk emits through. Subclass and supply all twelve to add an output format."
@@ -44,6 +45,13 @@
         (example "(DocEmit as-str 'abc)" "\"abc\"")
         (example "(DocEmit as-str 42)" "\"42\""))
       #"{v}")
+
+    (method prose (self (param s STRING "Doc text as the source wrote it"))
+      (doc "Doc text as its lines, cleaned as (Doc clean) cleans it: a blank line between two paragraphs is an empty string. Every prose string an emitter prints goes through here, so the source indentation of a doc over several lines never reaches a page."
+        (returns LIST "The lines, as strings")
+        (example "(DocEmit prose \"One.\\n    Two.\")" "(\"One.\" \"Two.\")")
+        (example "(DocEmit prose \"One line.\")" "(\"One line.\")"))
+      (Str8 split "\n" (Doc clean s)))
 
     (method meta-strs (self (param forms LIST "(note ...) or (see ...) forms"))
       (doc "Take the payload of each meta form, stringified."
@@ -108,8 +116,8 @@
               (if (< i 1) acc (go (- i 1) (Str8 append acc "../")))))
           (display #"[← Index]({%back}index.md)\n\n")
           (display #"# {mod}\n\n")
-          (unless (str=? desc "") (display #"{desc}\n\n"))
-          (List for-each (fn (_ n) (display #"> {n}\n\n")) notes))))
+          (unless (str=? desc "") (self text desc))
+          (List for-each (fn (_ n) (self note n)) notes))))
 
     (method section (self (param title STRING "Section title"))
       (doc "Emit a section heading -- a (note \"...\") form at file top level."
@@ -144,23 +152,31 @@
 
     (method text (self (param s STRING "Paragraph text"))
       (doc "Emit a description paragraph."
-        (example "(DocMd text \"Hello.\")" "Hello."))
-      (display #"{s}\n\n"))
+        (example "(DocMd text \"Hello.\")" "Hello.")
+        (sample "(DocMd text \"Hello\\n    there.\\n\\n    - a list\")" "prints Hello and there. on two lines, a blank line and the list item, as Markdown reads them"))
+      (display (Str8 join "\n" (DocEmit prose s)) "\n\n"))
 
     (method note (self (param s STRING "Note text"))
       (doc "Emit one note -- a caveat or contract line attached to the entry above it."
+        (note "Every line of a note over several lines is quoted, a blank one as a bare >, so its paragraphs stay inside the one blockquote.")
         (sample "(DocMd note \"Careful.\")" "prints > Careful. as a blockquote line, then a blank line"))
-      (display #"> {s}\n\n"))
+      (display
+        (Str8 join "\n"
+          (List map (fn (_ l) (if (str=? l "") ">" #"> {l}")) (DocEmit prose s)))
+        "\n\n"))
 
     (method params (self (param ps LIST "List of (name type desc) string triples"))
-      (doc "Emit the parameter list. An empty type or description is omitted rather than rendered blank."
+      (doc "Emit the parameter list. An empty type or description is omitted rather than rendered blank. A description's later lines are indented two spaces, so they stay inside the list item."
         (sample "(DocMd params (list (list \"n\" \"INTEGER\" \"Count\") (list \"s\" \"\" \"\")))" "prints **Parameters:**, a blank line, the lines - **n** : `INTEGER` — Count and - **s**, then a blank line"))
       (display "**Parameters:**\n\n")
       (List for-each
         (fn (_ p)
           (display #"- **{(List ref 0 p)}**")
           (unless (str=? (List ref 1 p) "") (display #" : `{(List ref 1 p)}`"))
-          (unless (str=? (List ref 2 p) "") (display #" — {(List ref 2 p)}"))
+          (unless (str=? (List ref 2 p) "")
+            (let ((ls (DocEmit prose (List ref 2 p))))
+              (display #" — {(first ls)}")
+              (List for-each (fn (_ l) (display (if (str=? l "") "\n" #"\n  {l}"))) (rest ls))))
           (newline))
         ps)
       (newline))
@@ -171,7 +187,7 @@
         (example "(DocMd returns \"STRING\" \"The text\")" "**Returns:** `STRING` — The text")
         (example "(DocMd returns \"LIST\" \"\")" "**Returns:** `LIST`"))
       (display #"**Returns:** `{type}`")
-      (unless (str=? desc "") (display #" — {desc}"))
+      (unless (str=? desc "") (display " — " (Str8 join "\n" (DocEmit prose desc))))
       (newline) (newline))
 
     (method examples (self (param exs LIST "List of (input output) string pairs"))

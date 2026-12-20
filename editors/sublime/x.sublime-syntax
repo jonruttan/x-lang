@@ -1,0 +1,200 @@
+%YAML 1.2
+---
+# x-lang for Sublime Text.  The constructs, binders and class_binders
+# variables are written by tools/dev/editor-grammars.x from
+# lib/x/constructs.x; the rest is edited by hand, in step with
+# editors/vscode/syntaxes/x.tmLanguage.json.
+name: x-lang
+scope: source.x
+version: 2
+file_extensions:
+  - x
+  - xon
+
+variables:
+  constructs: '(?:def|set!|fn|op|if|do|begin|let|match|cond|guard|def-class|def-record|def-generic|def-trait|and|or|lit|quasi|include|when|unless|import|provide|module|param|returns|example|sample|see|note|known-as)'
+  binders: '(?:def|def-generic|def-trait)'
+  class_binders: '(?:def-class|def-record)'
+  # An atom runs to a blank, a paren or a semicolon.  It does not start with
+  # a quote, a quasiquote or an unquote (reader macros), and a } ends it so
+  # a #"...{expr}" hole closes.
+  delim: '(?=[\s();]|$)'
+  atom_rest: '[^\s();}]'
+  atom: '[^\s();"''`,}]{{atom_rest}}*'
+  number: '[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:/\d+|(?:\.\d+)?(?:[eE][+-]?\d+)?(?:[+-]\d+(?:\.\d+)?i|i|d|q\d+)?))'
+
+contexts:
+  main:
+    - include: comment
+    - include: interpolated
+    - include: string
+    - include: regexp
+    - include: char
+    - include: parens
+    - include: quote
+    - include: atoms
+
+  comment:
+    - match: '(;).*$\n?'
+      scope: comment.line.semicolon.x
+      captures:
+        1: punctuation.definition.comment.x
+
+  escape:
+    - match: '\\(?:x[0-9a-fA-F]{2}|[\s\S])'
+      scope: constant.character.escape.x
+
+  string:
+    - match: '"'
+      scope: punctuation.definition.string.begin.x
+      push:
+        - meta_scope: string.quoted.double.x
+        - match: '"'
+          scope: punctuation.definition.string.end.x
+          pop: true
+        - include: escape
+
+  # Markdown inside a doc string.  Every rule is a one-line match, or a fence
+  # that also ends at the closing quote, so no Markdown construct can run
+  # past the string's end.
+  prose:
+    - meta_content_scope: string.quoted.double.x meta.embedded.doc.x
+    - match: '"'
+      scope: string.quoted.double.x punctuation.definition.string.end.x
+      pop: true
+    - include: escape
+    - match: '^\s*(```|~~~)[^"\n]*'
+      scope: punctuation.definition.raw.code-fence.begin.markdown
+      push:
+        - meta_content_scope: markup.raw.code-fence.markdown
+        - match: '^\s*\1'
+          scope: punctuation.definition.raw.code-fence.end.markdown
+          pop: true
+        - match: '(?=(?<!\\)")'
+          pop: true
+        - include: escape
+    - match: '^\s*(#{1,6})\s[^"\\]*'
+      scope: markup.heading.markdown
+      captures:
+        1: punctuation.definition.heading.begin.markdown
+    - match: '^\s*([-*+]|\d+[.)])(?=\s)'
+      captures:
+        1: markup.list.unnumbered.bullet.markdown punctuation.definition.list_item.markdown
+    - match: '(`)[^`"]+(`)'
+      scope: markup.raw.inline.markdown
+      captures:
+        1: punctuation.definition.raw.begin.markdown
+        2: punctuation.definition.raw.end.markdown
+    - match: '(\*\*|__)(?=\S)[^"]+?(?<=\S)\1'
+      scope: markup.bold.markdown
+    - match: '(?<![\w*])([*_])(?=[^\s*_])[^*_"]*?[^\s*_"]\1(?![\w*])'
+      scope: markup.italic.markdown
+    - match: '(\[)([^\]"]*)(\])(\()([^)"\s]*)(\))'
+      captures:
+        2: meta.link.inline.description.markdown
+        5: markup.underline.link.markdown
+
+  # #"text {expr} text": a hole holds code; {{ and }} are literal braces.
+  interpolated:
+    - match: '#"'
+      scope: punctuation.definition.string.begin.x
+      push:
+        - meta_scope: string.interpolated.x
+        - match: '"'
+          scope: punctuation.definition.string.end.x
+          pop: true
+        - match: '\{\{|\}\}'
+          scope: constant.character.escape.x
+        - include: escape
+        - match: '\{'
+          scope: punctuation.section.interpolation.begin.x
+          push:
+            - clear_scopes: 1
+            - meta_scope: meta.interpolation.x
+            - match: '\}'
+              scope: punctuation.section.interpolation.end.x
+              pop: true
+            - include: main
+
+  regexp:
+    - match: '#/'
+      scope: punctuation.definition.string.begin.x
+      push:
+        - meta_scope: string.regexp.x
+        - match: '/'
+          scope: punctuation.definition.string.end.x
+          pop: true
+        - match: '\\[\s\S]'
+          scope: constant.character.escape.x
+
+  # #\a, #\newline, #\( -- the byte after #\ is always part of the literal.
+  char:
+    - match: '#\\[\s\S]{{atom_rest}}*'
+      scope: constant.character.x
+
+  parens:
+    # Doc prose is Markdown: the string after (doc or (doc NAME, (note,
+    # (param NAME TYPE and (returns TYPE.  An (example ...) string is code
+    # and stays a plain string.
+    - match: '(\()\s*(?:(doc)(?:\s+({{atom}}))?|(note))\s+(")'
+      captures:
+        1: punctuation.section.parens.begin.x
+        2: variable.function.x
+        4: keyword.control.x
+        5: string.quoted.double.x punctuation.definition.string.begin.x
+      push: prose
+    - match: '(\()\s*(param)\s+({{atom}})\s+({{atom}})\s+(")'
+      captures:
+        1: punctuation.section.parens.begin.x
+        2: keyword.control.x
+        4: support.class.x
+        5: string.quoted.double.x punctuation.definition.string.begin.x
+      push: prose
+    - match: '(\()\s*(returns)\s+({{atom}})\s+(")'
+      captures:
+        1: punctuation.section.parens.begin.x
+        2: keyword.control.x
+        3: support.class.x
+        4: string.quoted.double.x punctuation.definition.string.begin.x
+      push: prose
+    - match: '(\()\s*({{class_binders}})\s+({{atom}})'
+      captures:
+        1: punctuation.section.parens.begin.x
+        2: keyword.control.x
+        3: entity.name.class.x
+    - match: '(\()\s*({{binders}})\s+({{atom}})'
+      captures:
+        1: punctuation.section.parens.begin.x
+        2: keyword.control.x
+        3: entity.name.function.x
+    - match: '(\()\s*(?!{{constructs}}{{delim}}|{{number}}{{delim}}|[%A-Z#])({{atom}})'
+      captures:
+        1: punctuation.section.parens.begin.x
+        2: variable.function.x
+    - match: '#\('
+      scope: punctuation.section.parens.begin.x
+    - match: '\('
+      scope: punctuation.section.parens.begin.x
+    - match: '\)'
+      scope: punctuation.section.parens.end.x
+
+  quote:
+    - match: '(''){{atom}}'
+      scope: constant.other.symbol.x
+      captures:
+        1: punctuation.definition.symbol.x
+    - match: '''|`|,@|,'
+      scope: keyword.operator.macro.x
+
+  atoms:
+    - match: '#[tf]{{delim}}'
+      scope: constant.language.boolean.x
+    - match: '{{number}}{{delim}}'
+      scope: constant.numeric.x
+    - match: '{{constructs}}{{delim}}'
+      scope: keyword.control.x
+    - match: '%{{atom_rest}}*'
+      scope: variable.other.private.x
+    - match: '[A-Z]{{atom_rest}}*'
+      scope: support.class.x
+    - match: '{{atom}}'

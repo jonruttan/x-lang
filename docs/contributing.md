@@ -556,6 +556,26 @@ Wrap function definitions in `(doc ...)`:
 
 The `(doc ...)` form is transparent — it evaluates the inner `def` normally, then registers metadata for the doc generator.
 
+Doc prose is Markdown, and a doc string may run over several lines. Indent
+the later lines to line up with the first; that indentation is taken out
+before the text is shown (`(Doc clean s)`). The first paragraph is the
+summary: listings such as `(help module)` and `apropos` show it on one line,
+and `(help name)` and the reference pages show the whole text. A one-line doc
+reads exactly as before.
+
+```x
+(doc "Snappy compression in pure x-lang: the raw block format, as Parquet,
+      DuckDB and Arrow write it.
+
+      - `encode` answers `(OUT N)`.
+      - `decode` answers `(OUT N USED)`."
+  (example "(Snappy decode \"\\x05\\x10hello\")" "..."))
+```
+
+The text after `(note`, `(param NAME TYPE` and `(returns TYPE` follows the
+same rules. An `example` or `sample` string is code, so its line breaks are
+its own.
+
 ## License
 
 MIT No Attribution (MIT-0)

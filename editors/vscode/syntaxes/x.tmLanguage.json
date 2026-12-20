@@ -36,6 +36,46 @@
       "name": "string.quoted.double.x",
       "patterns": [ { "include": "#escape" } ]
     },
+    "prose": {
+      "comment": "Markdown inside a doc string. Every rule is a one-line match, or a fence that also ends at the closing quote, so no Markdown construct can run past the string's end.",
+      "patterns": [
+        { "include": "#escape" },
+        {
+          "begin": "^\\s*(```|~~~)[^\"\\n]*",
+          "beginCaptures": { "0": { "name": "punctuation.definition.markdown" } },
+          "end": "^\\s*\\1|(?=(?<!\\\\)\")",
+          "endCaptures": { "0": { "name": "punctuation.definition.markdown" } },
+          "contentName": "markup.raw.block.markdown",
+          "patterns": [ { "include": "#escape" } ]
+        },
+        {
+          "match": "^\\s*(#{1,6})\\s[^\"\\\\]*",
+          "name": "markup.heading.markdown",
+          "captures": { "1": { "name": "punctuation.definition.heading.markdown" } }
+        },
+        {
+          "match": "^\\s*([-*+]|\\d+[.)])(?=\\s)",
+          "captures": { "1": { "name": "punctuation.definition.list.begin.markdown" } }
+        },
+        {
+          "match": "(`)[^`\"]+(`)",
+          "name": "markup.inline.raw.string.markdown",
+          "captures": {
+            "1": { "name": "punctuation.definition.raw.markdown" },
+            "2": { "name": "punctuation.definition.raw.markdown" }
+          }
+        },
+        { "match": "(\\*\\*|__)(?=\\S)[^\"]+?(?<=\\S)\\1", "name": "markup.bold.markdown" },
+        { "match": "(?<![\\w*])([*_])(?=[^\\s*_])[^*_\"]*?[^\\s*_\"]\\1(?![\\w*])", "name": "markup.italic.markdown" },
+        {
+          "match": "(\\[)([^\\]\"]*)(\\])(\\()([^)\"\\s]*)(\\))",
+          "captures": {
+            "2": { "name": "string.other.link.title.markdown" },
+            "5": { "name": "markup.underline.link.markdown" }
+          }
+        }
+      ]
+    },
     "interpolated": {
       "comment": "The string scope sits on the text runs, not over the whole literal: TextMate cannot clear a scope, so a hole inside one would colour its code as string.",
       "begin": "#\"",
@@ -70,6 +110,46 @@
     },
     "parens": {
       "patterns": [
+        {
+          "comment": "Doc prose is Markdown: the string after (doc or (doc NAME, (note, (param NAME TYPE and (returns TYPE. An (example ...) string is code and stays a plain string.",
+          "begin": "(\\()\\s*(?:(doc)(?:\\s+([^\\s();\"'`,}][^\\s();}]*))?|(note))\\s+(\")",
+          "beginCaptures": {
+            "1": { "name": "punctuation.section.parens.begin.x" },
+            "2": { "name": "variable.function.x" },
+            "4": { "name": "keyword.control.x" },
+            "5": { "name": "string.quoted.double.x punctuation.definition.string.begin.x" }
+          },
+          "end": "\"",
+          "endCaptures": { "0": { "name": "string.quoted.double.x punctuation.definition.string.end.x" } },
+          "contentName": "string.quoted.double.x meta.embedded.doc.x",
+          "patterns": [ { "include": "#prose" } ]
+        },
+        {
+          "begin": "(\\()\\s*(param)\\s+([^\\s();\"'`,}][^\\s();}]*)\\s+([^\\s();\"'`,}][^\\s();}]*)\\s+(\")",
+          "beginCaptures": {
+            "1": { "name": "punctuation.section.parens.begin.x" },
+            "2": { "name": "keyword.control.x" },
+            "4": { "name": "support.class.x" },
+            "5": { "name": "string.quoted.double.x punctuation.definition.string.begin.x" }
+          },
+          "end": "\"",
+          "endCaptures": { "0": { "name": "string.quoted.double.x punctuation.definition.string.end.x" } },
+          "contentName": "string.quoted.double.x meta.embedded.doc.x",
+          "patterns": [ { "include": "#prose" } ]
+        },
+        {
+          "begin": "(\\()\\s*(returns)\\s+([^\\s();\"'`,}][^\\s();}]*)\\s+(\")",
+          "beginCaptures": {
+            "1": { "name": "punctuation.section.parens.begin.x" },
+            "2": { "name": "keyword.control.x" },
+            "3": { "name": "support.class.x" },
+            "4": { "name": "string.quoted.double.x punctuation.definition.string.begin.x" }
+          },
+          "end": "\"",
+          "endCaptures": { "0": { "name": "string.quoted.double.x punctuation.definition.string.end.x" } },
+          "contentName": "string.quoted.double.x meta.embedded.doc.x",
+          "patterns": [ { "include": "#prose" } ]
+        },
         {
           "match": "(\\()\\s*((?#class-binders)(?:def-class|def-record))\\s+([^\\s();\"'`,}][^\\s();}]*)",
           "captures": {
