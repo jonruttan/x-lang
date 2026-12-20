@@ -705,6 +705,33 @@ constructions, the loop around an empty thunk subtracted.
 ---
     (2 #t)
 
+### constructing costs the same however many methods the class has
+
+A class with no %init hook is known to have none once its tables are
+built, so a construction does not walk its methods looking for one.  Ten
+constructions of a class with one field and no methods, against ten of a
+class with one field and twelve methods.
+
+```x
+(do
+  (import x/sys/gc)
+  (def-class Bare () a)
+  (def-class Busy () a
+    (method m1 (self) 1) (method m2 (self) 2) (method m3 (self) 3) (method m4 (self) 4)
+    (method m5 (self) 5) (method m6 (self) 6) (method m7 (self) 7) (method m8 (self) 8)
+    (method m9 (self) 9) (method m10 (self) 10) (method m11 (self) 11) (method m12 (self) 12))
+  (def %cost
+    (fn (_ f)
+      (f)
+      (def c0 (Heap count))
+      ((fn (loop i) (if (= i 0) () (do (f) (loop (- i 1))))) 10)
+      (- (Heap count) c0)))
+  (list ((new-from Busy (list 'a 7)) m12)
+        (= (%cost (fn (_) (new-from Bare (list 'a 7)))) (%cost (fn (_) (new-from Busy (list 'a 7)))))))
+```
+---
+    (12 #t)
+
 ## super correctness
 
 ### super from an inherited method resolves to the defining class's parent
@@ -1555,6 +1582,69 @@ naming convention, and introspection/(help) still lists everything.
 ```
 ---
     9
+
+### a marked field beside a public method of its name is refused
+
+The method takes the name's one dispatch entry, so the field's mark would
+land on the method.
+
+```x
+(guard (e e)
+  (def-class Cell ()
+    (protected row)
+    (method row (self) (field 'row))))
+```
+---
+    "Cell: row is declared protected as a field and public as a method -- the method takes the field's door, so give both one mark"
+
+### the refusal names a method's own mark too
+
+```x
+(guard (e e)
+  (def-class Cell ()
+    (protected row)
+    (private (method row (self) (field 'row)))))
+```
+---
+    "Cell: row is declared protected as a field and private as a method -- the method takes the field's door, so give both one mark"
+
+### the static side is checked on its own
+
+```x
+(guard (e e)
+  (def-class S ()
+    (static
+      (private k)
+      (method k (self) 1))))
+```
+---
+    "S: k is declared private as a field and public as a method -- the method takes the field's door, so give both one mark"
+
+### a field and its method under one mark are accepted
+
+```x
+(do
+  (def-class Cell ()
+    (protected row
+      (method row (self) (field 'row)))
+    (method at (self) (self row)))
+  (def c (new Cell row 3))
+  (list (c at) (guard (e 'blocked) (c row))))
+```
+---
+    (3 'blocked)
+
+### an unmarked field read through a same-named method stays public
+
+```x
+(do
+  (def-class Cell ()
+    row
+    (method row (self) (field 'row)))
+  ((new Cell row 3) row))
+```
+---
+    3
 
 ## what a send costs
 

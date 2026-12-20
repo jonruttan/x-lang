@@ -175,7 +175,7 @@
 
 ; Build a class's hot record: flat, chain-merged dispatch tables plus the
 ; construction caches, layout
-;   (itab stab fields ctor-names)
+;   (itab stab fields ctor-names init)
 ; itab holds instance methods + instance-field markers; stab holds static
 ; methods + static-field markers, both chain-merged. A static field marks as
 ; (%field-label OWNER . CELL): OWNER the class whose box holds it -- the class
@@ -185,7 +185,9 @@
 ; holds.  A static field named `new`
 ; is dropped at every level: it never shadowed the new builtin. fields is
 ; the %all-fields (name . default-thunk) alist and ctor-names the
-; positional constructor order. Most-derived wins: the chain walk records a
+; positional constructor order. init is the class's %init method, or () for
+; a class with none: every construction asks for it, and a miss walks the
+; whole of itab. Most-derived wins: the chain walk records a
 ; name on first sight only, and a method beats a same-named field marker
 ; exactly as dispatch always had it. Every spine pair and (sel . entry)
 ; pair is freshly consed -- %tab-find! reorders the table in place, so it
@@ -241,15 +243,21 @@
               (%fold-rows (%filter %not-new? (%class-statics c))
                 (fn (_ row) (%vis-wrap c visal (first row) (pair %field-label (pair c row))))
                 acc))))))
-    (let ((fields (%all-fields class)))
-      (list (%walk-ifields class (%walk-methods class (lit methods) %ivis-of ()))
+    (def %init-of                         ; the %init hook, () for none
+      (fn (_ itab)
+        ((fn (_ m) (match ((eq? m %field-label) ()) (#t m)))
+         (%entry-inner (%tab-find! itab itab (lit %init))))))
+    (let ((fields (%all-fields class))
+          (itab (%walk-ifields class (%walk-methods class (lit methods) %ivis-of ()))))
+      (list itab
             (%walk-statics (%assoc-get (lit parent) (%class-data class))
               (let ((visal (%svis-of class)))
                 (%fold-rows (%filter %not-new? (%class-statics class))
                   (fn (_ row) (%vis-wrap class visal (first row) (pair %field-label (pair class row))))
                   (%walk-methods class (lit s-methods) %svis-of ()))))
             fields
-            (%ctor-field-names class)))))
+            (%ctor-field-names class)
+            (%init-of itab)))))
 
 ; Every class ever built, for table invalidation: a shadow-write (or, later
 ; in this arc, runtime method addition) clears every class's slot 1 with
@@ -655,13 +663,13 @@
     (def inst (type-make-instance %object (list class (%init-fields fields store e eval?))))
     ; %init protocol hook (the initialize slot): a class's %init method, if
     ; any, runs once the fields are built -- construction logic beyond plain
-    ; field values. Resolved through the flat table, so a child's override
-    ; wins and (super self %init) chains as usual. Fires on every
-    ; construction door (new, class-dispatch new, new-from).
-    (def m (%entry-inner (%tab-find! (first hot) (first hot) (lit %init))))
+    ; field values. Resolved through the flat table when the hot record is
+    ; built, so a child's override wins and (super self %init) chains as
+    ; usual. Fires on every construction door (new, class-dispatch new,
+    ; new-from).
+    (def m (first (rest (rest (rest (rest hot))))))
     (match
       ((null? m) ())
-      ((eq? m %field-label) ())
       (#t (%apply m (list inst))))
     inst))
 
@@ -1543,6 +1551,57 @@
                     (str-append (symbol->str (first (first ms)))
                       " -- declared twice in one class body (a (doc NAME ...) form also declares)")))))
               (loop (rest ms))))))
+      ; A name has one dispatch entry, a method takes it from a field of
+      ; the same name, and a (private ...) or (protected ...) mark is
+      ; recorded by name.  A field marked one way beside a same-named
+      ; method marked another (or not at all) would hand the field's mark
+      ; to the method, so it is refused, naming both marks.  One body's
+      ; own forms only; each side, instance and (static ...), on its own.
+      ; LOCAL fns, as above.
+      (def %method-form?
+        (fn (_ f) (if (pair? f) (eq? (first f) (lit method)) #f)))
+      (def %vis-rows                         ; forms -> ((name method? . vis) ...)
+        (fn (loop fs)
+          (if (null? fs) ()
+            (let ((f (first fs))
+                  (more (loop (rest fs))))
+              (match
+                ((not (null? (%block-vis f)))
+                  (%append2
+                    (%map (fn (_ g)
+                            (pair (%decl-name g) (pair (%method-form? g) (%block-vis f))))
+                      (rest f))
+                    more))
+                ((%method-form? f) (pair (pair (first (rest f)) (pair #t ())) more))
+                (#t more))))))
+      (def %vis-word
+        (fn (_ v) (if (null? v) "public" (symbol->str v))))
+      (def %check-shadowed-vis!
+        (fn (loop rows all)
+          (unless (null? rows)
+            (do
+              (let ((r (first rows)))
+                (unless (first (rest r))             ; a field row
+                  (%map (fn (_ m)
+                          (when (if (eq? (first m) (first r))
+                                  (if (first (rest m))
+                                    (not (eq? (rest (rest m)) (rest (rest r))))
+                                    #f)
+                                  #f)
+                            (error (str-append (symbol->str name)
+                              (str-append ": "
+                                (str-append (symbol->str (first r))
+                                  (str-append " is declared "
+                                    (str-append (%vis-word (rest (rest r)))
+                                      (str-append " as a field and "
+                                        (str-append (%vis-word (rest (rest m)))
+                                          " as a method -- the method takes the field's door, so give both one mark"))))))))))
+                          all)))
+              (loop (rest rows) all)))))
+      (let ((irows (%vis-rows body0)))
+        (%check-shadowed-vis! irows irows))
+      (let ((srows (%vis-rows (%find-form body (lit static)))))
+        (%check-shadowed-vis! srows srows))
       (let ((dform (%find-doc-form body)))           ; class-level (doc ...) -> doc registry
         (unless (null? dform) (%stash-class-doc! name dform)))
       (def %sx (%explode-vis (%find-form body (lit static))))

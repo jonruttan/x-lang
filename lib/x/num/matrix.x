@@ -81,8 +81,11 @@
     (method %make (self st)
       (if (int= (List length (List ref 1 st)) 2) (new-from self (list (lit st) st))
         (Err raise (lit value) "Matrix: a matrix has two axes" (List ref 1 st))))
+    ; Every operation's result asks, so the two axes are counted here by
+    ; hand: a send to List costs more than the count.
     (method %result-class (self st)
-      (if (int= (List length (List ref 1 st)) 2) self Tensor))
+      (def ext (first (rest st)))
+      (match ((null? ext) Tensor) ((null? (rest ext)) Tensor) ((null? (rest (rest ext))) self) (#t Tensor)))
 
     ; --- running a kernel ----------------------------------------------------
     ; Write WORDS, ((K . V) ...), into scratch S, clear the doubles the
