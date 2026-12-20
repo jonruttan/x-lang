@@ -122,6 +122,33 @@ it print as before.
 ---
     (#t #t #f)
 
+### a doc over several lines prints indented, without its source indentation
+
+Snappy's decode doc runs over several lines, its later lines indented in the
+source to line up with the first. `help` prints each later line two spaces
+in, so the text sits under its name. A parameter's later lines sit under
+the parameter.
+
+```x
+(do (import x/codec/snappy)
+  (let ((text (doc-help-capture (fn (_) (help Snappy decode)))))
+    (list (Str8 includes? "the end of the span.\n\n  A malformed block" text)
+          (Str8 includes? "\n  - a copy offset of 0" text)
+          (Str8 includes? "\n      s and how many bytes" text)
+          (Str8 includes? "\n            " text))))
+```
+---
+    (#t #t #t #f)
+
+### a listing shows the first paragraph, on one line
+
+```x
+(let ((text (doc-help-capture (fn (_) (help Snappy)))))
+  (Str8 includes? "decode -- Decompress a raw Snappy block: a varint length, then elements to the end of the span.\n" text))
+```
+---
+    #t
+
 ## help on a name with no entry
 
 A name with no entry of its own is answered by what it is: a module not yet

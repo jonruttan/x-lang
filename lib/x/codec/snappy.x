@@ -333,24 +333,53 @@
       (#t (list (first span) (first (rest span)))))))
 
 (def-class Snappy ()
-  (doc "Snappy compression in pure x-lang: the raw block format, a declared length then literals and back-references, as Parquet, DuckDB and Arrow write it. encode answers (OUT N), as Deflate raw does; decode answers (OUT N USED), as Inflate raw does: OUT a byte region holding N bytes, USED how many input bytes the block took."
+  (doc "Snappy compression in pure x-lang: the raw block format, a declared
+        length then literals and back-references, as Parquet, DuckDB and
+        Arrow write it.
+
+        - `encode` answers `(OUT N)`, as Deflate raw does.
+        - `decode` answers `(OUT N USED)`, as Inflate raw does.
+
+        OUT is a byte region holding N bytes, and USED is how many input
+        bytes the block took."
     (example "(let ((d (Snappy decode \"\\x05\\x10hello\"))) (Str8 sub 0 (first (rest d)) (first d)))" "\"hello\""))
   (static
     (method encode (self (param s STRING "The bytes to compress")
-                         . (param span INTEGER "START, then LENGTH: where the bytes start in s and how many there are; default all of s"))
-      (doc "Compress bytes as a raw Snappy block: a varint length, then literals and copies, the input taken in pieces of 64K. Any Snappy decoder reads the block back; its bytes need not be libsnappy's. Give LENGTH for binary input: s's own length is measured to its first NUL."
-        (returns LIST "(OUT N): the output region and its byte count")
+                         . (param span INTEGER "START, then LENGTH: where the bytes start in
+                                                s and how many there are; default all of s"))
+      (doc "Compress bytes as a raw Snappy block: a varint length, then
+            literals and copies, the input taken in pieces of 64K.
+
+            Any Snappy decoder reads the block back; its bytes need not be
+            libsnappy's. Give LENGTH for binary input: s's own length is
+            measured to its first NUL."
+        (returns LIST "`(OUT N)`: the output region and its byte count")
         (example "(first (rest (Snappy encode \"aaaaaaaaaaaaaaaaaaaa\")))" "6"))
       (def sp (%span s span))
       (%encode s (first sp) (first (rest sp))))
     (method decode (self (param s STRING "Bytes holding a raw Snappy block")
-                         . (param span INTEGER "START, then LENGTH: where the block starts in s and how many bytes of s it is; default all of s"))
-      (doc "Decompress a raw Snappy block: a varint length, then elements to the end of the span. Raises a label 'value naming what is wrong with a malformed one: a copy offset of 0 or before the start, output longer or shorter than the declared length, the input ending inside an element. Give LENGTH for binary input: s's own length is measured to its first NUL."
-        (returns LIST "(OUT N USED): the output region, its byte count, and the input bytes the block used")
+                         . (param span INTEGER "START, then LENGTH: where the block starts in
+                                                s and how many bytes of s it is; default all
+                                                of s"))
+      (doc "Decompress a raw Snappy block: a varint length, then elements to
+            the end of the span.
+
+            A malformed block raises a label `'value` naming what is wrong:
+
+            - a copy offset of 0 or before the start,
+            - output longer or shorter than the declared length,
+            - the input ending inside an element.
+
+            Give LENGTH for binary input: s's own length is measured to its
+            first NUL."
+        (returns LIST "`(OUT N USED)`: the output region, its byte count, and the
+                       input bytes the block used")
         (example "(let ((d (Snappy decode \"\\x0a\\x00a\\x15\\x01\" 0 5))) (list (Str8 sub 0 (first (rest d)) (first d)) (first (rest (rest d)))))" "(\"aaaaaaaaaa\" 5)"))
       (def sp (%span s span))
       (%decode s (first sp) (first (rest sp))))))
 
 (doc (provide x/codec/snappy Snappy)
   (example "(let ((c (Snappy encode \"hello, hello, hello\"))) (let ((d (Snappy decode (first c) 0 (first (rest c))))) (Str8 sub 0 (first (rest d)) (first d))))" "\"hello, hello, hello\"")
-  "Snappy compression (the raw block format) in pure x-lang: (Snappy encode s) answers (OUT N), (Snappy decode s) answers (OUT N USED).")
+  "Snappy compression (the raw block format) in pure x-lang:
+   `(Snappy encode s)` answers `(OUT N)`, `(Snappy decode s)` answers
+   `(OUT N USED)`.")

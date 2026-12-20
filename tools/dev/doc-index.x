@@ -57,8 +57,14 @@
             ((= i e) (go (+ e 1) (+ n 1) title))
             ((or (%starts-at? "#" i e) (%starts-at? "[" i e))
               (go (+ e 1) (+ n 1) title))
-            ; ...the first ordinary line is the description
-            (#t (pair title (%di-byte-sub text i (- e i))))))))))
+            ; ...the first ordinary paragraph is the description, its lines
+            ; joined: a module doc may run over several lines.
+            (#t (pair title
+                  (let para ((i i) (e e) (acc ()))
+                    (if (= i e) (Str8 join " " (List reverse acc))
+                      (let ((acc (pair (%di-byte-sub text i (- e i)) acc)))
+                        (if (>= e len) (Str8 join " " (List reverse acc))
+                          (para (+ e 1) (%line-end (+ e 1)) acc)))))))))))))
 
 (def %md-name?
   (fn (_ name)
