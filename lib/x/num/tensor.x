@@ -534,7 +534,7 @@
                       (go s (rest slots) (rest bases) (rest offs) (rest strides)))))))
         ; FREE says the elements may be met in any order: no state shares
         ; another's bytes and nothing is added up along the way.
-        (def apply-kernel
+        (def apply-runs
           (fn (_ name s sts slots ext free)
             (def bases (bases-of sts))
             (runs sts ext
@@ -544,6 +544,25 @@
                 (set-word! s 7 0)
                 (drive name s))
               free)))
+        ; One contiguous state is one run, written to the scratch here with
+        ; no list made for it.
+        (def apply-one
+          (fn (_ name s st slot n)
+            (match
+              ((int= n 0) ())
+              (#t (do (set-word! s (first slot) (addr st))
+                      (set-word! s (rest slot) 1)
+                      (set-word! s 6 n)
+                      (set-word! s 7 0)
+                      (drive name s))))))
+        (def apply-kernel
+          (fn (_ name s sts slots ext free)
+            (match
+              ((null? (rest sts))
+                (match
+                  ((contig? (first sts)) (apply-one name s (first sts) (first slots) (size-of ext)))
+                  (#t (apply-runs name s sts slots ext free))))
+              (#t (apply-runs name s sts slots ext free)))))
         ; The operands' slots, made once.
         (def slot-a (pair 0 3))
         (def slot-b (pair 1 4))
