@@ -360,6 +360,12 @@
   (fn (self ts acc)
     (match ((null? (first ts)) (List reverse acc))
            (#t (self ts (pair (%pdf-value ts) acc))))))
+; The first K objects of TS, in order: fewer when TS runs out first.
+(def %pdf-values-upto
+  (fn (self ts k acc)
+    (match ((int= k 0) (List reverse acc))
+           ((null? (first ts)) (List reverse acc))
+           (#t (self ts (int- k 1) (pair (%pdf-value ts) acc))))))
 
 ; The value of KEY among the entries D, or nil.
 (def %pdf-entry
@@ -684,8 +690,12 @@
                        (match ((null? l) (List reverse acc))
                               ((null? (rest l)) (List reverse acc))
                               (#t (self (rest (rest l)) (pair (first (rest l)) acc)))))
-                     (List take (int* 2 (%pdf-or (%pdf-resolve f (%pdf-entry (first (rest s)) "N")) 0))
-                                (%pdf-values (%pdf-lex buf 0 (%pdf-min (int+ start 1) (int+ n 1))) ()))
+                     ; The byte after the header ends its last number, and
+                     ; is the first object's: an array's [ would be read as
+                     ; an array that never closes, so only the header's
+                     ; numbers are read.
+                     (%pdf-values-upto (%pdf-lex buf 0 (%pdf-min (int+ start 1) (int+ n 1)))
+                                       (int* 2 (%pdf-or (%pdf-resolve f (%pdf-entry (first (rest s)) "N")) 0)) ())
                      ()))
                   (def made (list buf start offsets n))
                   (%pdf-put! f %F-STREAMS (pair (pair number made) (%pdf-get f %F-STREAMS)))

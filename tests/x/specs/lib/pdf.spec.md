@@ -212,6 +212,34 @@ cases, so every offset in them is counted, not written by hand.
 ---
     ("1.5" ('dict ("Type" 'name "Pages") ("Kids" 'array ('ref 4 0)) ("Count" . 1)) ('dict ("Type" 'name "Page") ("Parent" 'ref 3 0) ("Rotate" . 270)) (270) ('dict ("Type" 'name "Catalog") ("Pages" 'ref 3 0)))
 
+### an object stream whose first object is an array: the header is read up to its numbers, not into the array
+
+```x
+(do (import x/codec/pdf)
+  (def %pdf-spec-ka "[4 0 R]")
+  (def %pdf-spec-kp "<</Type/Pages/Kids 6 0 R/Count 1>>")
+  (def %pdf-spec-khead
+    (Str8 append "6 0 3 " (Str8 str (+ (Str8 length %pdf-spec-ka) 1))
+                 " 4 " (Str8 str (+ (+ (Str8 length %pdf-spec-ka) (Str8 length %pdf-spec-kp)) 2)) " "))
+  (def %pdf-spec-ktwo
+    (Str8 append %pdf-spec-one "2 0 obj\n"
+      (%pdf-spec-stream (Str8 append "/Type/ObjStm/N 3/First " (Str8 str (Str8 length %pdf-spec-khead)))
+                        (Str8 append %pdf-spec-khead %pdf-spec-ka " " %pdf-spec-kp " <</Type/Page/Parent 3 0 R/Rotate 90>>"))
+      "\nendobj\n"))
+  (def %pdf-spec-krows
+    (Str8 append "00000000" "01" (%pdf-spec-u16 9) "00" "01" (%pdf-spec-u16 (Str8 length %pdf-spec-one)) "00"
+                 "02000201" "02000202" "01" (%pdf-spec-u16 (Str8 length %pdf-spec-ktwo)) "00" "02000200" ">"))
+  (def %pdf-spec-k
+    (%pdf-spec-open
+      (Str8 append %pdf-spec-ktwo "5 0 obj\n"
+        (%pdf-spec-stream "/Type/XRef/Size 7/W[1 2 1]/Root 1 0 R/Filter/ASCIIHexDecode" %pdf-spec-krows)
+        "\nendobj\nstartxref\n" (Str8 str (Str8 length %pdf-spec-ktwo)) "\n%%EOF\n")))
+  (list (Pdf object %pdf-spec-k 6) (Pdf lookup %pdf-spec-k (list (lit ref) 3 0) "Count")
+        (List map (fn (_ p) (Pdf lookup %pdf-spec-k p "Rotate")) (Pdf pages %pdf-spec-k))))
+```
+---
+    (('array ('ref 4 0)) 1 (90))
+
 ## writing
 
 ### an object written reads back as itself: a name's escapes, a string's NULs, nesting
