@@ -212,6 +212,53 @@ cases, so every offset in them is counted, not written by hand.
 ---
     ("1.5" ('dict ("Type" 'name "Pages") ("Kids" 'array ('ref 4 0)) ("Count" . 1)) ('dict ("Type" 'name "Page") ("Parent" 'ref 3 0) ("Rotate" . 270)) (270) ('dict ("Type" 'name "Catalog") ("Pages" 'ref 3 0)))
 
+## writing
+
+### an object written reads back as itself: a name's escapes, a string's NULs, nesting
+
+```x
+(do (import x/codec/pdf) (import x/codec/bytes)
+  (def %pdf-spec-obj
+    (list (lit dict) (pair "A b" (list (lit name) "C#(d)")) (pair "S" (list (lit string) (first (Bytes of-hex "61000a29")) 4))
+          (pair "L" (list (lit array) 1 -2 (list (lit real) "3.5") #t #f () (list (lit ref) 7 1) (list (lit dict))))))
+  (def %pdf-spec-w (Pdf write %pdf-spec-obj))
+  (list %pdf-spec-w (equal? (first (Pdf read (Str8 append %pdf-spec-w " ") 0 (+ (Str8 length %pdf-spec-w) 1))) %pdf-spec-obj)
+        (guard (e (e msg)) (Pdf write (Pdf object %pdf-spec-f 6)))))
+```
+---
+    ("<</A#20b /C#23#28d#29/S <61000a29>/L [1 -2 3.5 true false null 7 1 R <<>>]>>" #t "Pdf: a stream is not written as an object")
+
+### an update after a table: an object replaced, one made null, a table after them reaching the old one
+
+```x
+(do (import x/codec/pdf)
+  (def %pdf-spec-u (Pdf append %pdf-spec-f (list (list 5 0 "<</Type/Page/Parent 4 0 R/Rotate 180>>") (list 7 0 ()))))
+  (def %pdf-spec-ut (%pdf-spec-text %pdf-spec-u))
+  (def %pdf-spec-uf (Pdf open (first %pdf-spec-u) (List ref 2 %pdf-spec-u)))
+  (list (Str8 starts? %pdf-spec-plain %pdf-spec-ut)
+        (Pdf lookup %pdf-spec-uf (list (lit ref) 5 0) "Rotate") (Pdf object %pdf-spec-uf 7)
+        (%pdf-spec-text (Pdf data %pdf-spec-uf (Pdf object %pdf-spec-uf 9)))
+        (List length (Pdf pages %pdf-spec-uf))
+        (Pdf lookup %pdf-spec-uf (Pdf trailer %pdf-spec-uf) "Size")
+        (= (Pdf lookup %pdf-spec-uf (Pdf trailer %pdf-spec-uf) "Prev") %pdf-spec-old)))
+```
+---
+    (#t 180 () "ok" 2 10 #t)
+
+### an update after a cross-reference stream is a stream, numbered past the rest; a packed object replaced, its neighbour still read from its object stream
+
+```x
+(do (import x/codec/pdf)
+  (def %pdf-spec-v (Pdf append %pdf-spec-x (list (list 4 0 (list (lit dict) (pair "Type" (list (lit name) "Page")) (pair "Parent" (list (lit ref) 3 0)) (pair "Rotate" 90))))))
+  (def %pdf-spec-vf (Pdf open (first %pdf-spec-v) (List ref 2 %pdf-spec-v)))
+  (list (List map (fn (_ p) (Pdf lookup %pdf-spec-vf p "Rotate")) (Pdf pages %pdf-spec-vf))
+        (Pdf lookup %pdf-spec-vf (list (lit ref) 3 0) "Count")
+        (List map (fn (_ k) (Pdf lookup %pdf-spec-vf (Pdf trailer %pdf-spec-vf) k)) (list "Type" "Size" "W"))
+        (Pdf lookup %pdf-spec-vf (list (lit ref) 6 0) "Type")))
+```
+---
+    ((90) 1 (('name "XRef") 7 ('array 1 4 2)) ('name "XRef"))
+
 ## refusals
 
 ### no header; no startxref; an encrypted file

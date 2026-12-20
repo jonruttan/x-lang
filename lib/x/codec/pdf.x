@@ -27,6 +27,14 @@
 ; LZWDecode, the TIFF predictor, the image filters, encrypted files (open
 ; refuses one), and the repair of a file whose cross-reference is damaged.
 ;
+; (Pdf write) answers the syntax of an object, the inverse of (Pdf read), and
+; (Pdf append) the bytes of the file with an incremental update after it:
+; the objects given, written at their numbers, then a cross-reference of
+; the kind the file's newest section is -- a table, or an unfiltered
+; stream -- and a trailer whose /Prev is the old startxref.  The bytes
+; before the update are the file's own, untouched, so a reader shown the
+; new file reads the new objects and every other object where it was.
+;
 ; The syntax is read by a Lexer (x/reader/lexer) over a span of the file, so
 ; the bytes of a string or a comment cost what compiled states cost; a
 ; string's escapes are decoded from the token.  A malformed file raises a
@@ -58,7 +66,8 @@
 ; --- the open file ----------------------------------------------------------
 ; A vector: the bytes and how many, the cross-reference's subsections newest
 ; first, the trailer's entries, the objects read so far by number, the object
-; streams read so far, and the function that answers an object by number.
+; streams read so far, the function that answers an object by number, and
+; where the newest cross-reference is and whether it is a stream.
 (def %pdf-vector (type-of (Vector make 0 ())))
 (def %pdf-node
   (fn (_ n)
@@ -75,6 +84,8 @@
 (def %F-CACHE 4)
 (def %F-STREAMS 5)
 (def %F-OBJECT 6)
+; Where the newest cross-reference section is, and whether it is a stream.
+(def %F-XREF 7)
 
 ; --- bytes ------------------------------------------------------------------
 (def %pdf-u8 (fn (_ p i) (int& (ptr-ref p i 1) 255)))
@@ -721,10 +732,11 @@
     (when (null? sx) (%pdf-fail "no startxref"))
     (def at (%pdf-uint p (%pdf-skip-white p (int+ sx 9) len) len))
     (when (null? at) (%pdf-fail "startxref names no offset"))
-    (def f (%pdf-node 7))
+    (def f (%pdf-node 8))
     (%pdf-put! f %F-BUF s)
     (%pdf-put! f %F-LEN len)
     (%pdf-put! f %F-OBJECT %pdf-object)
+    (%pdf-put! f %F-XREF (list (first at) (not (%pdf-at? s (%pdf-skip-white p (first at) len) len "xref"))))
     ; Reading a cross-reference stream reads objects, so there is a cache
     ; before the file's size is known; the one that holds every object
     ; replaces it.
@@ -781,10 +793,133 @@
                    (%pdf-inherit d up) (%pdf-resolve f (%pdf-entry d "Kids"))))))
      (%pdf-entries-of (%pdf-resolve f x)))))
 
+; --- writing ----------------------------------------------------------------
+; Whether the byte C stands for itself in a name: printable, and neither a
+; delimiter nor the number sign.
+(def %pdf-name-plain?
+  (fn (_ c)
+    (match ((int< c 33) #f) ((int< 126 c) #f)
+           ((int= c 35) #f) ((int= c 37) #f) ((int= c 40) #f) ((int= c 41) #f) ((int= c 47) #f)
+           ((int= c 60) #f) ((int= c 62) #f) ((int= c 91) #f) ((int= c 93) #f) ((int= c 123) #f)
+           ((int= c 125) #f) (#t #t))))
+(def %pdf-hex-digits "0123456789ABCDEF")
+; The text T as a name's characters after its solidus: each byte that
+; cannot stand for itself #XX.
+(def %pdf-name-text
+  (fn (_ t)
+    (def n (str-byte-len t))
+    (def p (str->ptr t))
+    (def d (str->ptr %pdf-hex-digits))
+    (def out (str-make (int+ (int* n 3) 1)))
+    (def o (str->ptr out))
+    (def used
+      ((fn (self i k)
+         (match ((int< i n)
+                  ((fn (_ c)
+                     (match ((%pdf-name-plain? c) (do (ptr-set! o k c 1) (self (int+ i 1) (int+ k 1))))
+                            (#t (do (ptr-set! o k 35 1)
+                                    (ptr-set! o (int+ k 1) (%pdf-u8 d (int>> c 4)) 1)
+                                    (ptr-set! o (int+ k 2) (%pdf-u8 d (int& c 15)) 1)
+                                    (self (int+ i 1) (int+ k 3))))))
+                   (%pdf-u8 p i)))
+                (#t k)))
+       0 0))
+    (str-byte-sub out 0 used)))
+; The syntax of the object X: a string hexadecimal, so that it holds no NUL
+; and needs no escape.
+(def %pdf-write
+  (fn (self x)
+    (match ((null? x) "null")
+           ((eq? x #t) "true")
+           ((eq? x #f) "false")
+           ((number? x) (Str8 str x))
+           ((pair? x)
+             ((fn (_ tag)
+                (match ((match ((eq? tag (lit real)) #t) ((eq? tag (lit op)) #t) (#t #f)) (first (rest x)))
+                       ((eq? tag (lit name)) (Str8 append "/" (%pdf-name-text (first (rest x)))))
+                       ((eq? tag (lit string))
+                         (Str8 append "<" (Bytes hex (list (first (rest x)) 0 (first (rest (rest x))))) ">"))
+                       ((eq? tag (lit ref))
+                         (Str8 append (Str8 str (first (rest x))) " " (Str8 str (first (rest (rest x)))) " R"))
+                       ((eq? tag (lit array)) (Str8 append "[" (Str8 join " " (List map (fn (_ v) (self v)) (rest x))) "]"))
+                       ((eq? tag (lit dict))
+                         (Str8 append "<<"
+                                      (Str8 join "" (List map (fn (_ e) (Str8 append "/" (%pdf-name-text (first e)) " " (self (rest e)))) (rest x)))
+                                      ">>"))
+                       ((eq? tag (lit stream)) (%pdf-fail "a stream is not written as an object"))
+                       (#t (%pdf-fail "an object that cannot be written"))))
+              (first x)))
+           (#t (%pdf-fail "an object that cannot be written")))))
+; N in decimal, zeros before it to WIDTH digits.
+(def %pdf-padded (fn (_ width n) (Str8 pad-left width #\0 (Str8 str n))))
+; The trailer entries an update carries over from the file's: its
+; catalogue, its information and its identifier.
+(def %pdf-carried (list "Root" "Info" "ID"))
+; Put on W the cross-reference table of the objects PLACED, each (NUMBER
+; GENERATION OFFSET), at AT, and its trailer: /Size SIZE and ENTRIES.
+(def %pdf-xref-table!
+  (fn (_ w placed at size entries)
+    (Bytes put w "xref\n")
+    (List for-each
+      (fn (_ r)
+        (Bytes put w (Str8 append (Str8 str (first r)) " 1\n" (%pdf-padded 10 (List ref 2 r)) " "
+                                  (%pdf-padded 5 (List ref 1 r)) " n \n")))
+      placed)
+    (Bytes put w (Str8 append "trailer\n<</Size " (Str8 str size) entries ">>\nstartxref\n" (Str8 str at) "\n%%EOF\n"))))
+; Put on W, at AT, the cross-reference stream of the objects PLACED, the
+; stream numbered SIZE and its own entry among its rows: a type byte, four
+; of offset, two of generation.
+(def %pdf-xref-stream!
+  (fn (_ w placed at size entries)
+    (def rows (List append placed (list (list size 0 at))))
+    (def index (Str8 join " " (List map (fn (_ r) (Str8 append (Str8 str (first r)) " 1")) rows)))
+    (Bytes put w (Str8 append (Str8 str size) " 0 obj\n<</Type/XRef/Size " (Str8 str (int+ size 1)) entries
+                              "/W[1 4 2]/Index[" index "]/Length " (Str8 str (int* 7 (List length rows))) ">>\nstream\n"))
+    (List for-each (fn (_ r) (Bytes put-u8 w 1) (Bytes put-u32 w (List ref 2 r)) (Bytes put-u16 w (List ref 1 r))) rows)
+    (Bytes put w (Str8 append "\nendstream\nendobj\nstartxref\n" (Str8 str at) "\n%%EOF\n"))))
+; Put on W the object O, (NUMBER GENERATION BODY), and answer (NUMBER
+; GENERATION OFFSET).
+(def %pdf-put-object!
+  (fn (_ w o)
+    (def at (Bytes size w))
+    (def body (List ref 2 o))
+    (Bytes put w (Str8 append (Str8 str (first o)) " " (Str8 str (List ref 1 o)) " obj\n"))
+    (Bytes put w (match ((str? body) body) (#t (%pdf-write body))))
+    (Bytes put w "\nendobj\n")
+    (list (first o) (List ref 1 o) at)))
+; The trailer entries D carries into an update, as syntax, /Prev PREV last.
+(def %pdf-carried-text
+  (fn (_ d prev)
+    (Str8 append
+      (Str8 join ""
+        (List map (fn (_ key) ((fn (_ v) (match ((null? v) "") (#t (Str8 append "/" key " " (%pdf-write v))))) (%pdf-entry d key)))
+                  %pdf-carried))
+      "/Prev " (Str8 str prev))))
+(def %pdf-line-end? (fn (_ c) (match ((int= c 10) #t) ((int= c 13) #t) (#t #f))))
+; The bytes of the file F with an update after them that writes OBJECTS,
+; each (NUMBER GENERATION BODY): (BUF 0 LENGTH).
+(def %pdf-append
+  (fn (_ f objects)
+    (def buf (%pdf-get f %F-BUF))
+    (def len (%pdf-get f %F-LEN))
+    (def xref (%pdf-get f %F-XREF))
+    (def trailer (%pdf-get f %F-TRAILER))
+    (def w (Bytes writer))
+    (Bytes put w (list buf 0 len))
+    (unless (match ((int< 0 len) (%pdf-line-end? (%pdf-u8 (str->ptr buf) (int- len 1)))) (#t #f)) (Bytes put w "\n"))
+    (def placed (List sort (fn (_ a b) (int< (first a) (first b))) (List map (fn (_ o) (%pdf-put-object! w o)) objects)))
+    (def size
+      (List fold (fn (_ most o) (match ((int< most (int+ (first o) 1)) (int+ (first o) 1)) (#t most)))
+                 (%pdf-or (%pdf-resolve f (%pdf-entry trailer "Size")) 0)
+                 placed))
+    ((match ((first (rest xref)) %pdf-xref-stream!) (#t %pdf-xref-table!))
+     w placed (Bytes size w) size (%pdf-carried-text trailer (first xref)))
+    (Bytes written w)))
+
 (def-class Pdf ()
-  (doc "A PDF file's objects, streams and pages. (Pdf open bytes length) reads the cross-reference; after it (Pdf object), (Pdf lookup) and (Pdf pages) answer objects, read when first asked for, and (Pdf data) a stream's bytes with its filters undone. An object is an integer, (real TEXT), #t, #f, nil, (name TEXT), (string BUF LENGTH), (array OBJECT...), (dict (KEY . OBJECT)...), (ref NUMBER GENERATION) or (stream ENTRIES START LENGTH)."
+  (doc "A PDF file's objects, streams and pages. (Pdf open bytes length) reads the cross-reference; after it (Pdf object), (Pdf lookup) and (Pdf pages) answer objects, read when first asked for, and (Pdf data) a stream's bytes with its filters undone; (Pdf write) answers an object's syntax and (Pdf append) the file with an incremental update after it. An object is an integer, (real TEXT), #t, #f, nil, (name TEXT), (string BUF LENGTH), (array OBJECT...), (dict (KEY . OBJECT)...), (ref NUMBER GENERATION) or (stream ENTRIES START LENGTH)."
     (example "(Pdf read \"[1 -2.5 /A#20b (c\\\\)) <4142> true null 3 0 R] \" 0 45)" "(('array 1 ('real \"-2.5\") ('name \"A b\") ('string \"c)\" 2) ('string \"AB\" 2) #t () ('ref 3 0)))")
-    (see open) (see pages) (see data) (see read))
+    (see open) (see pages) (see data) (see read) (see write) (see append))
   (static
     (method open (self (param s STRING "Bytes holding a PDF file")
                        . (param length INTEGER "How many bytes; default s's length to its first NUL"))
@@ -831,6 +966,17 @@
         (sample "(List length (Pdf pages f))" "how many pages the file has"))
       (List reverse
         (%pdf-pages f (%pdf-lookup f (%pdf-lookup f (pair (lit dict) (%pdf-get f %F-TRAILER)) "Root") "Pages") () 64 ())))
+    (method write (self (param x ANY "An object, as (Pdf read) answers one"))
+      (doc "The syntax of an object: what (Pdf read) reads back to it. A string is written in hexadecimal, so it holds no NUL; a name's bytes that cannot stand for themselves are #XX. Raises a label 'value for a stream, whose bytes are not in the object, and for anything that is no object."
+        (returns STRING "PDF syntax")
+        (example "(Pdf write (list 'dict (pair \"A\" (list 'array 1 (list 'real \"2.5\") (list 'name \"B c\"))) (pair \"D\" (list 'string \"hi\" 2)) (pair \"E\" (list 'ref 3 0)) (pair \"F\" #t) (list \"G\")))" "\"<</A [1 2.5 /B#20c]/D <6869>/E 3 0 R/F true/G null>>\""))
+      (%pdf-write x))
+    (method append (self (param f OBJECT "An open file")
+                         (param objects LIST "Each (NUMBER GENERATION BODY): BODY an object, or a STRING of PDF syntax as it is to stand"))
+      (doc "The file's bytes with an incremental update after them: each object written at its number and generation, then a cross-reference of the kind the file's newest section is -- a table, or an unfiltered stream numbered past the rest -- and a trailer carrying /Root, /Info and /ID, a /Size past every number, and a /Prev that reaches the file's own. The bytes before the update are untouched. Give each number once. To take an object away, write it as null: a reference to it then reads as nil."
+        (returns LIST "(BUF 0 LENGTH): the new file")
+        (sample "(Pdf append f (list (list 12 0 ()) (list 13 0 \"<</Type/Annot>>\")))" "the file with 12 0 obj made null and 13 0 obj replaced"))
+      (%pdf-append f objects))
     (method read (self (param s STRING "Bytes holding PDF syntax, a delimiter after the last object")
                        (param start INTEGER "Where to read from")
                        (param length INTEGER "How many bytes"))
