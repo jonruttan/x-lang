@@ -178,26 +178,30 @@
           ((not (cell? (rest (rest form)))) ())
           ((null? (rest (rest (rest form)))) (slot (first (rest form))))
           (#t ()))))
-    ; SYM named in FORM anywhere but at the head of a site
-    (def loose?
-      (fn (_ sym form)
-        (match
-          ((eq? form sym) #t)
-          ((not (cell? form)) #f)
-          ((quoted? form) (names? sym form))
-          ((null? (site sym form)) (loose-in? sym form))
-          (#t (loose-in? sym (rest (rest form)))))))
-    (def loose-in?                        ; over a list's elements and its tail
+    ; SYM named in the list FORMS -- an element or its tail -- anywhere but
+    ; at the head of a site
+    (def loose-in?
       (fn (loop sym forms)
         (match
-          ((cell? forms) (if (loose? sym (first forms)) #t (loop sym (rest forms))))
-          (#t (eq? forms sym)))))
+          ((not (cell? forms)) (eq? forms sym))
+          (#t
+            (if ((fn (_ form)
+                   (match
+                     ((eq? form sym) #t)
+                     ((not (cell? form)) #f)
+                     ((quoted? form) (names? sym form))
+                     ((null? (site sym form)) (loop sym form))
+                     (#t (loop sym (rest (rest form))))))
+                 (first forms))
+              #t
+              (loop sym (rest forms)))))))
     (def get-loose? (loose-in? (lit field) body))
     (def put-loose? (loose-in? (lit set-field!) body))
-    ; FORM, and FORMS, with the sites replaced.  "Unchanged" is asked with
-    ; obj-same?: eq? answers #t for two lists it takes for alike.
+    ; FORM with its sites replaced, its lists walked a cell at a time.
+    ; "Unchanged" is asked with obj-same?: eq? answers #t for two lists it
+    ; takes for alike.
     (def placed
-      (fn (_ form)
+      (fn (self form)
         (match
           ((not (cell? form)) form)
           ((quoted? form) form)
@@ -206,23 +210,24 @@
                (match
                  ((not (null? get)) (list obj-ref (lit %field-slots) get))
                  ((not (null? put))
-                   (list %slot-put! (lit %field-slots) put (placed (first (rest (rest form))))))
-                 (#t (placed-in form))))
+                   (list %slot-put! (lit %field-slots) put (self (first (rest (rest form))))))
+                 (#t
+                   ((fn (walk forms)
+                      (match
+                        ((cell? forms)
+                          ((fn (_ head tail)
+                             (if (if (obj-same? head (first forms)) (obj-same? tail (rest forms)) #f)
+                               forms
+                               (pair head tail)))
+                           (self (first forms)) (walk (rest forms))))
+                        (#t forms)))
+                    form))))
              (if get-loose? () (site (lit field) form))
              (if put-loose? () (site (lit set-field!) form)))))))
-    (def placed-in
-      (fn (loop forms)
-        (match
-          ((cell? forms)
-            ((fn (_ head tail)
-               (if (if (obj-same? head (first forms)) (obj-same? tail (rest forms)) #f)
-                 forms
-                 (pair head tail)))
-             (placed (first forms)) (loop (rest forms))))
-          (#t forms))))
     ; A site reads the slots through a name bound at the head of the body:
-    ; `self` is also what a body's own loops call themselves.
-    (def sited (placed-in body))
+    ; `self` is also what a body's own loops call themselves.  BODY is a list
+    ; of forms, never one form: its head is a form, so it is never a site.
+    (def sited (placed body))
     (def led
       (if (obj-same? sited body)
         body
