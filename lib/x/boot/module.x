@@ -667,7 +667,9 @@
 ; loaded -- and a name its provide marks (global NAME): the operatives and
 ; functions of the sanctioned bare set, tools/contract/bare-globals.x, which
 ; check-bare-globals holds the marks to.  Any other export of a scoped module
-; stays its own and is reached with a selective import.
+; stays its own and is reached with a selective import, and so does a class
+; its provide marks (own NAME): the mark for a class whose name another
+; module's class has in the root.
 ;
 ; A name bound in the root has one owner, and one owner per name means one
 ; definition per name.  A module that lists a name another module owns,
@@ -678,13 +680,24 @@
 ; reload and rebinds.
 (def %module-export!
   (fn (_ name spec e)
-    (def %global (pair? spec))
-    (def sym (match (%global (first (rest spec))) (#t spec)))
+    (def %marked (pair? spec))
+    (def %mark (match (%marked (first spec)) (#t ())))
+    (def %global (eq? %mark (lit global)))
+    (def %own (eq? %mark (lit own)))
+    (def sym (match (%marked (first (rest spec))) (#t spec)))
     (match
-      ((match (%global (match ((eq? (first spec) (lit global)) (symbol? sym)) (#t #f))) (#t (symbol? spec))) ())
+      ((match (%marked (match ((match (%global #t) (#t %own)) (symbol? sym)) (#t #f))) (#t (symbol? spec))) ())
       (#t (error (%str-append "provide: "
             (%str-append (symbol->str name)
-              ": an export is a name or (global name)")))))
+              ": an export is a name, (global name) or (own name)")))))
+    ; An unscoped module's definitions are the root's, so it has none to keep.
+    (match
+      ((match (%own (%module-top? e)) (#t #f))
+        (error (%str-append "provide: "
+          (%str-append (symbol->str name)
+            (%str-append " marks (own "
+              (%str-append (symbol->str sym) "), and has no (module) header"))))))
+      (#t ()))
     (def %owner (%module-owner-of sym))
     ; The value, or the unbound marker.  An unscoped file may `provide` at
     ; its top, ahead of its definitions -- every lang bundle does -- and
@@ -706,6 +719,7 @@
       (match
         ((%module-top? e) #t)
         (%global #t)
+        (%own #f)
         (#t (guard (_ #f) (class? %value)))))
     (match
       ((not %root) ())
@@ -731,7 +745,7 @@
 
 (def provide
   (op (name . specs) e
-    ; The registry records each export by its name, (global NAME) as NAME.
+    ; The registry records each export by its name, a marked one as NAME.
     (%module-register! name
       ((fn (self l)
          (match

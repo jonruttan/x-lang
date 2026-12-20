@@ -38,11 +38,12 @@ SCAN_FILES="lib/x-core.x $(find lib/x -name '*.x' | grep -v -e 'lib/x/xe\.x' -e 
 MANIFEST=tools/contract/bare-globals.x
 
 # Every export of every library file, one "FILE NAME" line each, a marked
-# one written @NAME.  A provide list runs to its first `)` once the marks are
-# folded, and comments are stripped a line at a time.  The scan below reads
-# the marks; the mark check at the end reads them all.
+# one written @NAME, and one marked (own NAME) written =NAME, which no
+# manifest row matches.  A provide list runs to its first `)` once the marks
+# are folded, and comments are stripped a line at a time.  The scan below
+# reads the marks; the mark check at the end reads them all.
 exports=$(for f in $(find lib -name '*.x' | sort); do
-  sed 's/;.*$//' "$f" | tr '\n' ' ' | sed 's/(global \([^()]*\))/@\1/g' \
+  sed 's/;.*$//' "$f" | tr '\n' ' ' | sed -e 's/(global \([^()]*\))/@\1/g' -e 's/(own \([^()]*\))/=\1/g' \
     | grep -o '(provide [^)]*' \
     | awk -v f="$f" '{ for (i = 3; i <= NF; i++) print f " " $i }'
 done)

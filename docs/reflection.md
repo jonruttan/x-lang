@@ -146,8 +146,9 @@ module's names live.
 
 - `(Module names)` lists every known module, sorted; `(Module loaded? 'm)`
   says whether one has provided its exports.
-- `(Module exports 'm)` lists them as symbols, a `(global NAME)` export as
-  `NAME`; `(Module owner 'sym)` answers the module that provided a name.
+- `(Module exports 'm)` lists them as symbols, a `(global NAME)` or
+  `(own NAME)` export as `NAME`; `(Module owner 'sym)` answers the module
+  that provided a name.
 - `(Module env 'm)` answers a scoped module's environment, the root for a
   module loaded by `include`, and `()` for one not loaded.
 

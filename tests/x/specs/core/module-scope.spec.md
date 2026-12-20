@@ -117,14 +117,51 @@ under `tests/x/fixtures/modscope`.
 ---
     (6 'unbound 60)
 
-### an export that is neither a name nor (global name) is refused
+### a class marked (own NAME) stays its module's, and the root keeps the other's
+
+`scoped/alpha` and `scoped/kept` each define a class `Alpha`. Alpha's
+`twice` adds two; kept's doubles.
+
+```x
+(do (import-path! "tests/x/fixtures/modscope")
+    (import scoped/alpha)
+    (import scoped/kept)
+    (list (Alpha twice 1)
+          ((fn (_) (import scoped/kept Alpha) (Alpha twice 1)))
+          (Alpha twice 1)))
+```
+---
+    (3 2 3)
+
+### the class marked (own NAME) may load first
+
+```x
+(do (import-path! "tests/x/fixtures/modscope")
+    (import scoped/kept)
+    (import scoped/alpha)
+    (list (Alpha twice 1)
+          ((fn (_) (import scoped/kept Alpha) (Alpha twice 1)))))
+```
+---
+    (3 2)
+
+### (own NAME) in a file with no (module) header is refused
+
+```x
+(do (import-path! "tests/x/fixtures/modscope")
+    (guard (e e) (import scoped/ownless)))
+```
+---
+    "provide: scoped/ownless marks (own ownless-name), and has no (module) header"
+
+### an export that is not a name, (global name) or (own name) is refused
 
 ```x
 (do (import-path! "tests/x/fixtures/modscope")
     (guard (e e) (import scoped/badmark)))
 ```
 ---
-    "provide: scoped/badmark: an export is a name or (global name)"
+    "provide: scoped/badmark: an export is a name, (global name) or (own name)"
 
 ## the header names the module
 
