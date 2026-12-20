@@ -31,8 +31,9 @@ it.
 ### each layout of a layer's columns agrees with predicting from every id
 
 On the GPU a layer's thread takes four columns or eight, side by side
-or spread across the layer, whichever the device runs fastest. Each
-layout is set in turn here, and the default, measured, last. A width of 6
+or spread across the layer, whichever the device runs fastest. Metal
+takes four only. Each layout the device may take is set in turn here,
+and the default, measured, last. A width of 6
 gives layers of 24, 18 and 6 columns, so the last thread of those of 18
 and of 6 takes fewer columns than its count. On a host with no GPU the
 layout is not used, and only the default is run.
@@ -53,9 +54,40 @@ layout is not used, and only the default is run.
         (let ((same (equal? (m generate (list 1 5) 3) (by-predict (list 1 5) 3))))
           (m release)
           same))))
-  (def out (List all? agrees (if (Gpu available?) (list (list 4 (lit adjacent)) (list 4 (lit spread)) (list 8 (lit adjacent)) (list 8 (lit spread)) ()) (list ()))))
+  (def out (List all? agrees (if (Gpu available?) (List append (Transformer %layouts) (list ())) (list ()))))
   (Transformer %layout ())
   (File unlink (rest tmp))
+  out)
+```
+---
+    #t
+
+### Metal is not given a layer thread of eight columns
+
+A pass on Metal that runs the kernel of eight columns can stop with a
+GPU hang error, so there the layouts are those of four, and asking for
+eight raises when work is made. Other devices take both.
+
+```x
+(import x/num/transformer)
+(import x/sys/darwin/metal)
+(include "tests/x/lib/transformer-fixture.x")
+(do
+  (def counts (List map first (Transformer %layouts)))
+  (def out
+    (if (same? (Gpu %backend) Metal)
+      (do
+        (def tmp (File temp "/tmp/x-transformer-fixture-"))
+        (File close (first tmp))
+        (transformer-fixture-of (rest tmp) 6)
+        (Transformer %layout (list 8 (lit spread)))
+        (let ((m (Transformer from-file (rest tmp) 2)))
+          (def refused (guard (e (eq? (Err label e) (lit value))) (do (m generate (list 1 5) 3) #f)))
+          (Transformer %layout ())
+          (m release)
+          (File unlink (rest tmp))
+          (if refused (equal? counts (list 4 4)) #f)))
+      (equal? counts (list 4 4 8 8))))
   out)
 ```
 ---
