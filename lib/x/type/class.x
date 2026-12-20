@@ -3,7 +3,7 @@
 ; wrapper class -- one name per concept)
 (import x/core/alist)
 ; Fetch the string prims from the catalogue (ns `str` is de-registered, R5).
-(import x/core/doors io-display-to-str str->sym str-append str-byte-len str-byte-ref type-by-atom type-make type-make-instance type-of type-push-call type? image-recache-hook! image-transient!)
+(import x/core/doors int+ obj-make obj-ref obj-same? obj-set! io-display-to-str str->sym str-append str-byte-len str-byte-ref type-by-atom type-make type-make-instance type-of type-push-call type? image-recache-hook! image-transient!)
 ; Fetch the type prims from the catalogue (ns `type` is de-registered, R5).
 (def %type-call-top (prim-ref (lit type) (lit call-top)))
 ; The engine's apply, kept under a fixed name.  The dispatcher applies what
@@ -34,7 +34,11 @@
 ; -- the `fields` key holds the instance fields as a (name . default-value) alist;
 ; IM the instance methods; SM the static methods; STATICS-BOX a one-cell mutable box
 ; holding the static field alist. An instance's slot 0 holds
-; (class . field-box); the field-box is a one-cell mutable (name . value) alist.
+; (class . SLOTS).  SLOTS is a FIELDS object: slot 0 its payload count, slot 1
+; an alist of the keys set-field! added to this one instance, and from slot 2
+; on the declared fields' values in constructor order -- the root ancestor's
+; fields first, so a field keeps its slot in every subclass and a method can
+; carry the number.
 ;
 ; Selectors are literal -- both dispatch handlers are OPERATIVES, so (obj name)
 ; needs no quote, while args evaluate in the caller's env.
@@ -42,9 +46,65 @@
 (note "Accessors (internal plumbing)")
 
 (def %obj-class  (fn (_ inst) (first (first inst))))   ; an instance's class value
-(def %obj-box    (fn (_ inst) (rest  (first inst))))   ; instance field box
-(def %obj-fields (fn (_ inst) (first (%obj-box inst))))
 (def %class-data (fn (_ c) (first c)))                 ; a class value's alist
+
+; The type of an instance's SLOTS.  Its payload is sized per instance, so the
+; collector reads the count from slot 0 (the -1 sentinel), as it does for a
+; vector.
+(def %slots-type (type-make "FIELDS" ()))
+((prim-ref (lit type) (lit set-units!)) (type-by-atom %slots-type) -1)
+
+; An instance's fields as a (name . value) alist: the keys added to this one
+; instance, newest first, then the declared fields in %all-fields order.  It
+; is built on each call from the slots -- a copy, not the store -- for the
+; walkers (write, iteration, a record's copy and equality).
+(def %obj-fields
+  (fn (_ inst)
+    (def slots (rest (first inst)))
+    (def hot (%class-hot (first (first inst))))
+    (def declared
+      (fn (loop fields at)
+        (if (null? fields) ()
+          (pair (pair (first (first fields)) (obj-ref slots (first at)))
+                (loop (rest fields) (rest at))))))
+    (%append2 (obj-ref slots 1)
+      (declared (first (rest (rest hot))) (first (rest (rest (rest (rest (rest hot))))))))))
+
+; A field's slot in an instance of a class with the constructor order NAMES,
+; or nil for a name the class does not declare.
+(def %slot-of
+  (fn (loop name names at)
+    (match
+      ((null? names) ())
+      ((eq? (first names) name) at)
+      (#t (loop name (rest names) (int+ at 1))))))
+
+; Read and write a field by a name known only at run time: its slot when the
+; class declares it, else the instance's own added keys.
+(def %field-get
+  (fn (_ inst name)
+    (def slots (rest (first inst)))
+    (def at (%slot-of name (first (rest (rest (rest (%class-hot (first (first inst))))))) 2))
+    (if (null? at)
+      (%assoc-get name (obj-ref slots 1))
+      (obj-ref slots at))))
+
+(def %field-put!
+  (fn (_ inst name v)
+    (def slots (rest (first inst)))
+    (def at (%slot-of name (first (rest (rest (rest (%class-hot (first (first inst))))))) 2))
+    (if (null? at)
+      (do
+        (def entry (%assq name (obj-ref slots 1)))
+        (if (null? entry)
+          (obj-set! slots 1 (pair (pair name v) (obj-ref slots 1)))
+          (%set-rest! entry v)))
+      (obj-set! slots at v))
+    v))
+
+; V stored in slot AT of SLOTS, answering V: what a method's (set-field! 'name
+; v) becomes once the name's slot is known.
+(def %slot-put! (fn (_ slots at v) (obj-set! slots at v) v))
 
 ; In-place write into a boxed alist: mutate the existing entry when the key
 ; is present (the common case -- every declared field exists from
@@ -66,30 +126,113 @@
 ; `self`), so a method can bypass a same-named override to reach a field's
 ; storage -- the "private data" pattern. Method-local only.
 ;   (field 'name) / (set-field! 'name v)
-; Head-of-body defs, so they bind in the method's own activation.  Each def
-; builds a closure on every call, so BODY is led only by the accessors it
-; names: a method that names neither pays for neither.  A body that defines
-; its own `field` still names it, so the injected def comes first and its
-; own def shadows it.  The accessors read the box as (rest (first self)), as
-; %obj-box does, without its call.  A body's inner forms can be engine-built
-; spine cells, which pair? answers #f for, so the walk tells a cell by its
-; type word as well (image/name.x walks environments the same way).
+;
+; A SITE is an access whose name is written out and declared: (field 'name)
+; or (set-field! 'name v), NAME in NAMES, the class's constructor order.  Its
+; slot is known here, so the site is replaced by the slot read or write
+; itself, with the doors spliced in as values: nothing is built per call and
+; no list is walked.  That holds for an accessor the body names ONLY at
+; sites.  Named any other way -- passed as a value, given a computed or an
+; undeclared name, bound by the body's own def or parameter, or inside a
+; quoted form -- the accessor is a closure again, a head-of-body def binding
+; in the method's own activation, and none of its sites is replaced: a body
+; that defines its own `field` shadows the injected def as before.  Each def
+; builds a closure on every call, so a body is led only by the ones it needs.
+; A body's inner forms can be engine-built spine cells, which pair? answers
+; #f for, so the walk tells a cell by its type word as well (image/name.x
+; walks environments the same way); a form the walk does not change is kept
+; as it is, cell for cell.
 (def %method-raw-head
-  (fn (_ body)
+  (fn (_ body names)
+    (def cell?
+      (fn (_ form)
+        (match
+          ((null? form) #f)
+          ((pair? form) #t)
+          (#t (eq? (%reflect-type-word form) %reflect-spair-tw)))))
     (def names?
       (fn (loop sym form)
         (match
           ((eq? form sym) #t)
-          ((null? form) #f)
-          ((if (pair? form) #t (eq? (%reflect-type-word form) %reflect-spair-tw))
-            (if (loop sym (first form)) #t (loop sym (rest form))))
+          ((cell? form) (if (loop sym (first form)) #t (loop sym (rest form))))
           (#t #f))))
+    (def quoted?
+      (fn (_ form) (if (eq? (first form) (lit lit)) #t (eq? (first form) (lit quote)))))
+    ; the slot of the declared field Q quotes, else nil
+    (def slot
+      (fn (_ q)
+        (match
+          ((not (cell? q)) ())
+          ((not (quoted? q)) ())
+          ((not (cell? (rest q))) ())
+          ((null? (rest (rest q))) (%slot-of (first (rest q)) names 2))
+          (#t ()))))
+    ; the slot FORM reads (SYM field) or writes (SYM set-field!), else nil
+    (def site
+      (fn (_ sym form)
+        (match
+          ((not (eq? (first form) sym)) ())
+          ((not (cell? (rest form))) ())
+          ((eq? sym (lit field))
+            (if (null? (rest (rest form))) (slot (first (rest form))) ()))
+          ((not (cell? (rest (rest form)))) ())
+          ((null? (rest (rest (rest form)))) (slot (first (rest form))))
+          (#t ()))))
+    ; SYM named in FORM anywhere but at the head of a site
+    (def loose?
+      (fn (_ sym form)
+        (match
+          ((eq? form sym) #t)
+          ((not (cell? form)) #f)
+          ((quoted? form) (names? sym form))
+          ((null? (site sym form)) (loose-in? sym form))
+          (#t (loose-in? sym (rest (rest form)))))))
+    (def loose-in?                        ; over a list's elements and its tail
+      (fn (loop sym forms)
+        (match
+          ((cell? forms) (if (loose? sym (first forms)) #t (loop sym (rest forms))))
+          (#t (eq? forms sym)))))
+    (def get-loose? (loose-in? (lit field) body))
+    (def put-loose? (loose-in? (lit set-field!) body))
+    ; FORM, and FORMS, with the sites replaced.  "Unchanged" is asked with
+    ; obj-same?: eq? answers #t for two lists it takes for alike.
+    (def placed
+      (fn (_ form)
+        (match
+          ((not (cell? form)) form)
+          ((quoted? form) form)
+          (#t
+            ((fn (_ get put)
+               (match
+                 ((not (null? get)) (list obj-ref (lit %field-slots) get))
+                 ((not (null? put))
+                   (list %slot-put! (lit %field-slots) put (placed (first (rest (rest form))))))
+                 (#t (placed-in form))))
+             (if get-loose? () (site (lit field) form))
+             (if put-loose? () (site (lit set-field!) form)))))))
+    (def placed-in
+      (fn (loop forms)
+        (match
+          ((cell? forms)
+            ((fn (_ head tail)
+               (if (if (obj-same? head (first forms)) (obj-same? tail (rest forms)) #f)
+                 forms
+                 (pair head tail)))
+             (placed (first forms)) (loop (rest forms))))
+          (#t forms))))
+    ; A site reads the slots through a name bound at the head of the body:
+    ; `self` is also what a body's own loops call themselves.
+    (def sited (placed-in body))
+    (def led
+      (if (obj-same? sited body)
+        body
+        (pair (lit (def %field-slots (rest (first self)))) sited)))
     (def tail
-      (if (names? (lit set-field!) body)
-        (pair (lit (def set-field! (fn (_ n v) (%box-put! (rest (first self)) n v)))) body)
-        body))
-    (if (names? (lit field) body)
-      (pair (lit (def field (fn (_ n) (%assoc-get n (first (rest (first self))))))) tail)
+      (if put-loose?
+        (pair (lit (def set-field! (fn (_ n v) (%field-put! self n v)))) led)
+        led))
+    (if get-loose?
+      (pair (lit (def field (fn (_ n) (%field-get self n)))) tail)
       tail)))
 
 (note "Flat dispatch tables (the hot path)")
@@ -175,8 +318,10 @@
 
 ; Build a class's hot record: flat, chain-merged dispatch tables plus the
 ; construction caches, layout
-;   (itab stab fields ctor-names init)
-; itab holds instance methods + instance-field markers; stab holds static
+;   (itab stab fields ctor-names init field-slots)
+; itab holds instance methods + instance-field markers, each marker
+; (%field-label . SLOT); field-slots is each row of fields' slot, in fields'
+; order, for the construction and the %obj-fields walks; stab holds static
 ; methods + static-field markers, both chain-merged. A static field marks as
 ; (%field-label OWNER . CELL): OWNER the class whose box holds it -- the class
 ; itself, or the nearest ancestor, matching what (help) has always displayed
@@ -209,6 +354,7 @@
               acc
               (pair (pair (first (first al)) (mk (first al))) acc))))))
     (def %not-new? (fn (_ row) (not (eq? (first row) (lit new)))))
+    (def names (%ctor-field-names class))
     ; Visibility wrap: a name listed in the defining level's vis alist
     ; ((name . private|protected) ...) gets its entry guarded as
     ; (%priv-label vis defining . inner); anything else passes bare.
@@ -233,7 +379,9 @@
           (loop (%assoc-get (lit parent) (%class-data c))
             (let ((visal (%ivis-of c)))
               (%fold-rows (%assoc-get (lit fields) (%class-data c))
-                (fn (_ row) (%vis-wrap c visal (first row) %field-label))
+                (fn (_ row)
+                  (%vis-wrap c visal (first row)
+                    (pair %field-label (%slot-of (first row) names 2))))
                 acc))))))
     (def %walk-statics                    ; ancestor static fields, nearest first
       (fn (loop c acc)
@@ -245,7 +393,7 @@
                 acc))))))
     (def %init-of                         ; the %init hook, () for none
       (fn (_ itab)
-        ((fn (_ m) (match ((eq? m %field-label) ()) (#t m)))
+        ((fn (_ m) (match ((type? m %class-pair-type) ()) (#t m)))   ; a field named %init
          (%entry-inner (%tab-find! itab itab (lit %init))))))
     (let ((fields (%all-fields class))
           (itab (%walk-ifields class (%walk-methods class (lit methods) %ivis-of ()))))
@@ -256,8 +404,9 @@
                   (fn (_ row) (%vis-wrap class visal (first row) (pair %field-label (pair class row))))
                   (%walk-methods class (lit s-methods) %svis-of ()))))
             fields
-            (%ctor-field-names class)
-            (%init-of itab)))))
+            names
+            (%init-of itab)
+            (%map1 (fn (_ row) (%slot-of (first row) names 2)) fields)))))
 
 ; Every class ever built, for table invalidation: a shadow-write (or, later
 ; in this arc, runtime method addition) clears every class's slot 1 with
@@ -352,12 +501,12 @@
               (str-append (if (eq? vis (lit private)) " is private to " " is protected to ")
                 (symbol->str (class-name defining))))))))
         (match
-          ((eq? inner %field-label)                                 ; instance field
+          ((if (pair? inner) (eq? (first inner) %field-label) #f)
             (match
-              ((null? args) (%assoc-get selector (%obj-fields target)))
-              (#t (%box-put! (%obj-box target) selector (eval (first args) e)))))
-          ((if (pair? inner) (eq? (first inner) %field-label) #f)   ; static field
-            (self target class inner selector args e))
+              ((type? (rest inner) %class-pair-type)                ; static field
+                (self target class inner selector args e))
+              ((null? args) (obj-ref (rest (first target)) (rest inner)))   ; instance field
+              (#t (%slot-put! (rest (first target)) (rest inner) (eval (first args) e)))))
           (#t (%apply inner (pair target (%map1 (fn (_ a) (eval a e)) args)))))))))
 
 ; Entry discrimination for the cold resolvers (method-of, method-ref, the
@@ -369,7 +518,6 @@
   (fn (_ entry)
     (match
       ((null? entry) ())
-      ((eq? entry %field-label) ())
       ((if (pair? entry) #t #f) ())
       (#t entry))))
 
@@ -660,7 +808,8 @@
         (eval? (%positional->store inits (first (rest (rest (rest hot)))) fields class))
         (#t inits)))
     (%check-init-keys store fields class)
-    (def inst (type-make-instance %object (list class (%init-fields fields store e eval?))))
+    (def inst (type-make-instance %object (pair class
+        (%init-fields fields (first (rest (rest (rest (rest (rest hot)))))) store e eval?))))
     ; %init protocol hook (the initialize slot): a class's %init method, if
     ; any, runs once the fields are built -- construction logic beyond plain
     ; field values. Resolved through the flat table when the hot record is
@@ -697,18 +846,18 @@
     (def itab (first (match ((eq? hot ()) (%class-hot cls)) (#t hot))))
     (def entry (%tab-find! itab itab selector))
     (match
-      ((eq? entry %field-label)
+      ((type? entry %class-pair-type)
         (match
-          ((null? args) (%assoc-get selector (%obj-fields self)))
-          (#t (%box-put! (%obj-box self) selector (eval (first args) e)))))
-      ((type? entry %class-pair-type)                      ; privacy wrapper
-        (%pair-entry self cls entry selector args e))
+          ((eq? (first entry) %priv-label)                 ; privacy wrapper
+            (%pair-entry self cls entry selector args e))
+          ((null? args) (obj-ref (rest (first self)) (rest entry)))   ; a field's slot
+          (#t (%slot-put! (rest (first self)) (rest entry) (eval (first args) e)))))
       ((eq? entry ())
         (match
-          ((%assoc-has? selector (%obj-fields self)) ; ad-hoc instance key
+          ((%assoc-has? selector (obj-ref (rest (first self)) 1)) ; ad-hoc instance key
             (match
-              ((null? args) (%assoc-get selector (%obj-fields self)))
-              (#t (%box-put! (%obj-box self) selector (eval (first args) e)))))
+              ((null? args) (%assoc-get selector (obj-ref (rest (first self)) 1)))
+              (#t (%field-put! self selector (eval (first args) e)))))
           (#t (%dispatch-miss self cls selector args e #f))))
       (#t (tail-eval (pair entry (pair self args)) e)))))
 
@@ -966,7 +1115,8 @@
           (let ((method (if (null? sc) ()
                           (let ((itab (first (%class-hot sc))))
                             (%tab-find! itab itab selector)))))
-            (if (if (null? method) #t (eq? method %field-label))
+            (if (if (null? method) #t
+                  (if (type? method %class-pair-type) (eq? (first method) %field-label) #f))
               (error "object: super has no parent method")
               (tail-eval (pair method (pair inst args)) e))))))))
   (note "Selector is literal: (super self method args...). Instance methods only.")
@@ -1323,12 +1473,13 @@
       (pair (lit fn)
         (pair (pair (lit recur) sig)                   ; (recur . user-params)
           (pair (list (lit def) (lit %this-class) (list (lit lit) tbox))
-            (if raw? (%method-raw-head body) body))))
+            (if raw? (%method-raw-head body (first raw?)) body))))
       e)))
 
-; Collect the (method ...) forms in `forms` into a methods alist. raw? injects the
-; raw accessors (instance methods); parent is the defining class's parent (for
-; super). class-name keys any per-method docs. Registers a doc entry for each
+; Collect the (method ...) forms in `forms` into a methods alist. raw? is #f
+; for static methods; for instance methods it is a one-cell list holding the
+; class's constructor order, and gives them the raw accessors
+; (%method-raw-head). class-name keys any per-method docs. Registers a doc entry for each
 ; documented method as a side effect.
 (def %collect-methods
   (fn (loop class-name forms raw? tbox e)
@@ -1675,10 +1826,15 @@
           (do
             (%check-dups! imems)
             (%check-dups! smems)
-            (let ((own-im (%collect-methods name body #t tbox e))
+            ; the constructor order this class will have, as %ctor-field-names
+            ; answers once it exists: its instance methods carry the slots
+            (def order
+              (list ((fn (_ up) (%append2 up (%names-minus (%assoc-keys imems) up)))
+                     (%ctor-field-names p))))
+            (let ((own-im (%collect-methods name body order tbox e))
                   (own-sm (%collect-methods name sblock #f tbox e))
                   (t-im (%fold (fn (_ acc t)
-                                 (%append2 acc (%collect-methods name (first (rest (rest (rest t)))) #t tbox
+                                 (%append2 acc (%collect-methods name (first (rest (rest (rest t)))) order tbox
                                                  (first (rest (rest (rest (rest (rest t)))))))))
                           () traits))
                   (t-sm (%fold (fn (_ acc t)
@@ -1782,7 +1938,8 @@
         (%append2 own
           (%reject-known (loop (%assoc-get (lit parent) (%class-data class))) own))))))
 
-; Build the instance field box: each field takes its init value if supplied --
+; Build the instance's slots, AT giving each row of FIELDS its slot: each field
+; takes its init value if supplied --
 ; from a flat plist `name val ...` OR an alist `((name . val) ...)` -- otherwise
 ; its declared default.  eval? selects how a supplied value is treated: #t (the
 ; (new ...) ops, whose values are code) evaluates it in caller env e; #f (new-from,
@@ -1792,19 +1949,24 @@
 ; quoted one ('(1 2)) is the one literal, exactly as quote means; null? on the
 ; box distinguishes a supplied 0/nil from a missing key.
 (def %init-fields
-  (fn (loop fields inits e eval?)
-    (match
-      ((null? fields) ())
-      (#t ((fn (_ name default cell)
-             (pair (pair name
-                     (match
-                       ((null? cell) (match ((null? default) ()) (#t (default))))
-                       (eval? (eval (first cell) e))
-                       (#t (first cell))))
-                   (loop (rest fields) inits e eval?)))
-           (first (first fields))
-           (rest (first fields))
-           (%opt-cell (first (first fields)) inits))))))
+  (fn (_ fields at inits e eval?)
+    (def n (%length fields))
+    (def slots (obj-make %slots-type (int+ n 2)))
+    (obj-set! slots 0 (int+ n 1))
+    (def fill
+      (fn (loop fields at)
+        (match
+          ((null? fields) slots)
+          (#t ((fn (_ default cell)
+                 (obj-set! slots (first at)
+                   (match
+                     ((null? cell) (match ((null? default) ()) (#t (default))))
+                     (eval? (eval (first cell) e))
+                     (#t (first cell))))
+                 (loop (rest fields) (rest at)))
+               (rest (first fields))
+               (%opt-cell (first (first fields)) inits))))))
+    (fill fields at)))
 
 (doc class-call-handler "Make the call handler that gives a type's values method dispatch: (value selector args...) calls the class's static method, subject-last, and any other call form is echoed as data."
   (param class CLASS "The class whose static methods answer the value's messages")
