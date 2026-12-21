@@ -422,7 +422,9 @@ clear it), so a later case in the same batch reads the real machine.
 ### files reads the /proc/PID links, the fds in order, a socket joined to /proc/net by inode, and each mapped file once
 
 The links' devices and inodes are this machine's: /dev/null's is read, the
-fixture's socket has none to stat.  A maps line spells its own MAJ:MIN,
+fixture's socket has none to stat.  The cwd and root links name paths
+that exist nowhere, so an editor or `find -L` that follows links stays in
+the fixture rather than walking `/`.  A maps line spells its own MAJ:MIN,
 packed as this platform's stat(2) packs a device.
 
 ```x
@@ -441,7 +443,7 @@ packed as this platform's stat(2) packs a device.
   r)
 ```
 ---
-    ((('cwd () 'file "/tmp" () () () ()) ('root () 'file "/" () () () ()) ('exe () 'file "/bin/sh" () () () ()) ('fd 0 'file "/dev/null" () () () ()) ('fd 1 'socket "socket:[12345]" 12345 'tcp 4 8080) ('fd 2 'pipe "pipe:[678]" 678 () () ()) ('fd 3 'file "/tmp/gone (deleted)" () () () ()) ('fd 4 'anon_inode "anon_inode:inotify" () () () ()) ('fd 10 'anon_inode "anon_inode:[eventfd]" () () () ()) ('map () 'file "/bin/busybox" () () () ()) ('map () 'file "/lib/ld-musl-x86_64.so.1" () () () ()) ('map () 'file "/dev/zero (deleted)" () () () ())) #t #t () ("/tmp" "/bin/busybox" "/lib/ld-musl-x86_64.so.1" "/dev/zero (deleted)") ())
+    ((('cwd () 'file "/x-host-fixture/cwd" () () () ()) ('root () 'file "/x-host-fixture/root" () () () ()) ('exe () 'file "/bin/sh" () () () ()) ('fd 0 'file "/dev/null" () () () ()) ('fd 1 'socket "socket:[12345]" 12345 'tcp 4 8080) ('fd 2 'pipe "pipe:[678]" 678 () () ()) ('fd 3 'file "/tmp/gone (deleted)" () () () ()) ('fd 4 'anon_inode "anon_inode:inotify" () () () ()) ('fd 10 'anon_inode "anon_inode:[eventfd]" () () () ()) ('map () 'file "/bin/busybox" () () () ()) ('map () 'file "/lib/ld-musl-x86_64.so.1" () () () ()) ('map () 'file "/dev/zero (deleted)" () () () ())) #t #t () ("/x-host-fixture/cwd" "/bin/busybox" "/lib/ld-musl-x86_64.so.1" "/dev/zero (deleted)") ())
 
 ### holders reads each process's links and descriptors: a descriptor, an executable, a whole file system, a path no process holds; a maps device prints as the kernel prints it
 
