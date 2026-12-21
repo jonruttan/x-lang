@@ -64,7 +64,7 @@
 (import x/type/class)
 (import x/type/vector)
 (import x/codec/entity entity-decode)
-(import x/codec/dom Dom dom-node)
+(import x/codec/dom Dom dom-node dom-kind dom-name dom-kids)
 
 (import x/protocol/str/str8 str-find-byte)
 (import x/core/doors char->int heap-collect int& int* int+ int- int< int= int| obj-make obj-ref obj-same? obj-set! str->sym str-byte-len str-byte-ref str-byte-sub)
@@ -458,6 +458,15 @@
     (def nd (%ht-node name flags attrs c3))
     (%ht-add! c3 nd)
     nd))
+; The form ND, the INDEXth of its page, given its (INDEX ACTION METHOD
+; ENCODING).
+(def %ht-form!
+  (fn (_ nd index)
+    (obj-set! nd 5
+      (list index (%ht-attr-or nd "action" "")
+            (match ((str=? (%ht-lower (%ht-attr-or nd "method" "")) "post") (lit post)) (#t (lit get)))
+            (match ((str=? (%ht-lower (%ht-attr-or nd "enctype" "")) "multipart/form-data") (lit multipart))
+                   (#t (lit urlencoded)))))))
 ; TEXT's elements under a root: a start tag closes what it cannot be in; a
 ; close tag closes to the nearest open element of its name, or nothing.
 ; Reading a tag leaves about a thousand objects behind and only a collect
@@ -480,13 +489,7 @@
     (def open! (fn (_ name flags attrs end)
       (def nd (%ht-opened cur name flags attrs))
       (match
-        ((eq? name (lit form))
-          (do (obj-set! nd 5
-                (list forms (%ht-attr-or nd "action" "")
-                      (match ((str=? (%ht-lower (%ht-attr-or nd "method" "")) "post") (lit post)) (#t (lit get)))
-                      (match ((str=? (%ht-lower (%ht-attr-or nd "enctype" "")) "multipart/form-data") (lit multipart))
-                             (#t (lit urlencoded)))))
-              (set! forms (int+ forms 1))))
+        ((eq? name (lit form)) (do (%ht-form! nd forms) (set! forms (int+ forms 1))))
         (#t ()))
       (set! cur (%ht-parent nd))
       (match
@@ -910,6 +913,35 @@
               (#t ((fn (_ d) (obj-set! nd 9 d) d)
                    (dom-node (lit element) ((fn (_ n) (match ((str? n) n) (#t (%ht-sym->str n)))) (%ht-name nd)) (obj-ref nd 2) kids)))))
      root)))
+; The other way: the Dom tree TREE as the parse's elements under a root,
+; each holding its node, so a tree changed after the parse is read into
+; blocks as the page was.  An element is named and put in its sets as a
+; start tag is, and the forms are numbered again in document order.
+(def %ht-undom
+  (fn (_ tree)
+    (def root (%ht-node "" 0 () ()))
+    (def forms 0)
+    (def made 0)
+    ((fn (self dom nd)
+       (%ht-each
+         (fn (_ k)
+           (match
+             ((eq? (dom-kind k) (lit text)) (%ht-add! nd (obj-ref k 3)))
+             ((eq? (dom-kind k) (lit element))
+               ((fn (_ e)
+                  (def x (match ((null? e) (%ht-node (dom-name k) 0 (obj-ref k 3) nd))
+                                (#t (%ht-node (obj-ref e 2) (obj-ref e 3) (obj-ref k 3) nd))))
+                  (obj-set! x 9 k)
+                  (%ht-add! nd x)
+                  (match ((eq? (%ht-name x) (lit form)) (do (%ht-form! x forms) (set! forms (int+ forms 1)))) (#t ()))
+                  (set! made (int+ made 1))
+                  (match ((int= (int& made 1023) 0) (heap-collect)) (#t ()))
+                  (self k x))
+                (%ht-lookup (dom-name k))))
+             (#t ())))
+         (dom-kids dom)))
+     tree root)
+    root))
 
 ; --- the title -------------------------------------------------------------
 ; The text of the first <title> in S, collapsed, or nil when there is none
@@ -938,7 +970,7 @@
   (doc "HTML: (Html parse text) -> the page as the blocks (Markdown parse) answers; (Html tree text) -> its element tree (x/codec/dom); (Html title text) -> its <title>."
     (example "(Html parse \"<h1>Hi <b>there</b></h1><p>a\\n  b</p>\")" "(('heading 1 (\"Hi \" ('strong (\"there\")))) ('paragraph (\"a b\")))")
     (example "(Html title \"<head><title> A &amp; B </title></head>\")" "\"A & B\"")
-    (see parse) (see tree) (see title))
+    (see parse) (see tree) (see blocks) (see title))
   (static
     (method parse (self (param text STRING "HTML text"))
       (doc "Parse HTML into a list of blocks as (Markdown parse) answers them: (heading LEVEL INLINES), (paragraph INLINES), (code-block INFO TEXT), (block-quote BLOCKS), (list ORDERED? START TIGHT? ITEMS) with each item a list of blocks, (thematic-break), (table HEADER? ALIGNS ROWS) with each row a list of cells and each cell its inlines, a caption a paragraph before it.  Inlines are strings and (emph INLINES), (strong INLINES), (code TEXT), (link HREF TITLE INLINES), (image SRC TITLE INLINES) for an img, INLINES its alt text, (hardbreak), and a form's fields, (field TYPE NAME VALUE ON OPTIONS FORM): TYPE text, search, password, email, url, number, hidden, file, textarea, checkbox, radio, select or submit, ON whether a box is checked, OPTIONS a select's (VALUE . LABEL) options or a button element's one, FORM the form's (INDEX ACTION METHOD ENCODING), ENCODING multipart or urlencoded, or nil.  Tolerant of unclosed p, li, td and th, attributes in either quote or none, and names in any case; head, script, style and comments are dropped, entities decoded, white space collapsed."
@@ -953,6 +985,12 @@
         (example "(Dom outline (Html tree \"<ul><li>a<li id=b>b</ul>\"))" "\"ul\\n  li\\n    \\\"a\\\"\\n  li id=\\\"b\\\"\\n    \\\"b\\\"\\n\"")
         (example "(Dom text (first (Dom by-tag \"script\" (Html tree \"<script>a &lt; b</script>\"))))" "\"a &lt; b\""))
       (%ht-reading text (fn (_ s) (%ht-dom (%ht-tree s)))))
+    (method blocks (self (param tree ANY "An element tree, as (Html tree) answers it"))
+      (doc "The blocks of an element tree, as (Html parse) answers them for the page the tree was read from: a tree changed after the parse (x/codec/dom's writes) read as a page written that way.  Each element is read as its start tag is, so a form is numbered by its place in the tree."
+        (returns LIST "The tree's blocks")
+        (example "(Html blocks (Html tree \"<h1>Hi</h1><p>a <b>b</b>\"))" "(('heading 1 (\"Hi\")) ('paragraph (\"a \" ('strong (\"b\")))))")
+        (example "(do (def t (Html tree \"<p id=x>old</p>\")) (Dom text! \"new\" (Dom by-id \"x\" t)) (Html blocks t))" "(('paragraph (\"new\")))"))
+      (%ht-flow (%ht-kids (%ht-undom tree))))
     (method title (self (param text STRING "HTML text"))
       (doc "The text of the page's <title>, its white space collapsed, or nil when it has none."
         (returns ANY "The title, or nil")
@@ -973,5 +1011,14 @@
         (obj-set! %ht-css 2 0)
         ((fn (_ blocks) (obj-set! %ht-css 1 ()) (pair tree blocks))
          (%ht-flow (%ht-kids root)))))))
+; The blocks of the element tree TREE, as html-styled reads a page's, in
+; the styles (STYLE-OF TREE) answers.
+(def html-styled-tree
+  (fn (_ tree style-of)
+    (def root (%ht-undom tree))
+    (obj-set! %ht-css 1 (style-of tree))
+    (obj-set! %ht-css 2 0)
+    ((fn (_ blocks) (obj-set! %ht-css 1 ()) blocks)
+     (%ht-flow (%ht-kids root)))))
 
-(provide x/codec/html Html html-styled)
+(provide x/codec/html Html html-styled html-styled-tree)
