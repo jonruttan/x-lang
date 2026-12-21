@@ -332,7 +332,13 @@
 ; class.x rose 82 to 84 for %class-pair-type and %class-sym-type: the send
 ; paths test types with the type? door, not pair? and symbol? (7 objects a
 ; call), and a static send fell from 88 objects to 54.
-(file "lib/x/type/class.x" 84)   ; +1 %apply: the dispatcher applies resolved methods and displaced C handler atoms through the engine's apply
+; class.x rose 84 to 88 for an instance's fields held in slots: %slots-type,
+; the slots' type; %slot-of, a field's slot from the constructor order;
+; %field-get and %field-put!, the access by a name known only at run time;
+; and %slot-put!, the write a method's (set-field! 'name v) becomes.
+; %obj-box went with the box.  The last three are named from inside method
+; bodies, which run in the caller's module, so they cannot be scoped.
+(file "lib/x/type/class.x" 88)   ; +1 %apply: the dispatcher applies resolved methods and displaced C handler atoms through the engine's apply
 (file "lib/x/type/unit-label-rows.x" 2)
 (file "tools/check/boot-order.x" 33)
 (file "tools/check/dialect-cover.x" 9)

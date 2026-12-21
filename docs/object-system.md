@@ -590,10 +590,14 @@ the raw argument forms, which evaluate once in the caller's environment. This is
 the dispatch hook described in the [Type System](type-system.md) guide — the
 object system is its richest example.
 
-An **instance** (`%object`) stores `(class . field-box)` in its first slot,
-where `field-box` is a one-cell mutable box holding the field alist; a field
-write mutates its entry **in place** (no copying, and field order stays
-construction order). A **class** (`%class`) is a callable value whose first
+An **instance** (`%object`) stores `(class . slots)` in its first slot.
+`slots` holds each declared field's value at a numbered slot, in constructor
+order: the root ancestor's fields first, then each subclass's additions, so
+a field keeps its slot in every subclass. A method's `(field 'name)` and
+`(set-field! 'name v)` with a declared name written out become the slot read
+and write when the class is defined; an accessor used any other way, and a
+send from outside, find the slot by name. A key `set-field!` adds beyond the
+declared fields lives in a list on that one instance. A **class** (`%class`) is a callable value whose first
 slot is the cold, authoritative descriptor alist — `name`, `fields`, `methods`,
 `parent`, `s-methods`, the visibility alists, and a `statics` box — the single
 source of truth that `(help)` and introspection read.
