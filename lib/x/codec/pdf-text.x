@@ -57,7 +57,9 @@
 ; the picture and not where it came from.  A picture whose bottom is on a
 ; line's baseline, beside its text, is in that line, where it stands among
 ; the line's runs; any other is a paragraph of one, set among the lines by
-; its top.
+; its top.  Raw HTML PdfWrite held, the /Html or /HtmlInline of marked
+; content that paints nothing, is an html-block or an html-inline where it
+; stands, as a picture is.
 ;
 ; A code is a character through the font's /ToUnicode map; with none, a
 ; simple font's /Encoding and its /Differences, or the encoding an embedded
@@ -375,7 +377,8 @@
 (def %S-PATH 13)
 (def %S-POINT 14)
 (def %S-RULES 15)
-; The images painted, each (LEFT TOP RIGHT BOTTOM ALT SRC TITLE); the
+; The images painted and the raw HTML held, each (LEFT TOP RIGHT BOTTOM
+; NODE), NODE the image, html-block or html-inline it is read as; the
 ; marked content open, each sequence's values of %pt-mark-keys, each nil
 ; when it has none, the innermost first; and the baselines of runs shown
 ; inside an /Info, each (Y . INFO).
@@ -629,9 +632,24 @@
 ; kept while it is open.
 (def %pt-mark!
   (fn (_ f s res props)
-    ((fn (_ d) (%pt-put! s %S-MARKS (pair (List map (fn (_ k) (%pt-entry-text f d k)) %pt-mark-keys) (%pt-get s %S-MARKS))))
+    ((fn (_ d)
+       (%pt-put! s %S-MARKS (pair (List map (fn (_ k) (%pt-entry-text f d k)) %pt-mark-keys) (%pt-get s %S-MARKS)))
+       (%pt-raw! f s d "Html" (lit html-block))
+       (%pt-raw! f s d "HtmlInline" (lit html-inline)))
      (match ((%pt-tagged? props (lit name)) (Pdf lookup f (Pdf lookup f res "Properties") (%pt-name props)))
             (#t props)))))
+; Raw HTML held at KEY in the properties D, Html for a block's and
+; HtmlInline for an inline's (keys of PdfWrite's): a node of the kind
+; KIND, as an image is, of no size at the CTM's origin, its text as it
+; was.
+(def %pt-raw!
+  (fn (_ f s d key kind)
+    ((fn (_ t)
+       (when (%pt-tagged? t (lit string))
+         ((fn (_ at)
+            (%pt-put! s %S-IMAGES (pair (list (first at) (%pt-nth at 1) (first at) (%pt-nth at 1) (list kind (%pt-text t))) (%pt-get s %S-IMAGES))))
+          (%pt-point (%pt-get s %S-CTM) 0 0))))
+     (Pdf lookup f d key))))
 ; The innermost of the open marked content's values of the Nth of
 ; %pt-mark-keys, or nil.
 (def %pt-marked
@@ -653,7 +671,8 @@
     (%pt-put! s %S-IMAGES
       (pair (list (%pt-min (first a) (first b)) (%pt-max (%pt-nth a 1) (%pt-nth b 1))
                   (%pt-max (first a) (first b)) (%pt-min (%pt-nth a 1) (%pt-nth b 1))
-                  (%pt-marked s 0) (%pt-marked s 2) (%pt-marked s 3))
+                  (list (lit image) (match ((null? (%pt-marked s 2)) "") (#t (%pt-marked s 2))) (%pt-marked s 3)
+                        (match ((null? (%pt-marked s 0)) ()) (#t (list (%pt-marked s 0))))))
             (%pt-get s %S-IMAGES)))))
 ; A page's runs, in the order shown.
 (def %pt-runs (fn (_ f page) (List reverse (%pt-get (%pt-read f page) %S-RUNS))))
@@ -666,7 +685,7 @@
 (def %pt-object "\xef\xbf\xbc")
 ; Whether the run R is on the line whose baseline is Y at SIZE.
 (def %pt-on? (fn (_ r y size) (int< (int* (%pt-abs (int- (%pt-nth r 1) y)) 100) (int* size 35))))
-; The first of RUNS the picture IM, (LEFT TOP RIGHT BOTTOM ALT SRC TITLE),
+; The first of RUNS the picture IM, (LEFT TOP RIGHT BOTTOM NODE),
 ; is in the line of, or nil.
 (def %pt-beside
   (fn (_ im runs)
@@ -684,7 +703,7 @@
     (def on? (fn (_ r) (%pt-on? r (%pt-nth p 1) (%pt-nth p 2))))
     ((fn (self l last? acc)
        (match ((null? l) (List reverse (pair p acc)))
-              ((match ((on? (first l)) (int< (first p) (first (first l)))) (#t #f)) (List append (List reverse (pair p acc)) l))
+              ((match ((on? (first l)) (not (int< (first (first l)) (first p)))) (#t #f)) (List append (List reverse (pair p acc)) l))
               ((match (last? (not (on? (first l)))) (#t #f)) (List append (List reverse (pair p acc)) l))
               (#t (self (rest l) (on? (first l)) (pair (first l) acc)))))
      runs #f ())))
@@ -702,9 +721,7 @@
                                       (%pt-put-in runs (list (first im) (%pt-nth r 1) (%pt-nth r 2) (int- (%pt-nth im 2) (first im))
                                                              (Str8 append %pt-object (Str8 str (int+ base (List length pictures))) %pt-object) 0))
                                       standing
-                                      (pair (list (lit image) (match ((null? (%pt-nth im 5)) "") (#t (%pt-nth im 5))) (%pt-nth im 6)
-                                                  (match ((null? (%pt-nth im 4)) ()) (#t (list (%pt-nth im 4)))))
-                                            pictures)))))
+                                      (pair (%pt-nth im 4) pictures)))))
                    (first l) (%pt-beside (first l) runs)))))
      (List reverse images) runs () ())))
 ; The number written in the bytes of T, below N, or nil.
@@ -943,13 +960,13 @@
                                                 (#t #t)))
                                runs))))))
 ; A page's IMAGES as lines that stand for them, (X KEY 0 RIGHT pt-block
-; (pt-picture TOP BOTTOM ALT SRC TITLE)): KEY a body line BODY below the top, where
+; (pt-picture TOP BOTTOM NODE)): KEY a body line BODY below the top, where
 ; a line of text set at its top would have its baseline -- below a marker
 ; beside it, and as far below the text before it as a line of text is.
 (def %pt-picture-lines
   (fn (_ images body)
     (List map (fn (_ im) (list (first im) (int- (%pt-nth im 1) body) 0 (%pt-nth im 2) (lit pt-block)
-                               (list (lit pt-picture) (%pt-nth im 1) (%pt-nth im 3) (%pt-nth im 4) (%pt-nth im 5) (%pt-nth im 6))))
+                               (list (lit pt-picture) (%pt-nth im 1) (%pt-nth im 3) (%pt-nth im 4))))
               images)))
 ; The /Info a text LINE was shown inside: that of a run in INFOS, each
 ; (Y . INFO), within a third of its size of its baseline; nil for none or
@@ -1650,18 +1667,15 @@
                 (%pt-nest l (List fold %pt-min (%pt-min base (%pt-at-left (first l))) (%pt-at-bars (first l))) tol ()))))))
 
 ; The entry of a picture's standing LINE, (X KEY 0 RIGHT pt-block
-; (pt-picture TOP BOTTOM ALT SRC TITLE)): a paragraph of an image, its
-; destination the /Src it was painted under or "", its title the /Title or
-; nil, its alternative text the /Alt, from where it stands to its bottom
-; at the body's size BODY, so a picture in a list is followed as a
-; paragraph is.
+; (pt-picture TOP BOTTOM NODE)): NODE when it is an html-block, else a
+; paragraph of it, from where it stands to its bottom at the body's size
+; BODY, so a picture in a list is followed as a paragraph is.
 (def %pt-picture-at
   (fn (_ line body)
     (def b (%pt-nth line 5))
     (%pt-at (first line) (first line) (%pt-nth line 1) (%pt-nth b 2) body (%pt-nth line 6)
-            (list (lit paragraph)
-                  (list (list (lit image) (match ((null? (%pt-nth b 4)) "") (#t (%pt-nth b 4))) (%pt-nth b 5)
-                              (match ((null? (%pt-nth b 3)) ()) (#t (list (%pt-nth b 3))))))))))
+            (match ((%pt-tagged? (%pt-nth b 3) (lit html-block)) (%pt-nth b 3))
+                   (#t (list (lit paragraph) (list (%pt-nth b 3))))))))
 ; The entries of the lines GROUP, BODY the body's size, LEVEL a heading
 ; line's level, CODE? whether a group is code, DESTS the destinations of
 ; links, RIGHT the right edge a paragraph's hard breaks are read against or
@@ -1815,7 +1829,7 @@
          (Pdf pages f))))
     (method parse (self (param s STRING "Bytes holding a PDF file")
                         . (param length INTEGER "How many bytes; default s's length to its first NUL"))
-      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), or a (hardbreak) where the next line's first word would have fitted and the document sets its paragraphs apart, a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST TITLE INLINES), TITLE its /Contents or nil. A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Lines all in a fixed-width font are (code-block INFO TEXT), each line indented by where it starts, INFO the /Info of the marked content they are shown in or \"\". The blocks right of an item's marker are the item's, a list inside it among them, and the blocks beside a plumb rule are a (block-quote BLOCKS). An image painted is (image SRC TITLE ALT), ALT the /Alt of the marked content around it, SRC its /Src or \"\" and TITLE its /Title or nil: an inline where its bottom is on a line's baseline beside its text, else a paragraph of one. Raises a label 'value for a file (Pdf open) refuses."
+      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), or a (hardbreak) where the next line's first word would have fitted and the document sets its paragraphs apart, a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST TITLE INLINES), TITLE its /Contents or nil. A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Lines all in a fixed-width font are (code-block INFO TEXT), each line indented by where it starts, INFO the /Info of the marked content they are shown in or \"\". The blocks right of an item's marker are the item's, a list inside it among them, and the blocks beside a plumb rule are a (block-quote BLOCKS). An image painted is (image SRC TITLE ALT), ALT the /Alt of the marked content around it, SRC its /Src or \"\" and TITLE its /Title or nil: an inline where its bottom is on a line's baseline beside its text, else a paragraph of one. Raw HTML held in an /Html or /HtmlInline is an html-block or an html-inline where it stands. Raises a label 'value for a file (Pdf open) refuses."
         (returns LIST "A document's blocks")
         (sample "(PdfText parse bytes size)" "(('heading 1 (\"1 Hello\")) ('paragraph (\"This is a small paragraph\" ('softbreak) \"of text.\")))"))
       (PdfText blocks (Pdf open s (match ((null? length) (str-byte-len s)) (#t (first length))))))
