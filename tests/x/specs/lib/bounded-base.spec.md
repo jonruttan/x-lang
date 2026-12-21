@@ -1,4 +1,5 @@
 # @no-seam-collect
+# @requires native/jit
 <!-- A bounded base is a child base; core/sandbox.spec.md says why a file
      that makes one runs without seam collects. -->
 # BoundedBase: a base for code that is not trusted
@@ -304,6 +305,49 @@ refused.
 ```
 ---
     (42 0 "first: takes a pair")
+
+## calling a value
+
+Every value can be called, and the call runs a method of its class, or
+the engine's own handler for its type.  In a bounded base only a function
+can be called.
+
+### a value a script writes, makes or is given raises when called
+
+```x
+(do (%bbs bind (lit word) "abc")
+    (%bbs-all? "bounded base: only a function can be called"
+      (lit (("abc" length) ("abc" 0) (5) ((pair 1 2) 0) ((symbol->str (lit a)) 100000000) (word (lit length))))))
+```
+---
+    #t
+
+### a script's guard catches it
+
+```x
+(%bbs eval (lit (guard (e e) ("abc" length))))
+```
+---
+    "bounded base: only a function can be called"
+
+### a function a script hands a word of the caller's is still the script's
+
+```x
+(do (%bbs bind (lit with-zz) (fn (_ f) (f "zz")))
+    (%bbs-said (lit ((with-zz (fn (_ s) s)) (with-zz (fn (_ s) (s (lit length))))))))
+```
+---
+    ("zz" "bounded base: only a function can be called")
+
+### a word of the caller's calls methods, and makes values of the caller's types
+
+```x
+(do (%bbs bind (lit bang) (fn (_ s) (Str8 append s "!")))
+    (%bbs bind (lit zeros) (fn (_ n) (Vector make n 0)))
+    (%bbs-said (lit ((bang "ab") (zeros 2)))))
+```
+---
+    ("ab!" #(0 0))
 
 ## apart from the caller and from each other
 

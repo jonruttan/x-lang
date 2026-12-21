@@ -284,7 +284,19 @@ its name:
 ```
 
 A script reaches the caller only through what `(bb bind NAME VALUE)`
-gives it. `(bb steps! N)` allows N calls of the functions a script
+gives it. A value it is given or makes is not a function there, so the
+call that runs a class's method elsewhere raises; a function bound in
+makes its own method calls as the caller's code does:
+
+```x-repl
+> (guard (e e) (bb eval '("abc" length)))
+"bounded base: only a function can be called"
+```
+
+The routine that refuses those calls is compiled for the assembler lane,
+so a bounded base needs an engine with one (`native/jit`).
+
+`(bb steps! N)` allows N calls of the functions a script
 makes, which is the only way a script repeats:
 
 ```x-repl
