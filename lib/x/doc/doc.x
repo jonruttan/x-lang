@@ -410,7 +410,7 @@
         (%doc-for-each (fn (_ n) (display ", " n)) (rest known))
         (newline)))
     (%doc-for-each
-      (fn (_ n) (display "  " %c-dim n %c-reset "\n"))
+      (fn (_ n) (display "  " %c-dim (Doc indent n "  ") %c-reset "\n"))
       notes)))
 
 ; A rest parameter is shown as the source writes it, after a dot.
@@ -423,7 +423,7 @@
         (if (not (null? (first (rest (first ps)))))
           (do (display " : " %c-type (first (rest (first ps))) %c-reset)))
         (if (not (str=? (first (rest (rest (first ps)))) ""))
-          (do (display " -- " (first (rest (rest (first ps)))))))
+          (do (display " -- " (Doc indent (first (rest (rest (first ps)))) "      "))))
         (newline)
         (self (rest ps))))))
 
@@ -432,7 +432,7 @@
     (if (not (null? ret))
       (do (display "  => " %c-type (first ret) %c-reset)
           (if (not (str=? (first (rest ret)) ""))
-            (do (display " -- " (first (rest ret)))))
+            (do (display " -- " (Doc indent (first (rest ret)) "      "))))
           (newline)))))
 
 (def %display-examples
@@ -464,12 +464,13 @@
 ; Print one "<name> -- <desc>" listing line (description omitted when empty),
 ; then a newline.  The single formatter every name+desc listing routes through
 ; -- module exports, apropos hits, class fields, the overview -- so colour and
-; layout cannot drift apart between them.
+; layout cannot drift apart between them.  A listing line shows the summary,
+; the description's first paragraph; (help name) shows the whole text.
 (def %display-entry-line
   (fn (_ indent name desc)
     (%display-name indent name)
     (if (not (str=? desc ""))
-      (do (display " -- " desc)))
+      (do (display " -- " (Doc summary desc))))
     (newline)))
 
 ; --- Display ---
@@ -496,7 +497,7 @@
 ; done, as their calls on the class system do.
 (def %display-doc
   (fn (_ entry)
-    (display %c-name (entry name) %c-reset ": " (entry desc) "\n")
+    (display %c-name (entry name) %c-reset ": " (Doc indent (entry desc) "  ") "\n")
     (def %mod (%module-for-sym (entry name)))
     (if (not (null? %mod))
       (do (display "  module: " %c-module %mod %c-reset "\n")))
@@ -863,7 +864,7 @@
             (display " (known as " (first %known))
             (%doc-for-each (fn (_ k) (display ", " k)) (rest %known))
             (display ")")
-            (if (not (str=? %desc "")) (display " -- " %desc))
+            (if (not (str=? %desc "")) (display " -- " (Doc summary %desc)))
             (newline)))
         (self (rest names) pat)))))
 
@@ -917,7 +918,7 @@
                     (def %md (Doc entry %name))
                     (if (not (null? %md))
                       (if (not (str=? (%md desc) ""))
-                        (do (display " -- " (%md desc))))))
+                        (do (display " -- " (Doc summary (%md desc)))))))
                   (display "  [available]"))
                 (newline)))
             (self (rest names))))))

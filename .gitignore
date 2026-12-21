@@ -58,6 +58,8 @@ dkms.conf
 
 # Editor files
 *.sublime-*
+# ...but the Sublime Text syntax editors/ ships is source.
+!editors/sublime/x.sublime-syntax
 *~
 
 # Coverage reports
