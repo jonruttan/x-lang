@@ -1280,8 +1280,7 @@ every template is emptied before a state image is written.
 
 The library (tests/x/fixtures/fncompile/image.x) compiles closures whose
 calls return, tail-call and raise with a Ptr as an argument, and str=?, and
-runs each.  The writer runs in a child, with an asm cache of its own, and
-the child prints its answer as one line.
+runs each.  The writer runs in a child, and the child prints its answer as one line.
 
 ```x
 (do
@@ -1291,7 +1290,7 @@ the child prints its answer as one line.
     (Sys exec "/bin/sh"
       (list "-c"
         (Str append
-          "d=$(mktemp -d) && X_ASM_CACHE_DIR=$d/cache sh tools/dev/image-build.sh"
+          "d=$(mktemp -d) && sh tools/dev/image-build.sh"
           " tests/x/fixtures/fncompile/image.x $d/out > /dev/null 2>&1;"
           " l=$d/out/image.x.log; echo $(grep '^((' $l) $(grep -o 'unnameable: [0-9]*' $l)"
           " $(test -s $d/out/image.x.ximg && echo written); rm -rf \"$d\""))))
@@ -1317,11 +1316,11 @@ and uses each of them.
     (Sys exec "/bin/sh"
       (list "-c"
         (Str append
-          "d=$(mktemp -d) && X_ASM_CACHE_DIR=$d/cache sh tools/dev/image-build.sh"
+          "d=$(mktemp -d) && sh tools/dev/image-build.sh"
           " tests/x/fixtures/fncompile/root-hot.x $d/out > /dev/null 2>&1;"
           " { printf '(def %%IMG-PATH \"%s\")\\n' $d/out/root-hot.x.ximg; cat tools/dev/image-read.x;"
           " echo '(def o (new FchK x 5)) (write (list (List map (fn (_ e) (list (e name) (e state))) %fch-entries) (o pub) (o a4) (o pub) (str=? \"ab\" \"ab\") (str=? \"ab\" \"a\") (List reverse (list 1 2 3)) (List fold + 0 (list 1 2 3)) (Fn label str=?) (Fn label %tab-find!)))'; }"
-          " | X_ASM_CACHE_DIR=$d/cache sh x.sh -q -l img 2>&1 | tail -1; rm -rf \"$d\""))))
+          " | sh x.sh -q -l img 2>&1 | tail -1; rm -rf \"$d\""))))
   (Sys wait %fch-child)
   ())
 ```
