@@ -127,11 +127,11 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.tested != 'true' }}
     runs-on: ${{ matrix.os }}
-    # The macOS job grew from 8 to 19 minutes across eight runs of main and
-    # PR #665's first attempt was cancelled at 20 with every suite green,
-    # fifteen seconds into doc-examples: the cap sits inside the job's normal
-    # spread now, so a slow runner reads as a failure.
-    timeout-minutes: 30
+    # 45, as specs-arm has: on 2026-12-20 the ubuntu legs that passed took
+    # 21:26 to 29:59, and a cap of 30 cancelled both legs of main at
+    # 173a861a and both of #1639, mid-suite.  A cap inside the job's normal
+    # spread makes a slow runner read as a failure.
+    timeout-minutes: 45
     # The arm64 Linux leg reports and does not gate: a failure there leaves
     # the run's verdict, which the release gate reads, to the other two.
     # The engine pin declares no linux arm64 artifact, so that leg's
@@ -265,7 +265,7 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.tested != 'true' }}
     runs-on: ${{ matrix.os }}
-    # 30, as specs has: on 2026-12-14 the macOS leg took 15:45, 18:34 and
+    # 30: on 2026-12-14 the macOS leg took 15:45, 18:34 and
     # 19:51 of a cap of 20, the ubuntu leg of #1609 was cancelled at 20, and
     # the macOS leg now runs the examples as well (1:02 to 1:32 as their own
     # job that day).
