@@ -39,6 +39,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The @weight at which the Linux specs legs divide the x-lang suite between
+# two runners (the specs job says why).  One number, read by both halves.
+env:
+  SPEC_SPLIT_WEIGHT: '15'
+
 jobs:
   # The tree a PR run tests: the merge of the PR into main as it stood.
   tree:
@@ -123,7 +128,7 @@ jobs:
               && make conformance && make doctest"'
 
   specs:
-    name: specs (${{ matrix.os }})
+    name: specs (${{ matrix.os }}${{ matrix.part != 'all' && format(', {0}', matrix.part) || '' }})
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.tested != 'true' }}
     runs-on: ${{ matrix.os }}
@@ -137,10 +142,32 @@ jobs:
     # The engine pin declares no linux arm64 artifact, so that leg's
     # `make engine` clones the pinned release and builds it.
     continue-on-error: ${{ matrix.os == 'ubuntu-24.04-arm' }}
+    # THE LINUX LEGS ARE THREE RUNNERS EACH.  As one job a Linux leg took 21
+    # to 30 minutes of its 30 and was cancelled at the cap on slower runners.
+    # Its x-lang suite runs one heavy spec at a time (SPEC_HEAVY_JOBS below),
+    # so that step lasted about as long as the heavy specs' times added up,
+    # and the doctests and doc examples then ran after it on the same runner.
+    # The parts:
+    #   lighter   the specs whose @weight is under SPEC_SPLIT_WEIGHT, the
+    #             stress lane, and the C, conformance and tool suites
+    #   heavier   the specs at or over SPEC_SPLIT_WEIGHT: the compiled
+    #             engines and the public-key arithmetic
+    #   examples  the doctests, spec.md's examples and the doc examples
+    # The runner selects by the weight each file declares, so the two suite
+    # halves cover every file between them whatever the number is.  macOS
+    # stays one job: it finishes in about 21 minutes, and a hosted macOS
+    # runner is the scarce thing.
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - { os: macos-15, part: all }
+          - { os: ubuntu-24.04, part: lighter }
+          - { os: ubuntu-24.04, part: heavier }
+          - { os: ubuntu-24.04, part: examples }
+          - { os: ubuntu-24.04-arm, part: lighter }
+          - { os: ubuntu-24.04-arm, part: heavier }
+          - { os: ubuntu-24.04-arm, part: examples }
     steps:
       - uses: actions/checkout@v7
       # x-lang is the language; the engine is a separate project, acquired
@@ -153,9 +180,10 @@ jobs:
       # gates job runs it on macOS and x86-64 Linux; this leg has no gates
       # job, and arm64 Linux is where x-os met x-lang#1583's crash.
       - name: Installed image (arm64)
-        if: matrix.os == 'ubuntu-24.04-arm'
+        if: matrix.os == 'ubuntu-24.04-arm' && matrix.part == 'lighter'
         run: make check-image-smoke
       - name: C specs
+        if: matrix.part == 'all' || matrix.part == 'lighter'
         run: make test-c
       # x/sys/sdl's spec loads the host's libSDL3; Linux builds it from the
       # tag in the script, cached on the script and the runner.
@@ -190,16 +218,25 @@ jobs:
       # rewrite, never a stale library.  After the engine step on purpose:
       # the contract files under engine/ are part of the hash.  The
       # architecture is in the key because an image is one machine's heap:
-      # the two Linux legs share an OS name and nothing else.
+      # the two Linux legs share an OS name and nothing else.  The examples
+      # part takes no part in it: it writes one image where the suite writes
+      # them all, and saving that one under this key would leave the others
+      # absent for every later run that restored it.
       - name: State images
+        if: matrix.part != 'examples'
         uses: actions/cache@v6
         with:
           path: .images
           key: images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/engine/engine.pin.xon', 'lib/**/*.x', 'tests/x/lib/*.x', 'engine/tools/contract/*.x', 'tools/dev/image-build.sh', 'tools/dev/image-write.x', 'tools/dev/image-read.x', 'lib/img.x') }}
       - name: x-lang specs
+        if: matrix.part != 'examples'
         run: make test-x
         env:
           PARALLEL: "1"
+          # The half of the suite this part runs; both empty on macOS, which
+          # runs all of it.
+          SPEC_WEIGHT_MIN: ${{ matrix.part == 'heavier' && env.SPEC_SPLIT_WEIGHT || '' }}
+          SPEC_WEIGHT_BELOW: ${{ matrix.part == 'lighter' && env.SPEC_SPLIT_WEIGHT || '' }}
           # ONE heavy spec in flight, not two (2026-08-20, measured with a
           # temporary in-step memory sampler). At the heaviest window the
           # 16GB ubuntu runner held TWO ~5-9GB x-bin heaps at
@@ -215,8 +252,9 @@ jobs:
           # The applicative stress lane (#300): serial tail, ~4.7GB peak
           # per file -- inside the heavy-spec envelope on these runners.
           # NEVER set STRESS on the asan job: the sanitizer multiplies
-          # those peaks 2-4x past any runner (the #366 OOM shape).
-          STRESS: "1"
+          # those peaks 2-4x past any runner (the #366 OOM shape).  The lane
+          # is outside the weight selection, so one part runs it.
+          STRESS: ${{ matrix.part != 'heavier' && '1' || '' }}
       # The conformance suite was reachable only through `make test`, which no
       # job here runs -- the #330 lesson again, in a new coat: its posix half
       # had NEVER executed on Linux until the v0.5.0 release run, where the
@@ -226,10 +264,12 @@ jobs:
       # A suite that exists to prove an engine on every platform has to RUN on
       # every platform this file covers.
       - name: Conformance
+        if: matrix.part == 'all' || matrix.part == 'lighter'
         run: make conformance
       # Doctest ratchet (#16): every (example ...) in the doc registry is an
       # executable contract; a stale example is a red build, not quiet rot.
       - name: Doctests
+        if: matrix.part == 'all' || matrix.part == 'examples'
         run: make doctest
         # One spec file per module, each its own process, so they run side by
         # side as the x-lang specs do; the arm/v7 leg already runs them so.
@@ -241,6 +281,7 @@ jobs:
       # absent here until #330 -- so a drifting example surfaced at RELEASE
       # time instead of on the PR that drifted it.
       - name: Spec examples
+        if: matrix.part == 'all' || matrix.part == 'examples'
         run: make spec-examples
       # The same extraction pointed at the other docs that write examples in
       # the `EXPR -> EXPECTED` form.  Both are GATED since #452/#453 fixed
@@ -251,6 +292,7 @@ jobs:
       # reachable only through `make test` is invisible here, because this
       # workflow enumerates targets.
       - name: Doc examples
+        if: matrix.part == 'all' || matrix.part == 'examples'
         run: make doc-examples
       # Tool-suite specs (promoted with the #180 repair; joined only once
       # fully green).  Builds the coverage binary for the cov half; since
@@ -258,6 +300,7 @@ jobs:
       # longer disturbs the plain build's objects and its position in the
       # job is a free choice.
       - name: Tool specs
+        if: matrix.part == 'all' || matrix.part == 'lighter'
         run: make test-tools
 
   gates:

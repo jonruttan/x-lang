@@ -20,16 +20,27 @@ jobs:
   # on 64-bit and segfaults on 32-bit/Pi. See test-asan in the Makefile for
   # the pinned ASAN_OPTIONS rationale.
   asan:
-    name: make ${{ matrix.target }}
+    name: make ${{ matrix.target }}${{ matrix.band && format(' ({0})', matrix.band) || '' }}
     # Main only: the sanitizer multiplies the whole suite 5-10x.
     runs-on: ubuntu-24.04
-    # Two runners: the crypto and compiled codec specs (ASAN_CRYPTO_SPECS in
+    # Four runners.  The crypto and compiled codec specs (ASAN_CRYPTO_SPECS in
     # the Makefile) were 36 of the suite's 78 minutes under the sanitizer on
-    # one runner, which runs one heavy spec at a time to stay inside 16 GB.
+    # one runner, which runs one heavy spec at a time to stay inside 16 GB,
+    # and have had a runner of their own since.  The rest then took 58 of this
+    # job's 60 minutes and was cancelled at the cap on slower runners, so it
+    # is divided again, by the @weight each spec file declares
+    # (SPEC_WEIGHT_MIN and SPEC_WEIGHT_BELOW in tests/spec-runner.sh): the
+    # bands meet at the same numbers, so every file is in exactly one.  The
+    # engine's own sanitizer run is part of `make test-asan` and rides each
+    # band; it is under a minute.
     strategy:
       fail-fast: false
       matrix:
-        target: [test-asan, test-asan-crypto]
+        include:
+          - { target: test-asan, band: 'weight under 4', below: '4' }
+          - { target: test-asan, band: 'weight 4 to 14', min: '4', below: '15' }
+          - { target: test-asan, band: 'weight 15 and up', min: '15' }
+          - { target: test-asan-crypto }
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -67,3 +78,5 @@ jobs:
         run: make ${{ matrix.target }}
         env:
           PARALLEL: "1"
+          SPEC_WEIGHT_MIN: ${{ matrix.min }}
+          SPEC_WEIGHT_BELOW: ${{ matrix.below }}

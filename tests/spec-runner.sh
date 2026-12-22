@@ -595,6 +595,18 @@ for _spec in "$@"; do
   # two runners from one list.
   if [ -n "$SPECS" ]; then _matches "$_spec" "$SPECS" || continue; fi
   if [ -n "$SPECS_SKIP" ]; then _matches "$_spec" "$SPECS_SKIP" && continue; fi
+  # SPEC_WEIGHT_MIN keeps the files whose @weight is at least that number and
+  # SPEC_WEIGHT_BELOW the files whose @weight is under it, so one number given
+  # to two runs divides the suite between them with no file in both or in
+  # neither, and both together name a band.  This is how CI spreads one suite
+  # over several runners without a list of names to keep.  An undeclared
+  # weight reads as SPEC_HEAVY_MIN, as it does for admission.  Empty is unset.
+  if [ -n "$SPEC_WEIGHT_MIN$SPEC_WEIGHT_BELOW" ]; then
+    _fw=$(_classify "$_spec"); _fw=${_fw#*|}
+    case "$_fw" in ''|*[!0-9]*) _fw=$SPEC_HEAVY_MIN ;; esac
+    if [ -n "$SPEC_WEIGHT_MIN" ]; then [ "$_fw" -ge "$SPEC_WEIGHT_MIN" ] || continue; fi
+    if [ -n "$SPEC_WEIGHT_BELOW" ]; then [ "$_fw" -lt "$SPEC_WEIGHT_BELOW" ] || continue; fi
+  fi
   if [ "$_args_mode" = 1 ]; then
     # NAMED FILES ARE CLASSIFIED TOO.  This passed a hard 0, so a file given on
     # the command line was admitted as light whatever it declared -- and the
