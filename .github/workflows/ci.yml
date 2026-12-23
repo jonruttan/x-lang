@@ -176,6 +176,35 @@ jobs:
         run: make engine
       - name: Build
         run: make
+      # THE COMPILE-ASM BYTE CACHE, kept from one run to the next.  Its entries
+      # (lib/x/tool/asm-cache.x) live in /tmp and a fresh runner has none, so
+      # every compiled function in the suite was compiled again on every
+      # run, and a spec file that builds compiled engines paid for them
+      # inside its own limit whenever it ran before the file that declares
+      # their cost.  An entry is matched by the whole text it was compiled
+      # from, so one from older code is a miss and only changed code compiles
+      # again.
+      #
+      # The compiler's own sources are in the key.  An entry's identity names
+      # the machine, the engine release, the library version and a codegen
+      # epoch set by hand, not the compiler's text, so an entry would
+      # otherwise outlive a change to the emitter that did not move the
+      # epoch, and the suite would pass on the bytes the old emitter wrote.
+      # A change under lib/x/tool or to the engine pin starts from an empty
+      # cache, as every run did before.
+      #
+      # Restore and save are separate steps so that a run which fails still
+      # leaves its entries.  The key ends in the run, so each run saves; the
+      # restore takes the newest one for its part.
+      - name: Compile cache (restore)
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            /tmp/x-asm-*
+            /tmp/x-asmg-*
+          key: asm-specs-${{ runner.os }}-${{ runner.arch }}-${{ matrix.part }}-${{ hashFiles('tools/engine/engine.pin.xon', 'lib/x/tool/**', 'lib/x/boot/compiler.x') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            asm-specs-${{ runner.os }}-${{ runner.arch }}-${{ matrix.part }}-${{ hashFiles('tools/engine/engine.pin.xon', 'lib/x/tool/**', 'lib/x/boot/compiler.x') }}-
       # An installed tree's state image (tools/check/image-smoke.sh).  The
       # gates job runs it on macOS and x86-64 Linux; this leg has no gates
       # job, and arm64 Linux is where x-os met x-lang#1583's crash.
@@ -319,6 +348,14 @@ jobs:
       - name: Tool specs
         if: matrix.part == 'all' || matrix.part == 'lighter'
         run: make test-tools
+      - name: Compile cache (save)
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            /tmp/x-asm-*
+            /tmp/x-asmg-*
+          key: asm-specs-${{ runner.os }}-${{ runner.arch }}-${{ matrix.part }}-${{ hashFiles('tools/engine/engine.pin.xon', 'lib/x/tool/**', 'lib/x/boot/compiler.x') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   gates:
     name: gates (${{ matrix.os }})

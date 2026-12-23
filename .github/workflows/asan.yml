@@ -89,6 +89,10 @@ jobs:
       # still gives each of its boots an empty cache, and that gate is where
       # a cold compile stays under the sanitizer.
       #
+      # The compiler's own sources are in the key, for the reason the specs
+      # job in ci.yml gives beside its own copy of these steps: a change to
+      # the emitter starts from an empty cache.
+      #
       # Restore and save are separate steps so that a run which fails cold
       # still leaves its entries for the next.  The key ends in the run, so
       # each run saves; the restore takes the newest one for its band.
@@ -98,9 +102,9 @@ jobs:
           path: |
             /tmp/x-asm-*
             /tmp/x-asmg-*
-          key: asm-asan-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.min || '0' }}-${{ matrix.below || 'up' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: asm-asan-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.min || '0' }}-${{ matrix.below || 'up' }}-${{ hashFiles('tools/engine/engine.pin.xon', 'lib/x/tool/**', 'lib/x/boot/compiler.x') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            asm-asan-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.min || '0' }}-${{ matrix.below || 'up' }}-
+            asm-asan-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.min || '0' }}-${{ matrix.below || 'up' }}-${{ hashFiles('tools/engine/engine.pin.xon', 'lib/x/tool/**', 'lib/x/boot/compiler.x') }}-
       - name: Run suites under AddressSanitizer
         run: make ${{ matrix.target }}
         env:
@@ -114,4 +118,4 @@ jobs:
           path: |
             /tmp/x-asm-*
             /tmp/x-asmg-*
-          key: asm-asan-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.min || '0' }}-${{ matrix.below || 'up' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: asm-asan-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.min || '0' }}-${{ matrix.below || 'up' }}-${{ hashFiles('tools/engine/engine.pin.xon', 'lib/x/tool/**', 'lib/x/boot/compiler.x') }}-${{ github.run_id }}-${{ github.run_attempt }}
