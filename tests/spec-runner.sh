@@ -689,9 +689,42 @@ if [ "$_args_mode" = 0 ]; then
   _flush
 
   sort -s -t '|' -k1,1rn "$_JOBS" > "$_JOBS.sorted"
-  while IFS='|' read -r _w _tc _files; do
-    _spawn "$_w" "$_tc" $_files
-  done < "$_JOBS.sorted"
+  if [ -n "$PARALLEL" ]; then
+    # Two queues, each heaviest first: the jobs the heavy cap counts and the
+    # light ones.  A heavy job is started whenever the cap has room for it.
+    # While the cap is full the next light job is started instead, so the
+    # worker slots the cap leaves free are in use from the start; a single
+    # queue would hold every light job behind the last heavy one, and the
+    # heavy jobs would run one at a time with the other slots idle.
+    : > "$_JOBS.heavy"; : > "$_JOBS.light"
+    while IFS='|' read -r _w _rest; do
+      if [ "$_w" -ge "$SPEC_HEAVY_MIN" ]; then
+        printf '%s|%s\n' "$_w" "$_rest" >> "$_JOBS.heavy"
+      else
+        printf '%s|%s\n' "$_w" "$_rest" >> "$_JOBS.light"
+      fi
+    done < "$_JOBS.sorted"
+    exec 3< "$_JOBS.heavy" 4< "$_JOBS.light"
+    _hq=""; _lq=""; _hmore=1; _lmore=1
+    while :; do
+      if [ -z "$_hq" ] && [ "$_hmore" = 1 ]; then IFS= read -r _hq <&3 || _hmore=0; fi
+      if [ -z "$_lq" ] && [ "$_lmore" = 1 ]; then IFS= read -r _lq <&4 || _lmore=0; fi
+      [ -z "$_hq" ] && [ -z "$_lq" ] && break
+      _reap
+      if [ -n "$_hq" ] && { [ -z "$_lq" ] || [ "$_heavy_running" -lt "$SPEC_HEAVY_JOBS" ]; }; then
+        _next="$_hq"; _hq=""
+      else
+        _next="$_lq"; _lq=""
+      fi
+      _w="${_next%%|*}"; _next="${_next#*|}"
+      _spawn "$_w" "${_next%%|*}" ${_next#*|}
+    done
+    exec 3<&- 4<&-
+  else
+    while IFS='|' read -r _w _tc _files; do
+      _spawn "$_w" "$_tc" $_files
+    done < "$_JOBS.sorted"
+  fi
 fi
 
 # Applicative (stress) specs only run with STRESS=1, and only in glob

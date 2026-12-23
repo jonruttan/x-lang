@@ -817,6 +817,33 @@
 ; pattern itself starts with %: a search for a public name answers public
 ; names.
 (def %apropos-matches
+  ((fn (_ %kept)
+  ; The names documented with known-as names, each beside them: a list of
+  ; (name . known-as).  Few entries have any, so the search reads this list
+  ; where it would otherwise look every documented name up to ask, a walk of
+  ; the registry for each.  %kept holds the list beside the registry list it
+  ; was built from, as (Doc names) keeps its names, and it is built again
+  ; once another name is documented.  An entry a later one of the same name
+  ; replaced is left out: the lookup answers the later one.
+  (def %known-as
+    (fn (_)
+      (def %same? (prim-ref (lit obj) (lit same?)))
+      (def %head (first %doc-registry-cell))
+      (def %ninth
+        (fn (_ e) (first (rest (rest (rest (rest (rest (rest (rest (rest e)))))))))))
+      (if (%same? %head (first %kept)) (rest %kept)
+        (do
+          (%set-rest! %kept
+            ((fn (self l acc)
+               (if (null? l) acc
+                 (self (rest l)
+                       (if (null? (%ninth (first l))) acc
+                         (if (%same? (first l) (%doc-lookup (first (first l))))
+                           (pair (pair (first (first l)) (%ninth (first l))) acc)
+                           acc)))))
+             %head ()))
+          (%set-first! %kept %head)
+          (rest %kept)))))
   (fn (_ pat)
     (def %private?
       (fn (_ s)
@@ -824,22 +851,33 @@
     (def %want-private
       (if (= (%str-length pat) 0) #f (str=? (%substring pat 0 1) "%")))
     (def %low (Str8 downcase pat))
-    ; Whether one of an entry's known-as names, its ninth part, holds the
-    ; pattern.
+    ; Whether one of an entry's known-as names holds the pattern.
     (def %known?
       (fn (self names)
         (if (null? names) #f
           (if (%doc-str-contains? %low (Str8 downcase (first names))) #t
             (self (rest names))))))
+    ; The names are listed first: listing them files the docs still waiting,
+    ; which the known-as list below is then built from.
+    (def %names (Doc names))
+    ; The names whose known-as names hold the pattern.
+    (def %known-hits
+      ((fn (self l acc)
+         (if (null? l) acc
+           (self (rest l)
+                 (if (%known? (rest (first l))) (pair (first (first l)) acc) acc))))
+       (%known-as) ()))
+    (def %known-hit?
+      (fn (self name l)
+        (if (null? l) #f (if (eq? name (first l)) #t (self name (rest l))))))
     (List filter
       (fn (_ name)
         (def %s (symbol->str name))
-        (if (if (%doc-str-contains? pat %s) #t
-              (%known? (first (rest (rest (rest (rest (rest (rest (rest (rest
-                         (%doc-lookup name))))))))))))
+        (if (if (%doc-str-contains? pat %s) #t (%known-hit? name %known-hits))
           (if %want-private #t (not (%private? %s)))
           #f))
-      (Doc names))))
+      %names)))
+   (pair () ())))
 
 ; Display each matching name with its description, one per line.  A name
 ; found by what it is known as shows that name after its own, so the

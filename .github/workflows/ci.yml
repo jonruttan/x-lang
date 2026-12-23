@@ -208,6 +208,23 @@ jobs:
       - name: Vulkan device
         if: runner.os == 'Linux'
         run: sh x.sh -q -c '(import x/sys/vulkan)' -c '(if (Vulkan available?) (do (display (Vulkan device-name)) (newline)) (Err raise (lit io) "no Vulkan device on this runner" ()))'
+      # TEMPORARY measurement, removed before merge: what the TLS engine
+      # builds cost on this runner with an empty compile cache, and with a
+      # full one.  The cache directory is the step's own, so the suite
+      # below still starts with /tmp empty.
+      - name: Measure the TLS engine builds (temporary)
+        run: |
+          d=$(mktemp -d)
+          nproc 2>/dev/null || sysctl -n hw.ncpu
+          sh x.sh -q -c '(write 1)' >/dev/null
+          for pass in cold warm; do
+            t0=$(date +%s)
+            X_ASM_CACHE_DIR=$d sh x.sh -q -c '(import x/net/tls13)' -c '(write (Tls13 ready!))'
+            echo " $pass: $(( $(date +%s) - t0 ))s"
+          done
+          t0=$(date +%s)
+          sh x.sh -q -c '(import x/net/tls13)' -c '(write 1)'
+          echo " import alone: $(( $(date +%s) - t0 ))s"
       # THE STATE IMAGES THE SUITE BOOTS FROM, cached across runs.  Writing
       # all 29 costs about three minutes (2026-09-06, the three JIT dialects
       # among them), more than images save a run, so a miss pays once and a
