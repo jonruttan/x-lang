@@ -107,6 +107,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      # Some ubuntu-24.04-arm hosts cannot execute 32-bit arm binaries: the
+      # container's shell fails with "exec format error" within seconds.
+      # This step names that runner fault, so it is not read as a 32-bit
+      # regression; re-running the job draws another host.
+      - name: Check the runner executes 32-bit arm
+        run: |
+          if ! docker run --rm --platform linux/arm/v7 debian:bookworm true; then
+            echo "::error title=Runner lacks 32-bit arm::this ubuntu-24.04-arm host cannot execute linux/arm/v7 binaries (exec format error); no spec ran. Re-run the job."
+            exit 1
+          fi
       - name: Build and test in a 32-bit container
         run: |
           docker run --rm --platform linux/arm/v7 -v "$PWD:/w" -w /w \
