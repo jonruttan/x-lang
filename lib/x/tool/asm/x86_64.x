@@ -20,7 +20,14 @@
 ;            mapping below or handled inside the lowering.
 
 ; Fetch the ptr prims from the catalogue (ns `ptr` is de-registered, R5).
-(import x/core/doors ptr-set!)
+(import x/core/doors int- int= int< int& int| int<< int>> ptr-set! type-of)
+
+; The encoder works on the integer doors, as asm.x's emit path does.  The
+; values a caller supplied are an operand's register number and a memory
+; operand's base and displacement; %x86_64-dispatch tests them once on the
+; way in, and the three functions that take an operand without going
+; through it test their own.  An immediate goes to an emitter, which tests
+; what it is handed.
 
 ; --- Register aliases (hardware encoding numbers) ---
 (def rax (reg 0))  (def rcx (reg 1))  (def rdx (reg 2))  (def rbx (reg 3))
@@ -61,11 +68,11 @@
 ; encoder (#196): (List ref) costs ~226us a call against ~26us for the
 ; walk itself, and this encoder runs once per emitted instruction.
 (def %x86-nth
-  (fn (self n xs) (if (= n 0) (first xs) (self (- n 1) (rest xs)))))
+  (fn (self n xs) (if (int= n 0) (first xs) (self (int- n 1) (rest xs)))))
 
 ; --- Helper: ModR/M byte ---
 (def %modrm (fn (_ mod-val reg-val rm-val)
-  (| (<< mod-val 6) (| (<< (& reg-val 7) 3) (& rm-val 7)))))
+  (int| (int<< mod-val 6) (int| (int<< (int& reg-val 7) 3) (int& rm-val 7)))))
 
 ; --- Raw-byte helpers for the lowerings ---
 ; REX with W=1 and R/B computed from the operands -- the one thing the
@@ -74,7 +81,7 @@
 ; op dst, src (reg-reg, REX.W <op> /r with reg=src, rm=dst -- the
 ; 0x01/0x09/0x21/0x29/0x31/0x89 store-form direction)
 (def %x86-rex (fn (_ reg-val rm-val)
-  (| 72 (| (if (> reg-val 7) 4 0) (if (> rm-val 7) 1 0)))))
+  (int| 72 (int| (if (int< 7 reg-val) 4 0) (if (int< 7 rm-val) 1 0)))))
 (def %x86-rr!
   (fn (_ asm op src dst)
     (%emit-bytes! asm (list (%x86-rex src dst) op (%modrm 3 src dst)))))
@@ -82,7 +89,7 @@
 ; mov dst, src -- skipped entirely when they are the same register
 (def %x86-mov!
   (fn (_ asm dst src)
-    (unless (= dst src) (%x86-rr! asm 137 src dst))))
+    (unless (int= dst src) (%x86-rr! asm 137 src dst))))
 
 ; REX.W F7 /ext r/m64 -- the NEG/NOT/IDIV group
 (def %x86-f7!
@@ -97,7 +104,7 @@
 ; silent miscompile if it ever does.
 (def %x86-alu3!
   (fn (_ asm op dst src1 src2)
-    (if (and (= dst src2) (not (= dst src1)))
+    (if (and (int= dst src2) (not (int= dst src1)))
       (Err raise 'value "x86_64: unsupported 3-address arrangement (dst==src2)" ()))
     (%x86-mov! asm dst src1)
     (%x86-rr! asm op src2 dst)))
@@ -127,77 +134,71 @@
     (def extras    (%x86-nth 3 descriptor))
 
     ; Resolve the ModR/M operands FIRST: the REX bits depend on them.
+    (def reg-src (if (null? modrm-spec) () (%x86-nth 0 modrm-spec)))
     (def reg-val
       (if (null? modrm-spec) 0
-        (let ((reg-src (%x86-nth 0 modrm-spec)))
-          (if (pair? reg-src)
-            (%x86-nth 1 reg-src)                       ; (/ n) extension
-            (%op-value (%x86-nth reg-src args))))))
+        (if (pair? reg-src)
+          (%x86-nth 1 reg-src)                         ; (/ n) extension
+          (%op-value (%x86-nth reg-src args)))))
     (def rm-arg (if (null? modrm-spec) () (%x86-nth (%x86-nth 1 modrm-spec) args)))
     (def rm-base (if (null? rm-arg) 0 (%op-value rm-arg)))
-    (def opreg-val
-      (if (and (pair? opcode) (eq? (first opcode) 'opreg))
-        (%op-value (%x86-nth (%x86-nth 2 opcode) args))
-        0))
+    (def opreg? (eq? (first opcode) 'opreg))
+    (def opreg-val (if opreg? (%op-value (%x86-nth (%x86-nth 2 opcode) args)) 0))
 
     ; One byte LIST for prefixes + opcode + ModR/M (+SIB +disp8): a
     ; single %emit-bytes! instead of a per-byte interpreted call each --
     ; the difference between the x86 build fitting the standard
-    ; allocation budget and blowing through it.
-    (def %bytes
-      (let ()
-        ; prefixes, with dynamic R (modrm reg) and B (rm base / opreg)
-        (def pfx
-          ((fn (self xs)
-             (if (null? xs) ()
-               (pair (let ((b (first xs)))
-                       (if (and (>= b 64) (<= b 79))
-                         (| b (| (if (> reg-val 7) 4 0)
-                                 (if (or (> rm-base 7) (> opreg-val 7)) 1 0)))
-                         b))
-                     (self (rest xs))))) prefixes))
-        (def ops
-          (if (and (pair? opcode) (eq? (first opcode) 'opreg))
-            (list (| (%x86-nth 1 opcode) (& opreg-val 7)))
-            opcode))
-        (def tail
-          (if (null? modrm-spec) ()
-            (if (eq? (%op-type rm-arg) 'reg)
-              (list (%modrm 3 reg-val (%op-value rm-arg)))
-              ; mem: [base+disp], with the SIB and RIP escapes handled
-              (let ((base (%op-value rm-arg))
-                    (disp (%x86-nth 2 rm-arg)))
-                (def low (& base 7))
-                (def sib (if (= low 4) (list (| 32 low)) ()))
-                (def force-disp8 (and (= low 5) (= disp 0)))
-                (match
-                  ((and (= disp 0) (not force-disp8))
-                    (pair (%modrm 0 reg-val base) sib))
-                  ((and (>= disp -128) (<= disp 127))
-                    (%append (pair (%modrm 1 reg-val base) sib)
-                             (list (& disp 255))))
-                  (#t
-                    (%append (pair (%modrm 2 reg-val base) sib)
-                             (list (& disp 255)
-                                   (& (>> disp 8) 255)
-                                   (& (>> disp 16) 255)
-                                   (& (>> disp 24) 255)))))))))
-        (%append pfx (%append ops tail))))
-    (%emit-bytes! asm %bytes)
+    ; allocation budget and blowing through it.  Each part is bound in
+    ; this frame: a let would build a function for every instruction.
+
+    ; prefixes, with dynamic R (modrm reg) and B (rm base / opreg)
+    (def rex-bits
+      (int| (if (int< 7 reg-val) 4 0)
+            (if (if (int< 7 rm-base) #t (int< 7 opreg-val)) 1 0)))
+    (def pfx
+      ((fn (self xs)
+         (if (null? xs) ()
+           (do (def b (first xs))
+               (pair (if (if (int< 63 b) (int< b 80) #f) (int| b rex-bits) b)
+                     (self (rest xs)))))) prefixes))
+    (def ops
+      (if opreg?
+        (list (int| (%x86-nth 1 opcode) (int& opreg-val 7)))
+        opcode))
+    (def tail
+      (if (null? modrm-spec) ()
+        (if (eq? (%op-type rm-arg) 'reg)
+          (list (%modrm 3 reg-val rm-base))
+          ; mem: [base+disp], with the SIB and RIP escapes handled
+          (do (def disp (%x86-nth 2 rm-arg))
+              (def low (int& rm-base 7))
+              (def sib (if (int= low 4) (list (int| 32 low)) ()))
+              (if (if (int= disp 0) (not (int= low 5)) #f)
+                (pair (%modrm 0 reg-val rm-base) sib)
+                (if (if (int< -129 disp) (int< disp 128) #f)
+                  (%append (pair (%modrm 1 reg-val rm-base) sib)
+                           (list (int& disp 255)))
+                  (%append (pair (%modrm 2 reg-val rm-base) sib)
+                           (list (int& disp 255)
+                                 (int& (int>> disp 8) 255)
+                                 (int& (int>> disp 16) 255)
+                                 (int& (int>> disp 24) 255)))))))))
+    (%emit-bytes! asm (%append pfx (%append ops tail)))
 
     ; Immediates / relocations
-    (%for-each
-      (fn (_ spec)
-        (def label (%x86-nth 0 spec))
-        (def idx  (%x86-nth 1 spec))
-        (def val (%op-value (%x86-nth idx args)))
-        (if (eq? label 'imm8)  (%emit-u8! asm (& val 255)))
-        (if (eq? label 'imm32) (%emit-u32-le! asm val))
-        (if (eq? label 'imm64) (%emit-u64-le! asm val))
-        (if (eq? label 'rel32)
-          (do (asm-patch! asm 4 'rel val)
-              (%emit-u32-le! asm 0))))
-      extras)))
+    (if (null? extras) ()
+      (%for-each
+        (fn (_ spec)
+          (def label (%x86-nth 0 spec))
+          (def idx  (%x86-nth 1 spec))
+          (def val (%op-value (%x86-nth idx args)))
+          (if (eq? label 'imm8)  (%emit-u8! asm (& val 255)))
+          (if (eq? label 'imm32) (%emit-u32-le! asm val))
+          (if (eq? label 'imm64) (%emit-u64-le! asm val))
+          (if (eq? label 'rel32)
+            (do (asm-patch! asm 4 'rel val)
+                (%emit-u32-le! asm 0))))
+        extras))))
 
 ; --- Lowerings (symbol-delegated from the table) ---
 
@@ -214,10 +215,10 @@
     (match
       ((eq? (%op-type b) 'imm)
         (do (%x86-mov! asm dst src1)
-            (%emit-bytes! asm (list (%x86-rex 0 dst) 129 (%modrm 3 (>> op 3) dst)))
+            (%emit-bytes! asm (list (%x86-rex 0 dst) 129 (%modrm 3 (int>> op 3) dst)))
             (%emit-u32-le! asm src2)))
       ; the xzr idiom: sub d, zr, s = negate
-      ((and (= op 41) (= src1 %x86-zr))
+      ((and (int= op 41) (int= src1 %x86-zr))
         (do (%x86-mov! asm dst src2)
             (%x86-f7! asm 3 dst)))               ; NEG
       (#t (%x86-alu3! asm op dst src1 src2)))))
@@ -228,7 +229,7 @@
     (def dst  (%op-value (%x86-nth 0 args)))
     (def src1 (%op-value (%x86-nth 1 args)))
     (def src2 (%op-value (%x86-nth 2 args)))
-    (if (not (= src1 %x86-zr))
+    (if (not (int= src1 %x86-zr))
       (Err raise 'value "x86_64: orn supported only as (orn d xzr s)" ()))
     (%x86-mov! asm dst src2)
     (%x86-f7! asm 2 dst)))                       ; NOT
@@ -239,7 +240,7 @@
     (def dst  (%op-value (%x86-nth 0 args)))
     (def src1 (%op-value (%x86-nth 1 args)))
     (def src2 (%op-value (%x86-nth 2 args)))
-    (if (and (= dst src2) (not (= dst src1)))
+    (if (and (int= dst src2) (not (int= dst src1)))
       (Err raise 'value "x86_64: unsupported 3-address arrangement (dst==src2)" ()))
     (%x86-mov! asm dst src1)
     (%emit-bytes! asm (list (%x86-rex dst src2) 15 175 (%modrm 3 dst src2)))))
@@ -252,7 +253,7 @@
     (def dst  (%op-value (%x86-nth 0 args)))
     (def src1 (%op-value (%x86-nth 1 args)))
     (def amt  (%op-value (%x86-nth 2 args)))
-    (if (and (= dst 1) (not (= amt 1)))
+    (if (and (int= dst 1) (not (int= amt 1)))
       (Err raise 'value "x86_64: shift destination cannot be rcx" ()))
     (%x86-mov! asm 1 amt)                        ; rcx = amount
     (%x86-mov! asm dst src1)
@@ -267,11 +268,11 @@
     (def dst  (%op-value (%x86-nth 0 args)))
     (def src1 (%op-value (%x86-nth 1 args)))
     (def src2 (%op-value (%x86-nth 2 args)))
-    (if (not (= src1 0))
+    (if (not (int= src1 0))
       (Err raise 'value "x86_64: sdiv supported only with src1 = x0" ()))
-    (if (or (= src2 0) (= src2 2))
+    (if (or (int= src2 0) (int= src2 2))
       (Err raise 'value "x86_64: sdiv divisor cannot be rax/rdx" ()))
-    (if (= dst 0)
+    (if (int= dst 0)
       (do (%emit-bytes! asm (list 72 153))               ; CQO
           (%x86-f7! asm 7 src2))                         ; IDIV
       (do (%x86-mov! asm 11 0)                           ; r11 = rax
@@ -288,7 +289,7 @@
     (def a (%op-value (%x86-nth 1 args)))
     (def b (%op-value (%x86-nth 2 args)))
     (def c (%op-value (%x86-nth 3 args)))
-    (if (not (= d c))
+    (if (not (int= d c))
       (Err raise 'value "x86_64: msub supported only as (msub d a b d)" ()))
     (%emit-bytes! asm (list (%x86-rex a b) 15 175 (%modrm 3 a b))) ; a = a*b
     (%x86-rr! asm 41 a d)))                      ; d = d - a
@@ -312,7 +313,7 @@
       (%append
         (list (%x86-rex 0 7) 137 (%modrm 3 0 7)  ; rdi = rax  (arg0)
               (%x86-rex 1 2) 137 (%modrm 3 1 2)) ; rdx = rcx  (arg2)
-        (%append (if (> tgt 7) (list 65) ())     ; REX.B
+        (%append (if (int< 7 tgt) (list 65) ())     ; REX.B
                  (list 255 (%modrm 3 2 tgt)))))))  ; CALL r/m64 (/2)
 
 ; push/pop: 16 bytes at a time, matching arm64's pre/post-indexed pair
@@ -322,13 +323,15 @@
 ; escape (low bits 100).
 (def %x86-lower-push
   (fn (_ asm args)
-    (def r (%op-value (%x86-nth 0 args)))
+    (def given (%op-value (%x86-nth 0 args)))
+    (def r (if (eq? (type-of given) (type-of 0)) given (& given -1)))
     (%emit-bytes! asm
       (list 72 131 236 16                                  ; sub rsp,16
             (%x86-rex r 0) 137 (%modrm 0 r 4) 36))))       ; mov [rsp], r
 (def %x86-lower-pop
   (fn (_ asm args)
-    (def r (%op-value (%x86-nth 0 args)))
+    (def given (%op-value (%x86-nth 0 args)))
+    (def r (if (eq? (type-of given) (type-of 0)) given (& given -1)))
     (%emit-bytes! asm
       (list (%x86-rex r 0) 139 (%modrm 0 r 4) 36           ; mov r, [rsp]
             72 131 196 16))))                              ; add rsp,16
@@ -349,8 +352,8 @@
     ; REX without W, or nothing when neither operand needs one.
     (def rex-opt
       (fn (_ reg-val rm-val)
-        (if (or (> reg-val 7) (> rm-val 7))
-          (list (| 64 (| (if (> reg-val 7) 4 0) (if (> rm-val 7) 1 0))))
+        (if (if (int< 7 reg-val) #t (int< 7 rm-val))
+          (list (int| 64 (int| (if (int< 7 reg-val) 4 0) (if (int< 7 rm-val) 1 0))))
           ())))
 
     ; PFX [REX] 0F OP /r, with reg and rm as given.  W? asks for REX.W.
@@ -365,7 +368,7 @@
     ; spl-dil and not ah-bh.
     (def setcc!
       (fn (_ asm cc r)
-        (%emit-bytes! asm (list (| 64 (if (> r 7) 1 0)) 15 cc (%modrm 3 0 r)))))
+        (%emit-bytes! asm (list (int| 64 (if (int< 7 r) 1 0)) 15 cc (%modrm 3 0 r)))))
 
     ; MOVZX r64, r8 (REX.W 0F B6), widening the flag byte to 0 or 1.
     (def movzx8!
@@ -387,9 +390,9 @@
         (def dst  (arg args 0))
         (def src1 (arg args 1))
         (def src2 (arg args 2))
-        (if (and (= dst src2) (not (= dst src1)))
+        (if (and (int= dst src2) (not (int= dst src1)))
           (Err raise 'value "x86_64: unsupported 3-address arrangement (dst==src2)" ()))
-        (unless (= dst src1) (sse! asm 102 40 #f dst src1))     ; MOVAPD
+        (unless (int= dst src1) (sse! asm 102 40 #f dst src1))     ; MOVAPD
         (sse! asm 242 op #f dst src2)))
 
     (fn (_ asm key args)
@@ -431,48 +434,79 @@
         ; which is scratch here as it is for sdiv.
         ((eq? key 'feq)
           (let ((dst (arg args 0)))
-            (if (= dst 11)
+            (if (int= dst 11)
               (Err raise 'value "x86_64: feq destination cannot be r11" ()))
             (sse! asm 102 46 #f (arg args 1) (arg args 2))      ; UCOMISD
             (setcc! asm 148 dst)                                 ; SETE
             (setcc! asm 155 11)                                  ; SETNP r11b
-            (%emit-bytes! asm (list (| 68 (if (> dst 7) 1 0)) 32 (%modrm 3 11 dst))) ; AND dst8, r11b
+            (%emit-bytes! asm (list (int| 68 (if (int< 7 dst) 1 0)) 32 (%modrm 3 11 dst))) ; AND dst8, r11b
             (movzx8! asm dst)))
         (#t (Err raise 'value "x86_64: no such double form" key))))))
 
 ; --- Dispatch encoder: symbol descriptors name lowerings ---
 (def %x86_64-dispatch
-  (fn (_ asm descriptor args)
-    (match
-      ((eq? descriptor 'add3)  (%x86-lower-alu3 asm 1 args))
-      ((eq? descriptor 'sub3)  (%x86-lower-alu3 asm 41 args))
-      ((eq? descriptor 'and3)  (%x86-lower-alu3 asm 33 args))
-      ((eq? descriptor 'orr3)  (%x86-lower-alu3 asm 9 args))
-      ((eq? descriptor 'eor3)  (%x86-lower-alu3 asm 49 args))
-      ((eq? descriptor 'orn3)  (%x86-lower-orn asm args))
-      ((eq? descriptor 'mul3)  (%x86-lower-mul asm args))
-      ((eq? descriptor 'lslv3) (%x86-lower-shift asm 4 args))
-      ((eq? descriptor 'lsrv3) (%x86-lower-shift asm 5 args))
-      ((eq? descriptor 'asrv3) (%x86-lower-shift asm 7 args))
-      ((eq? descriptor 'sdiv3) (%x86-lower-sdiv asm args))
-      ((eq? descriptor 'msub4) (%x86-lower-msub asm args))
-      ((eq? descriptor 'cbz1)  (%x86-lower-cb asm 132 args))   ; JZ
-      ((eq? descriptor 'cbnz1) (%x86-lower-cb asm 133 args))   ; JNZ
-      ((eq? descriptor 'blr1)  (%x86-lower-blr asm args))
-      ; adr: a label's address, LEA r64, [RIP + disp32] -- REX.W (and R
-      ; for r8-r15), 8D, then ModR/M with mod 00 and rm 101 for RIP.  The
-      ; displacement ends the instruction, which is where the rel32 patch
-      ; measures from, as arm64's ADR measures from its own word.
-      ((eq? descriptor 'adr1)
-        (let ((r (%op-value (%x86-nth 0 args))))
-          (%emit-bytes! asm (list (if (> r 7) 76 72) 141 (| 5 (<< (& r 7) 3))))
-          (asm-patch! asm 4 'rel (%op-value (%x86-nth 1 args)))
-          (%emit-u32-le! asm 0)))
-      ((eq? descriptor 'push1) (%x86-lower-push asm args))
-      ((eq? descriptor 'pop1)  (%x86-lower-pop asm args))
-      ((and (pair? descriptor) (eq? (first descriptor) 'sse))
-        (%x86-float asm (first (rest descriptor)) args))
-      (#t (%x86_64-encode asm descriptor args)))))
+  ((fn (_ ints? ints)
+     (fn (_ asm descriptor given)
+       (def args (if (ints? given) given (ints given)))
+       (match
+         ; a table descriptor is a list, a lowering's name a symbol
+         ((pair? descriptor)
+           (if (eq? (first descriptor) 'sse)
+             (%x86-float asm (first (rest descriptor)) args)
+             (%x86_64-encode asm descriptor args)))
+         ((eq? descriptor 'add3)  (%x86-lower-alu3 asm 1 args))
+         ((eq? descriptor 'sub3)  (%x86-lower-alu3 asm 41 args))
+         ((eq? descriptor 'and3)  (%x86-lower-alu3 asm 33 args))
+         ((eq? descriptor 'orr3)  (%x86-lower-alu3 asm 9 args))
+         ((eq? descriptor 'eor3)  (%x86-lower-alu3 asm 49 args))
+         ((eq? descriptor 'orn3)  (%x86-lower-orn asm args))
+         ((eq? descriptor 'mul3)  (%x86-lower-mul asm args))
+         ((eq? descriptor 'lslv3) (%x86-lower-shift asm 4 args))
+         ((eq? descriptor 'lsrv3) (%x86-lower-shift asm 5 args))
+         ((eq? descriptor 'asrv3) (%x86-lower-shift asm 7 args))
+         ((eq? descriptor 'sdiv3) (%x86-lower-sdiv asm args))
+         ((eq? descriptor 'msub4) (%x86-lower-msub asm args))
+         ((eq? descriptor 'cbz1)  (%x86-lower-cb asm 132 args))   ; JZ
+         ((eq? descriptor 'cbnz1) (%x86-lower-cb asm 133 args))   ; JNZ
+         ((eq? descriptor 'blr1)  (%x86-lower-blr asm args))
+         ; adr: a label's address, LEA r64, [RIP + disp32] -- REX.W (and R
+         ; for r8-r15), 8D, then ModR/M with mod 00 and rm 101 for RIP.  The
+         ; displacement ends the instruction, which is where the rel32 patch
+         ; measures from, as arm64's ADR measures from its own word.
+         ((eq? descriptor 'adr1)
+           (let ((r (%op-value (%x86-nth 0 args))))
+             (%emit-bytes! asm (list (if (int< 7 r) 76 72) 141 (int| 5 (int<< (int& r 7) 3))))
+             (asm-patch! asm 4 'rel (%op-value (%x86-nth 1 args)))
+             (%emit-u32-le! asm 0)))
+         ((eq? descriptor 'push1) (%x86-lower-push asm args))
+         ((eq? descriptor 'pop1)  (%x86-lower-pop asm args))
+         (#t (Err raise 'value "x86_64: no such lowering" descriptor)))))
+   ; Whether every register number, base and displacement in ARGS is a
+   ; machine integer, which is every call the compiler makes.
+   (fn (self args)
+     (if (null? args) #t
+       (do (def a (first args))
+           (def kind (first a))
+           (if (if (eq? kind 'reg) (eq? (type-of (first (rest a))) (type-of 0))
+                 (if (eq? kind 'mem)
+                   (if (eq? (type-of (first (rest a))) (type-of 0))
+                     (eq? (type-of (first (rest (rest a)))) (type-of 0))
+                     #f)
+                   #t))
+             (self (rest args))
+             #f))))
+   ; ARGS with those values put through the generic &, which answers a
+   ; character's code and refuses anything else.
+   (fn (self args)
+     (if (null? args) ()
+       (do (def a (first args))
+           (def kind (first a))
+           (pair (if (eq? kind 'reg) (list 'reg (& (first (rest a)) -1))
+                   (if (eq? kind 'mem)
+                     (list 'mem (& (first (rest a)) -1) (& (first (rest (rest a))) -1))
+                     a))
+                 (self (rest args))))))))
+
 
 ; --- Opcode table ---
 (def %x86_64-table
@@ -712,9 +746,10 @@
 ; Counterpart of arm64's MOVZ+MOVK sequence; REX.B extends to r8-r15.
 (def asm-load-imm64!
   (fn (_ asm rd-reg val)
-    (def rd (if (pair? rd-reg) (%op-value rd-reg) rd-reg))
-    (%emit-bytes! asm (list (if (> rd 7) 73 72)   ; 0x48 REX.W / 0x49 REX.WB
-                            (| 184 (& rd 7))))    ; 0xB8+rd
+    (def given (if (pair? rd-reg) (%op-value rd-reg) rd-reg))
+    (def rd (if (eq? (type-of given) (type-of 0)) given (& given -1)))
+    (%emit-bytes! asm (list (if (int< 7 rd) 73 72)       ; 0x48 REX.W / 0x49 REX.WB
+                            (int| 184 (int& rd 7))))     ; 0xB8+rd
     (%emit-u64-le! asm val)))
 
 ; --- An address in reach of the whole executable ---
