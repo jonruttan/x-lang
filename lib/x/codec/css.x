@@ -877,15 +877,25 @@ table { text-indent: initial; }")
         (returns PAIR "(TREE . BLOCKS)")
         (example "(rest (Css page \"<style>.n { display: none } em { color: red }</style><p>a <span class=n>b</span><em>c</em></p>\" ()))" "(('paragraph (\"a \" ('styled 50436 (('emph (\"c\")))))))"))
       (import x/codec/html html-styled)
-      (import x/tui/style)
-      (html-styled text
-        (fn (_ tree)
-          (%cz-style-tree! tree (%cz-sheets-of (%cz-page-sheets tree fetch)))
-          ((fn (_ base)
-             (fn (_ nd)
-               ((fn (_ st) (match ((null? st) 0) ((%cz-hidden? st) (lit hidden)) (#t (%cz-cell st (first base) (rest base)))))
-                (dom-style nd))))
-           (%cz-base tree)))))))
+      (html-styled text (fn (_ tree) (%cz-page-style tree fetch))))
+    (method blocks (self (param tree ANY "An (Html tree)") (param fetch ANY "(fetch href) -> a linked sheet's text, or nil; nil to follow no link"))
+      (doc "A tree's blocks laid out with its styles, as (Css page) answers them for a page: TREE styled again from its own <style> elements and the sheets it links, as it stands.  A tree changed after the parse, as a page's script changes it, is drawn this way."
+        (returns LIST "The blocks")
+        (example "(do (import x/codec/html) (def t (Html tree \"<style>.n { display: none }</style><p>a <span id=s>b</span></p>\")) (Dom attr! \"class\" \"n\" (Dom by-id \"s\" t)) (Css blocks t ()))" "(('paragraph (\"a\")))"))
+      (import x/codec/html html-styled-tree)
+      (html-styled-tree tree (fn (_ tr) (%cz-page-style tr fetch))))))
+; TREE styled from its page's sheets, FETCH reading those it links, and
+; the function from an element to its terminal style that (Css page)
+; draws it in.
+(def %cz-page-style
+  (fn (_ tree fetch)
+    (import x/tui/style)
+    (%cz-style-tree! tree (%cz-sheets-of (%cz-page-sheets tree fetch)))
+    ((fn (_ base)
+       (fn (_ nd)
+         ((fn (_ st) (match ((null? st) 0) ((%cz-hidden? st) (lit hidden)) (#t (%cz-cell st (first base) (rest base)))))
+          (dom-style nd))))
+     (%cz-base tree))))
 ; Tokens spelt back as text, white space as one space.
 (def %cz-spell
   (fn (_ l)

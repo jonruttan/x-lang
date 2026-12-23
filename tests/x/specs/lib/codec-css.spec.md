@@ -233,3 +233,28 @@ with it.
 ```
 ---
     (('paragraph ("a b")))
+
+## a tree changed after the parse
+
+### the tree is styled again as it stands: a class added hides, a class taken away shows
+
+```x
+(do (import x/codec/css Css) (import x/codec/html)
+  (def t (Html tree "<style>.n { display: none }</style><p>a <span id=s>b</span> <span id=h class=n>c</span></p>"))
+  (def before (Css blocks t ()))
+  (Dom attr! "class" "n" (Dom by-id "s" t))
+  (Dom attr! "class" () (Dom by-id "h" t))
+  (list before (Css blocks t ())))
+```
+---
+    ((('paragraph ("a b"))) (('paragraph ("a c"))))
+
+### a linked sheet is read through FETCH, as (Css page) reads it
+
+```x
+(do (import x/codec/css Css) (import x/codec/html)
+  (def t (Html tree "<link rel=stylesheet href=a.css><p class=u>x</p>"))
+  (Css blocks t (fn (_ h) ".u { text-decoration: underline }")))
+```
+---
+    (('paragraph (('styled 8 ("x")))))

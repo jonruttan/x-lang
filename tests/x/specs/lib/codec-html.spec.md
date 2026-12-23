@@ -161,6 +161,48 @@ decode) and (Entity at) read character references for both codecs.
 ---
     ("A & B" () ())
 
+## a tree's blocks
+
+### an unchanged tree's blocks are the page's: lists, pre, tables, forms, a head and its script
+
+```x
+(do (import x/codec/html)
+  (List map (fn (_ s) (equal? (Html parse s) (Html blocks (Html tree s))))
+    (list "<ul><li>one<li><a href=/u title='t'>two</a></UL>"
+          "<pre>\nx &lt; y\n</pre><hr><blockquote>q</blockquote>"
+          "<form action=/s><input name=q> <input type=submit value=Go></form><form method=post><textarea name=t>a&amp;b</textarea></form>"
+          "<table><caption>c</caption><tr><th>h<td>d</table><dl><dt>t<dd>d</dl>"
+          "<head><title>x</title><script>a<b</script></head><body><p>one<p>two<div>x<span>y</span></div>"
+          "<select name=s><option value=1>one<option selected>two</select><button>b</button><img src=a.png alt=A>")))
+```
+---
+    (#t #t #t #t #t #t)
+
+### a changed tree's blocks: new text, an item added, a paragraph taken away, a link's href set
+
+```x
+(do (import x/codec/html)
+  (def t (Html tree "<p id=a>one</p><ul id=u><li>x</ul><p id=r>gone</p><a id=l href=/old>go</a>"))
+  (Dom text! "two" (Dom by-id "a" t))
+  ((fn (_ li) (Dom append! (Dom run "y") li) (Dom append! li (Dom by-id "u" t))) (Dom element "li"))
+  (Dom remove! (Dom by-id "r" t))
+  (Dom attr! "href" "/new" (Dom by-id "l" t))
+  (Html blocks t))
+```
+---
+    (('paragraph ("two")) ('list #f () #t ((('paragraph ("x"))) (('paragraph ("y"))))) ('paragraph (('link "/new" () ("go")))))
+
+### forms are numbered by their place in the tree as it stands
+
+```x
+(do (import x/codec/html)
+  (def t (Html tree "<form id=f action=/a><input name=a></form><form action=/b><input name=b></form>"))
+  (Dom remove! (Dom by-id "f" t))
+  (Html blocks t))
+```
+---
+    (('paragraph (('field 'text "b" "" #f () (0 "/b" 'get 'urlencoded)))))
+
 ## layout
 
 ### a page laid out by x/tui/page, as Markdown is
