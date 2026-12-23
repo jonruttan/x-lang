@@ -6,8 +6,9 @@ class (libssl over the dlopen FFI) and names resolve through
 (Socket resolve). These specs pin the protocol layer --
 url splitting, request rendering, response parsing under both framings
 -- through the %-private doors, which need no live socket. The wire
-section holds both ends of each exchange: a forked child serves http,
-and `openssl s_server` serves https.
+section holds both ends of each exchange: a forked child serves http.
+The https exchange is in tls13.spec.md, whose process has already built
+the engines a TLS connect uses.
 
 ## urls
 
@@ -380,37 +381,6 @@ it execs a shell that exits, whatever happened.
 ```
 ---
     (200 "b" 302 "/b")
-
-### https: (insecure) reads from a self-signed server; verification refuses it
-
-`openssl s_server` with a self-signed certificate made for the run: (insecure)
-reads from it, and the certificate check refuses it without.
-
-```x
-(do (import x/net/http) (import x/sys/posix) (import x/sys/proc)
-  (def %ht-dir (Str8 append "/tmp/x-lang-http-tls-" (%number->str (Sys getpid))))
-  (def %ht-probe (Socket tcp-listen 0))
-  (def %ht-port (Socket local-port %ht-probe))
-  (Socket close %ht-probe)
-  (Proc run! (list "/bin/sh" "-c"
-    (Str8 append "mkdir -p " %ht-dir " && cd " %ht-dir
-      " && openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 1 -subj /CN=localhost >/dev/null 2>&1"
-      " && { openssl s_server -quiet -www -accept " (%number->str %ht-port)
-      " -cert cert.pem -key key.pem >/dev/null 2>&1 & echo $! > pid; } && sleep 1")))
-  (def url (Str8 append "https://127.0.0.1:" (%number->str %ht-port) "/"))
-  ; the server is stopped whatever the exchange does
-  (def %ht-result
-    (guard (e e)
-      (let ((s (Http open "GET" url () () (list (list 'insecure)))))
-        (let ((body (bytes->str (Http %drain s))))
-          (do (Http close s)
-              (list (s status) (Str8 includes? "s_server" body)
-                    (guard (e (Err label e)) (Http open "GET" url () ()))))))))
-  (Proc run! (list "/bin/sh" "-c" (Str8 append "kill $(cat " %ht-dir "/pid); rm -rf " %ht-dir)))
-  %ht-result)
-```
----
-    (200 #t 'io)
 
 ### a run body goes out whole, NULs and all: the child sends back what it read
 
