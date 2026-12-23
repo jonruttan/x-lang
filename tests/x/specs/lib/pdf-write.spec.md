@@ -239,7 +239,7 @@ objects, where its runs are placed, and the document its text spells.
 
 ## characters
 
-### WinAnsi's characters are their bytes, a character outside it a question mark; a link is read back, an image is its alternative text, raw HTML nothing
+### WinAnsi's characters are their bytes, a character outside it a question mark; a link is read back, an image is its alternative text, raw HTML where it stood
 
 ```x
 (do (import x/codec/pdf-write) (import x/codec/pdf-text)
@@ -248,7 +248,7 @@ objects, where its runs are placed, and the document its text spells.
                    (list (lit html-block) "<div>x</div>"))))
 ```
 ---
-    (('paragraph ("café “q” – € • ?? " ('link "/u" () ("link")) " alt.")))
+    (('paragraph ("café “q” – € • ?? " ('link "/u" () ("link")) " alt" ('html-inline "<b>") ".")) ('html-block "<div>x</div>"))
 
 ## read back
 

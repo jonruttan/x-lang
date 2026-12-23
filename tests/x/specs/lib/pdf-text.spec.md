@@ -441,6 +441,21 @@ extent can be counted.
 ---
     (('paragraph ("Press " ('image "k.jpg" () ("key")) " to go on.")) ('paragraph ("A " ('link "/u" () ("linked " ('image "k.jpg" () ("icon")))) " here.")) ('heading 1 ("Keys " ('image "k.jpg" () ("k")))) ('table #f (() ()) ((("a " ('image "k.jpg" () ("cell"))) ("b")) (("c") ("d")))))
 
+### raw HTML is read back where it stood, its text as it was: a block, inlines among text and in a link, an inline alone
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %pth-r (PdfWrite bytes (list (list (lit paragraph) (list "before"))
+                                    (list (lit html-block) "<div class=\"a (b)\">\n  x \\ y\n</div>")
+                                    (list (lit paragraph) (list "a " (list (lit html-inline) "<b>") "bold" (list (lit html-inline) "</b>") " and "
+                                                                (list (lit link) "/u" () (list "go" (list (lit html-inline) "<br>")))))
+                                    (list (lit paragraph) (list (list (lit html-inline) "<span>é</span>")))
+                                    (list (lit paragraph) (list "after")))))
+  (PdfText parse (first %pth-r) (List ref 2 %pth-r)))
+```
+---
+    (('paragraph ("before")) ('html-block "<div class=\"a (b)\">\n  x \\ y\n</div>") ('paragraph ("a " ('html-inline "<b>") "bold" ('html-inline "</b>") " and " ('link "/u" () ("go" ('html-inline "<br>"))))) ('paragraph (('html-inline "<span>é</span>"))) ('paragraph ("after")))
+
 ### an image XObject painted is a picture where it stands, with the /Alt of the marked content around it, inline or named in /Properties
 
 ```x

@@ -31,7 +31,9 @@
 ; is that text.  A paragraph of one picture has lines of its own; a
 ; picture among text, in a heading or a cell, is set on the line, its
 ; bottom on the baseline, made smaller when it is taller than the text's
-; size.  A form's field is its value, and raw HTML is left out.  Lengths
+; size.  A form's field is its value.  Raw HTML paints nothing: it is
+; held where it stands, in a marked-content sequence whose /Html (a
+; block's) or /HtmlInline (an inline's) is its text.  Lengths
 ; are integers in thousandths of a point: a width in the tables times a
 ; size is one.
 ;
@@ -157,8 +159,9 @@
 ; TITLE INLINES) itself, or nil.  A picture is a piece (-1 () WIDTH LINK
 ; ENTRY IMAGE W H) of the state S's, set at SIZE: W by H in thousandths of
 ; a point, no taller than SIZE.  With S nil an image is its alternative
-; text.  A line may end after any chunk; the symbol break among the
-; chunks ends one.
+; text.  Raw HTML is a piece (-2 () 0 LINK TEXT), as wide as nothing.  A
+; line may end after any chunk; the symbol break among the chunks ends
+; one.
 (def %pw-chunks
   (fn (_ inlines base s size)
     (def codes ())
@@ -207,9 +210,9 @@
                 (do (end-piece!) (set! link x)
                     (walk (List ref 3 x) style)
                     (end-piece!) (set! link ())))
-              ((eq? (first x) (lit image))
+              ((List includes? (first x) (list (lit image) (lit html-inline)))
                 ((fn (_ p) (match ((null? p) (walk (List ref 3 x) style)) (#t (do (end-piece!) (set! pieces (pair p pieces))))))
-                 (%pw-picture-piece s x link size)))
+                 (%pw-placed-piece s x link size)))
               ((eq? (first x) (lit field)) (when (str? (List ref 3 x)) (text! (List ref 3 x) style)))
               (#t ())))
           (first l))
@@ -249,6 +252,13 @@
                              (#t (pair (int* across %pw-px) (int* down %pw-px))))))
                    (List ref 1 entry) (List ref 2 entry)))))
      (%pw-entry s image))))
+; The piece the inline X, an image or raw HTML, is placed by in LINK on a
+; line of text at SIZE in the state S: raw HTML's, a picture's, or nil
+; for an image that is no picture.
+(def %pw-placed-piece
+  (fn (_ s x link size)
+    (match ((eq? (first x) (lit html-inline)) (list -2 () 0 link (List ref 1 x)))
+           (#t (%pw-picture-piece s x link size)))))
 (def %pw-chunk-width(fn (_ chunk) (List fold (fn (_ w piece) (int+ w (List ref 2 piece))) 0 chunk)))
 ; The space after CHUNK: its last piece's font's, so a styled word's space
 ; is the plain text's when plain text follows the word in its chunk, and
@@ -397,8 +407,9 @@
         (flush!)
         (when open? (set! out (pair " ET\n" out)) (set! open? #f))
         (set! font -1)
-        (set! out (pair (%pw-span (List ref 4 p) (List ref 5 p) at y (List ref 6 p) (List ref 7 p)) out))
-        (set! at (int+ at (List ref 6 p)))))
+        (match ((int= (first p) -2) (set! out (pair (%pw-raw "HtmlInline" (List ref 4 p) at y) out)))
+               (#t (do (set! out (pair (%pw-span (List ref 4 p) (List ref 5 p) at y (List ref 6 p) (List ref 7 p)) out))
+                       (set! at (int+ at (List ref 6 p))))))))
     ((fn (self l prev)
        (unless (null? l)
          (unless (null? prev)
@@ -415,7 +426,7 @@
 (def %pw-line-pictures
   (fn (_ line)
     (List map (fn (_ p) (first (List ref 4 p)))
-      (List filter (fn (_ p) (int< (first p) 0)) (List flat-map (fn (_ c) c) line)))))
+      (List filter (fn (_ p) (int= (first p) -1)) (List flat-map (fn (_ c) c) line)))))
 ; Note the pictures LINE shows on the page being set.
 (def %pw-shown!
   (fn (_ s line)
@@ -694,6 +705,12 @@
     (Str8 append "/Span<</Alt" (%pw-text-string (%pw-plain (List ref 3 image)))
                  (text "Src" (List ref 1 image)) (text "Title" (List ref 2 image)) ">>BDC q " (%pw-number w) " 0 0 " (%pw-number h) " "
                  (%pw-number x) " " (%pw-number y) " cm /Im" (Str8 str (first entry)) " Do Q EMC\n")))
+; The operators that hold the raw HTML TEXT at (X, Y), painting nothing: a
+; marked-content sequence with TEXT at KEY, Html for a block's and
+; HtmlInline for an inline's, keys of this writer's.
+(def %pw-raw
+  (fn (_ key text x y)
+    (Str8 append "q 1 0 0 1 " (%pw-number x) " " (%pw-number y) " cm /Html<</" key (%pw-text-string text) ">>BDC EMC Q\n")))
 ; Set the picture ENTRY, the IMAGE, from the left edge X, a CSS pixel a
 ; pixel, made smaller to fit the width right of X and a page's height, on
 ; the next page when this one has no room.
@@ -771,6 +788,10 @@
                    (%pw-put! s (Str8 append "0.5 w " (%pw-number x) " " (%pw-number (int- (%pw-y s) 7000)) " m "
                                             (%pw-number (int- %pw-width %pw-margin)) " " (%pw-number (int- (%pw-y s) 7000)) " l S\n"))
                    (obj-set! s 1 (int- (%pw-y s) 14000))
+                   (%pw-down! s 7000)))
+             ((eq? kind (lit html-block))
+               (do (%pw-need! s 7000)
+                   (%pw-put! s (%pw-raw "Html" (List ref 1 b) x (%pw-y s)))
                    (%pw-down! s 7000)))
              (#t ())))
          (first b)))
@@ -898,7 +919,7 @@
   (static
     (method bytes (self (param blocks LIST "A document's blocks")
                         . (param more ANY "Optionally the document's title for the file's /Info, or nil; then the image files, each (DEST . FILE): the bytes of the file an image's destination DEST names, a region (BUF START LEN)"))
-      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination, its title the /Contents. A code block with an info string has each line in a /Code marked-content sequence holding it as /Info. An image whose file is given and is a JPEG, PNG or GIF is a picture, a CSS pixel a pixel: on lines of its own when it is a paragraph alone, made smaller to fit the width and a page, else on its line, its bottom on the baseline, made smaller to the text's size; its alternative text its /Alt, its destination its /Src and its title its /Title; any other image is its alternative text. A field is its value; raw HTML is left out."
+      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination, its title the /Contents. A code block with an info string has each line in a /Code marked-content sequence holding it as /Info. An image whose file is given and is a JPEG, PNG or GIF is a picture, a CSS pixel a pixel: on lines of its own when it is a paragraph alone, made smaller to fit the width and a page, else on its line, its bottom on the baseline, made smaller to the text's size; its alternative text its /Alt, its destination its /Src and its title its /Title; any other image is its alternative text. A field is its value. Raw HTML paints nothing and is held where it stands, its text the /Html (a block's) or /HtmlInline (an inline's) of a marked-content sequence."
         (returns LIST "(BUF START LENGTH): the file")
         (example "(do (import x/codec/pdf-text) (def r (PdfWrite bytes (list (list 'heading 1 (list \"Hi\")) (list 'paragraph (list \"a \" (list 'strong (list \"b\")) \" c\"))) \"T\")) (list (PdfText title (first r) (List ref 2 r)) (PdfText parse (first r) (List ref 2 r))))" "(\"T\" (('heading 1 (\"Hi\")) ('paragraph (\"a \" ('strong (\"b\")) \" c\"))))"))
       (def s (%pw-state (match ((null? more) ()) ((null? (rest more)) ()) (#t (first (rest more))))))
