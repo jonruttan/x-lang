@@ -74,9 +74,44 @@ jobs:
           key: sdl3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/dev/sdl3-install.sh') }}
       - name: SDL3
         run: sh tools/dev/sdl3-install.sh
+      # The compile-asm byte cache (lib/x/tool/asm-cache.x) keeps its entries
+      # in /tmp, and a fresh runner has none, so every compiled function in
+      # the suite was compiled again on every run.  On one runner the lighter
+      # files filled the cache before the heavy ones read it; a band of heavy
+      # files alone starts cold, and ext/fn-compile's state-image cases then
+      # pass their limit.  The entries are kept from one run to the next
+      # instead.  An entry is matched by the whole text it was compiled from,
+      # so one from older code is a miss, never a wrong answer, and only
+      # changed code compiles again.
+      #
+      # What this gives up: a hit does not run the compiler, so the sanitizer
+      # sees the compiling of changed code only.  tools/check/asan-boot.sh
+      # still gives each of its boots an empty cache, and that gate is where
+      # a cold compile stays under the sanitizer.
+      #
+      # Restore and save are separate steps so that a run which fails cold
+      # still leaves its entries for the next.  The key ends in the run, so
+      # each run saves; the restore takes the newest one for its band.
+      - name: Compile cache (restore)
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            /tmp/x-asm-*
+            /tmp/x-asmg-*
+          key: asm-asan-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.min || '0' }}-${{ matrix.below || 'up' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            asm-asan-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.min || '0' }}-${{ matrix.below || 'up' }}-
       - name: Run suites under AddressSanitizer
         run: make ${{ matrix.target }}
         env:
           PARALLEL: "1"
           SPEC_WEIGHT_MIN: ${{ matrix.min }}
           SPEC_WEIGHT_BELOW: ${{ matrix.below }}
+      - name: Compile cache (save)
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            /tmp/x-asm-*
+            /tmp/x-asmg-*
+          key: asm-asan-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ matrix.min || '0' }}-${{ matrix.below || 'up' }}-${{ github.run_id }}-${{ github.run_attempt }}
