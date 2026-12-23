@@ -785,14 +785,19 @@
 ; ACROSS the heights its rules across are at, highest first, and DOWN where
 ; its rules down are, leftmost first.  Rules a point apart are one.
 (def %pt-near? (fn (_ a b tolerance) (int< (%pt-abs (int- a b)) (int+ tolerance 1))))
-; Whether the rule across H and the rule down V meet.
+; Whether the rule across H, (h Y LEFT RIGHT), and the rule down V,
+; (v X BOTTOM TOP), meet.  The parts are read once each, straight off the
+; lists: a page's grid asks this of every rule across with every rule down.
 (def %pt-meet?
   (fn (_ h v)
-    (match ((int< (%pt-nth v 1) (int- (%pt-nth h 2) 1500)) #f)
-           ((int< (int+ (%pt-nth h 3) 1500) (%pt-nth v 1)) #f)
-           ((int< (%pt-nth h 1) (int- (%pt-nth v 2) 1500)) #f)
-           ((int< (int+ (%pt-nth v 3) 1500) (%pt-nth h 1)) #f)
-           (#t #t))))
+    ((fn (_ y left right x bottom top)
+       (match ((int< x (int- left 1500)) #f)
+              ((int< (int+ right 1500) x) #f)
+              ((int< y (int- bottom 1500)) #f)
+              ((int< (int+ top 1500) y) #f)
+              (#t #t)))
+     (first (rest h)) (first (rest (rest h))) (first (rest (rest (rest h))))
+     (first (rest v)) (first (rest (rest v))) (first (rest (rest (rest v)))))))
 ; VALUES sorted by BEFORE?, with those a point from the one
 ; before left out.
 (def %pt-distinct
@@ -808,16 +813,20 @@
   (fn (_ rules)
     (def across (List filter (fn (_ r) (eq? (first r) (lit h))) rules))
     (def down (List filter (fn (_ r) (eq? (first r) (lit v))) rules))
-    ; The rules that meet any of SEEN, met through others too.
+    ; The set HS and VS grown by the rules of HL and VL that meet it, met
+    ; through others too.  NEW-H and NEW-V are the rules the last step added:
+    ; a rule still in HL or VL met none of the earlier ones, so only those are
+    ; asked, and each pair of rules is asked once in each direction however
+    ; many steps the set takes to close.
     (def grow
-      (fn (self hs vs hl vl)
+      (fn (self hs vs new-h new-v hl vl)
         ((fn (_ more-h more-v)
            (match ((match ((null? more-h) (null? more-v)) (#t #f)) (pair hs vs))
-                  (#t (self (List append more-h hs) (List append more-v vs)
+                  (#t (self (List append more-h hs) (List append more-v vs) more-h more-v
                             (List filter (fn (_ h) (not (List includes? h more-h))) hl)
                             (List filter (fn (_ v) (not (List includes? v more-v))) vl)))))
-         (List filter (fn (_ h) (List any? (fn (_ v) (%pt-meet? h v)) vs)) hl)
-         (List filter (fn (_ v) (List any? (fn (_ h) (%pt-meet? h v)) hs)) vl))))
+         (List filter (fn (_ h) (List any? (fn (_ v) (%pt-meet? h v)) new-v)) hl)
+         (List filter (fn (_ v) (List any? (fn (_ h) (%pt-meet? h v)) new-h)) vl))))
     ((fn (self hl vl acc)
        (match
          ((null? hl) (List reverse acc))
@@ -830,7 +839,7 @@
                                 (#t acc)))
                        (%pt-distinct (List map (fn (_ h) (%pt-nth h 1)) (first set)) (fn (_ a b) (int< b a)))
                        (%pt-distinct (List map (fn (_ v) (%pt-nth v 1)) (rest set)) (fn (_ a b) (int< a b))))))
-              (grow (list (first hl)) () (rest hl) vl)))))
+              (grow (list (first hl)) () (list (first hl)) () (rest hl) vl)))))
      across down ())))
 ; Whether the run R is inside GRID: its middle across, its baseline down.
 (def %pt-inside?
