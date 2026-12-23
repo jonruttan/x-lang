@@ -1716,3 +1716,140 @@ write reaches the same cell.
 ```
 ---
     (#t #t 41 1)
+
+## instance fields live in slots
+
+An instance holds its declared fields' values in numbered slots, in
+constructor order: the root ancestor's fields first, then each subclass's
+additions.  A method's `(field 'name)` and `(set-field! 'name v)` with a
+declared name written out are the slot read and write themselves.  An
+accessor used any other way finds the slot by name at run time.
+
+### a method's access reads and writes the field
+
+```x
+(do
+  (def-class P () a b
+    (method swap! (self)
+      (def held (field 'a))
+      (set-field! 'a (field 'b))
+      (set-field! 'b held)
+      self))
+  (def p ((new P a 1 b 2) swap!))
+  (list (p a) (p b)))
+```
+---
+    (2 1)
+
+### a write answers the value it stored
+
+```x
+(do
+  (def-class P () a
+    (method put (self v) (set-field! 'a v)))
+  (def p (new P a 1))
+  (list (p put 5) (p a 6) (p a)))
+```
+---
+    (5 6 6)
+
+### a parent's method finds its fields in a subclass
+
+The subclass adds a field and overrides a default; the parent's fields keep
+their slots.
+
+```x
+(do
+  (def-class A () (x 1) (y 2)
+    (method xy (self) (list (field 'x) (field 'y))))
+  (def-class B (extends A) (z 3) (y 20)
+    (method zy (self) (list (field 'z) (field 'y))))
+  (def b (new B x 10))
+  (list (b xy) (b zy) ((new A) xy)))
+```
+---
+    ((10 20) (3 20) (1 2))
+
+### an accessor passed as a value or given a computed name
+
+```x
+(do
+  (def-class P () a b
+    (method by (self n) (field n))
+    (method both (self) (%map1 field (list (lit a) (lit b))))
+    (method put (self n v) (set-field! n v)))
+  (def p (new P a 1 b 2))
+  (p put (lit b) 9)
+  (list (p by (lit a)) (p both) (p b)))
+```
+---
+    (1 (1 9) 9)
+
+### a method's own field is its own
+
+```x
+(do
+  (def-class P () a
+    (method own (self)
+      (def field (fn (_ q) (list q (lit mine))))
+      (field 'a)))
+  ((new P a 1) own))
+```
+---
+    ('a 'mine)
+
+### a loop inside a method that calls itself self
+
+```x
+(do
+  (def-class P () (n 3)
+    (method sum (self)
+      ((fn (self i acc) (if (eq? i 0) acc (self (- i 1) (+ acc (field 'n))))) 2 0)))
+  ((new P) sum))
+```
+---
+    6
+
+### an undeclared key lives on the one instance
+
+```x
+(do
+  (def-class P () a
+    (method add (self) (set-field! 'extra 7))
+    (method get (self) (field 'extra)))
+  (def p (new P a 1))
+  (def q (new P a 2))
+  (p add)
+  (list (p extra) (p get) (p extra 8) (p get)
+        (%assoc-keys (%obj-fields p)) (%assoc-keys (%obj-fields q))))
+```
+---
+    (7 7 8 8 ('extra 'a) ('a))
+
+### a field read costs the same wherever the field stands
+
+Reading the fortieth of forty fields walks no list: it costs what reading
+the first does, to within a table step.  A write reaches the same slot.
+
+```x
+(do
+  (def %slot-cost
+    (fn (_ f)
+      (f) (f)
+      (def c0 (Heap count))
+      ((fn (loop i) (if (eq? i 0) () (do (f) (loop (- i 1))))) 100)
+      (- (Heap count) c0)))
+  (def-class Broad ()
+    f01 f02 f03 f04 f05 f06 f07 f08 f09 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20
+    f21 f22 f23 f24 f25 f26 f27 f28 f29 f30 f31 f32 f33 f34 f35 f36 f37 f38 f39 f40
+    (method head (self) (field 'f01))
+    (method tail (self) (field 'f40))
+    (method tail! (self v) (set-field! 'f40 v)))
+  (def w (new Broad f01 1 f40 40))
+  (def %head (%slot-cost (fn (_) (w head))))
+  (def %tail (%slot-cost (fn (_) (w tail))))
+  (w tail! 41)
+  (list (< (- %tail %head) (* 50 100)) (< (- %head %tail) (* 50 100)) (w tail) (w head)))
+```
+---
+    (#t #t 41 1)

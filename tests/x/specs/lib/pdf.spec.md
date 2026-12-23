@@ -212,6 +212,81 @@ cases, so every offset in them is counted, not written by hand.
 ---
     ("1.5" ('dict ("Type" 'name "Pages") ("Kids" 'array ('ref 4 0)) ("Count" . 1)) ('dict ("Type" 'name "Page") ("Parent" 'ref 3 0) ("Rotate" . 270)) (270) ('dict ("Type" 'name "Catalog") ("Pages" 'ref 3 0)))
 
+### an object stream whose first object is an array: the header is read up to its numbers, not into the array
+
+```x
+(do (import x/codec/pdf)
+  (def %pdf-spec-ka "[4 0 R]")
+  (def %pdf-spec-kp "<</Type/Pages/Kids 6 0 R/Count 1>>")
+  (def %pdf-spec-khead
+    (Str8 append "6 0 3 " (Str8 str (+ (Str8 length %pdf-spec-ka) 1))
+                 " 4 " (Str8 str (+ (+ (Str8 length %pdf-spec-ka) (Str8 length %pdf-spec-kp)) 2)) " "))
+  (def %pdf-spec-ktwo
+    (Str8 append %pdf-spec-one "2 0 obj\n"
+      (%pdf-spec-stream (Str8 append "/Type/ObjStm/N 3/First " (Str8 str (Str8 length %pdf-spec-khead)))
+                        (Str8 append %pdf-spec-khead %pdf-spec-ka " " %pdf-spec-kp " <</Type/Page/Parent 3 0 R/Rotate 90>>"))
+      "\nendobj\n"))
+  (def %pdf-spec-krows
+    (Str8 append "00000000" "01" (%pdf-spec-u16 9) "00" "01" (%pdf-spec-u16 (Str8 length %pdf-spec-one)) "00"
+                 "02000201" "02000202" "01" (%pdf-spec-u16 (Str8 length %pdf-spec-ktwo)) "00" "02000200" ">"))
+  (def %pdf-spec-k
+    (%pdf-spec-open
+      (Str8 append %pdf-spec-ktwo "5 0 obj\n"
+        (%pdf-spec-stream "/Type/XRef/Size 7/W[1 2 1]/Root 1 0 R/Filter/ASCIIHexDecode" %pdf-spec-krows)
+        "\nendobj\nstartxref\n" (Str8 str (Str8 length %pdf-spec-ktwo)) "\n%%EOF\n")))
+  (list (Pdf object %pdf-spec-k 6) (Pdf lookup %pdf-spec-k (list (lit ref) 3 0) "Count")
+        (List map (fn (_ p) (Pdf lookup %pdf-spec-k p "Rotate")) (Pdf pages %pdf-spec-k))))
+```
+---
+    (('array ('ref 4 0)) 1 (90))
+
+## writing
+
+### an object written reads back as itself: a name's escapes, a string's NULs, nesting
+
+```x
+(do (import x/codec/pdf) (import x/codec/bytes)
+  (def %pdf-spec-obj
+    (list (lit dict) (pair "A b" (list (lit name) "C#(d)")) (pair "S" (list (lit string) (first (Bytes of-hex "61000a29")) 4))
+          (pair "L" (list (lit array) 1 -2 (list (lit real) "3.5") #t #f () (list (lit ref) 7 1) (list (lit dict))))))
+  (def %pdf-spec-w (Pdf write %pdf-spec-obj))
+  (list %pdf-spec-w (equal? (first (Pdf read (Str8 append %pdf-spec-w " ") 0 (+ (Str8 length %pdf-spec-w) 1))) %pdf-spec-obj)
+        (guard (e (e msg)) (Pdf write (Pdf object %pdf-spec-f 6)))))
+```
+---
+    ("<</A#20b /C#23#28d#29/S <61000a29>/L [1 -2 3.5 true false null 7 1 R <<>>]>>" #t "Pdf: a stream is not written as an object")
+
+### an update after a table: an object replaced, one made null, a table after them reaching the old one
+
+```x
+(do (import x/codec/pdf)
+  (def %pdf-spec-u (Pdf append %pdf-spec-f (list (list 5 0 "<</Type/Page/Parent 4 0 R/Rotate 180>>") (list 7 0 ()))))
+  (def %pdf-spec-ut (%pdf-spec-text %pdf-spec-u))
+  (def %pdf-spec-uf (Pdf open (first %pdf-spec-u) (List ref 2 %pdf-spec-u)))
+  (list (Str8 starts? %pdf-spec-plain %pdf-spec-ut)
+        (Pdf lookup %pdf-spec-uf (list (lit ref) 5 0) "Rotate") (Pdf object %pdf-spec-uf 7)
+        (%pdf-spec-text (Pdf data %pdf-spec-uf (Pdf object %pdf-spec-uf 9)))
+        (List length (Pdf pages %pdf-spec-uf))
+        (Pdf lookup %pdf-spec-uf (Pdf trailer %pdf-spec-uf) "Size")
+        (= (Pdf lookup %pdf-spec-uf (Pdf trailer %pdf-spec-uf) "Prev") %pdf-spec-old)))
+```
+---
+    (#t 180 () "ok" 2 10 #t)
+
+### an update after a cross-reference stream is a stream, numbered past the rest; a packed object replaced, its neighbour still read from its object stream
+
+```x
+(do (import x/codec/pdf)
+  (def %pdf-spec-v (Pdf append %pdf-spec-x (list (list 4 0 (list (lit dict) (pair "Type" (list (lit name) "Page")) (pair "Parent" (list (lit ref) 3 0)) (pair "Rotate" 90))))))
+  (def %pdf-spec-vf (Pdf open (first %pdf-spec-v) (List ref 2 %pdf-spec-v)))
+  (list (List map (fn (_ p) (Pdf lookup %pdf-spec-vf p "Rotate")) (Pdf pages %pdf-spec-vf))
+        (Pdf lookup %pdf-spec-vf (list (lit ref) 3 0) "Count")
+        (List map (fn (_ k) (Pdf lookup %pdf-spec-vf (Pdf trailer %pdf-spec-vf) k)) (list "Type" "Size" "W"))
+        (Pdf lookup %pdf-spec-vf (list (lit ref) 6 0) "Type")))
+```
+---
+    ((90) 1 (('name "XRef") 7 ('array 1 4 2)) ('name "XRef"))
+
 ## refusals
 
 ### no header; no startxref; an encrypted file
