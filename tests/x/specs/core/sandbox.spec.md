@@ -613,3 +613,33 @@ exactly one.
 ```
 ---
     (1 2)
+
+## a class instance in a type-free base
+
+### new answers nil, and writes nothing
+
+A read handler runs in its tokenizer's base, and `(Base make-tok)` makes one
+with no types: neither the instance's type nor its slots' type is found
+there, so `new` answers nil, and writes nothing through it.
+
+```x
+(do
+  (def-class Spot () a b)
+  (def %tb (Base make-tok))
+  (def %tb-tok (prim-ref 'buf 'tok))
+  (def %tb-body ())
+  (set! %tb-body
+    (fn (_ buffer score chr)
+      (if (or (= chr 32) (= chr 10))
+        (do (%buffer-unread buffer) (%score-set score -1 buffer))
+        %tb-body)))
+  (Base make-type %tb "WORD"
+    (list (pair 'analyse
+            (fn (_ buffer score chr)
+              (if (and (>= chr 33) (<= chr 126)) (do (%score-set score -1 buffer) %tb-body) ())))
+          (pair 'read
+            (fn (_ . args) (list (%tb-tok (first args)) (null? (Spot new 1 2)))))))
+  (list (Tok read-str %tb "w") ((Spot new 1 2) a)))
+```
+---
+    ((("w" #t)) 1)
