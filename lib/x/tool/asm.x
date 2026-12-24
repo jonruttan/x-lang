@@ -8,7 +8,7 @@
 (import x/tool/asm-code)
 
 ; Fetch the string prims from the catalogue (ns `str` is de-registered, R5).
-(import x/core/doors obj-ref obj-set! ptr-set! str->sym str-append)
+(import x/core/doors int+ int- int* int< int= int& int| int<< int>> obj-ref obj-set! ptr-set! str->sym str-append type-of)
 
 (import x/type/str)
 
@@ -21,6 +21,15 @@
 ; both spellings now mean the same thing.
 (def mem   (fn (_ base off) (list 'mem (if (pair? base) (first (rest base)) base) off)))
 (def label (fn (_ name)     (list 'label name)))
+
+; The emit path below works on the integer doors.  The generic + - * and the
+; bit operators check their operands' types on every call, and + - * test for
+; overflow as well once the numeric tower has loaded; every operand here is a
+; position in a buffer, a field of an opcode descriptor this assembler wrote,
+; or an operand's value.  The doors do not look at what they are handed, so
+; an operand's value is tested once where it enters: a machine integer goes
+; on as it is, and anything else goes through the generic &, which answers a
+; character's code and refuses the rest.
 
 (def %op-type  (fn (_ op) (first op)))
 (def %op-value (fn (_ op) (first (rest op))))
@@ -61,7 +70,7 @@
 (def %args-key
   (fn (self args acc)
     (if (null? args) acc
-      (self (rest args) (+ (* acc 5) (%op-code (first args)))))))
+      (self (rest args) (int+ (int* acc 5) (%op-code (first args)))))))
 
 ; Signature symbols are built ONCE per distinct operand combination.  The old
 ; path appended a fresh string per operand and interned the result on
@@ -88,10 +97,10 @@
     ; past the capacity wrote into whatever followed the mapping and
     ; died with a segfault somewhere unrelated.  A function that
     ; outgrows its buffer has to say so instead.
-    (if (>= pos (obj-ref asm 2))
+    (if (int< pos (obj-ref asm 2)) ()
       (Err raise 'state "asm: code buffer full (raise the asm-new capacity)" ()))
     (ptr-set! (obj-ref asm 0) pos (& byte 255) 1)
-    (obj-set! asm 1 (+ pos 1))))
+    (obj-set! asm 1 (int+ pos 1))))
 
 ; A whole instruction at a time.  Going through %emit-u8! four times
 ; re-read the position, the capacity and the buffer pointer, and wrote
@@ -104,16 +113,17 @@
 ; written -- a stricter guarantee than the per-byte check it replaces,
 ; which could write a partial instruction and then raise.
 (def %emit-u32-le!
-  (fn (_ asm val)
+  (fn (_ asm given)
+    (def val (if (eq? (type-of given) (type-of 0)) given (& given -1)))
     (def pos (obj-ref asm 1))
-    (if (>= (+ pos 3) (obj-ref asm 2))
+    (if (int< (int+ pos 3) (obj-ref asm 2)) ()
       (Err raise 'state "asm: code buffer full (raise the asm-new capacity)" ()))
     (def buf (obj-ref asm 0))
-    (ptr-set! buf pos            (& val 255) 1)
-    (ptr-set! buf (+ pos 1) (& (>> val 8) 255) 1)
-    (ptr-set! buf (+ pos 2) (& (>> val 16) 255) 1)
-    (ptr-set! buf (+ pos 3) (& (>> val 24) 255) 1)
-    (obj-set! asm 1 (+ pos 4))))
+    (ptr-set! buf pos                 (int& val 255) 1)
+    (ptr-set! buf (int+ pos 1) (int& (int>> val 8) 255) 1)
+    (ptr-set! buf (int+ pos 2) (int& (int>> val 16) 255) 1)
+    (ptr-set! buf (int+ pos 3) (int& (int>> val 24) 255) 1)
+    (obj-set! asm 1 (int+ pos 4))))
 
 ; A LIST of bytes in one call: single capacity check against the last
 ; byte, one position update.  The x86-64 backend's variable-length
@@ -123,16 +133,17 @@
 ; checks and position writes.
 (def %emit-bytes!
   (fn (_ asm bytes)
-    (def n ((fn (self k xs) (if (null? xs) k (self (+ k 1) (rest xs)))) 0 bytes))
+    (def n ((fn (self k xs) (if (null? xs) k (self (int+ k 1) (rest xs)))) 0 bytes))
     (def pos (obj-ref asm 1))
-    (if (>= (+ pos (- n 1)) (obj-ref asm 2))
+    (if (int< (int+ pos (int- n 1)) (obj-ref asm 2)) ()
       (Err raise 'state "asm: code buffer full (raise the asm-new capacity)" ()))
     (def buf (obj-ref asm 0))
     ((fn (self p xs)
-       (unless (null? xs)
-         (do (ptr-set! buf p (& (first xs) 255) 1)
-             (self (+ p 1) (rest xs))))) pos bytes)
-    (obj-set! asm 1 (+ pos n))))
+       (if (null? xs) ()
+         (do (def b (first xs))
+             (ptr-set! buf p (int& (if (eq? (type-of b) (type-of 0)) b (& b -1)) 255) 1)
+             (self (int+ p 1) (rest xs))))) pos bytes)
+    (obj-set! asm 1 (int+ pos n))))
 
 (def %emit-u64-le!
   (fn (_ asm val)
@@ -217,6 +228,28 @@
   (arch-x86-64? (import x/tool/asm/x86_64))
   (arch-arm? (import x/tool/asm/arm32))
   (#t ()))
+
+; asm-emit! finds a mnemonic by walking the table from its front, once for
+; every instruction, so the ones compiled code is mostly made of go first:
+; the entries NAMES lists, in that order, then the rest as the backend wrote
+; them.  A name the backend has no entry for is passed over.
+(if (null? %arch) ()
+  (%set-first! %arch
+    ((fn (_ table names)
+       (def in?
+         (fn (self k ks) (if (null? ks) #f (if (eq? k (first ks)) #t (self k (rest ks))))))
+       (def others
+         (fn (self es)
+           (if (null? es) ()
+             (if (in? (first (first es)) names) (self (rest es))
+               (pair (first es) (self (rest es)))))))
+       ((fn (self ns)
+          (if (null? ns) (others table)
+            ((fn (_ e tail) (if (null? e) tail (pair e tail)))
+             (%asm-assq (first ns) table) (self (rest ns)))))
+        names))
+     (first %arch)
+     '(mov ldr add lslv mul str blr asrv sub b cmp and))))
 
 (doc (def asm-backend? (fn (_) (not (null? %arch))))
   (returns BOOL "Whether this platform has an assembler backend")

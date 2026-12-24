@@ -4,7 +4,7 @@
 
 ; --- Register aliases ---
 ; Fetch the ptr/ffi prims from the catalogue (ns `ptr`/`ffi` are de-registered, R5).
-(import x/core/doors ptr-ref ptr-set!)
+(import x/core/doors int+ int- int= int& int| int<< int>> ptr-ref ptr-set! type-of)
 
 (def x0  (reg 0))  (def x1  (reg 1))  (def x2  (reg 2))  (def x3  (reg 3))
 (def x4  (reg 4))  (def x5  (reg 5))  (def x6  (reg 6))  (def x7  (reg 7))
@@ -32,7 +32,7 @@
 ; bounds and coercion (List ref) provides buy nothing here; the field
 ; walk below destructures in ONE pass instead of re-walking per element.
 (def %arm64-nth
-  (fn (self n xs) (if (= n 0) (first xs) (self (- n 1) (rest xs)))))
+  (fn (self n xs) (if (int= n 0) (first xs) (self (int- n 1) (rest xs)))))
 
 ; --- Encoder: build 32-bit instruction word from descriptor ---
 ; Descriptor: (base-opcode (arg-idx bit-pos bit-width shift) ...)
@@ -40,33 +40,33 @@
   (fn (_ asm descriptor args)
     (def word (first descriptor))
     (def fields (rest descriptor))
+    ; One step a field, in the step's own frame: a let here builds a function
+    ; for every field of every instruction.
     (def %enc
       (fn (self flds w)
         (if (null? flds) w
-          (let ((f (first flds)))
+          (do
+            (def f (first flds))
             (def r1 (rest f))
             (def r2 (rest r1))
             (def r3 (rest r2))
             (def r4 (rest r3))
-            (def idx   (first f))
-            (def pos   (first r1))
             (def width (first r2))
-            (def sh    (first r3))
-            (def arg (%arm64-nth idx args))
-            ; Field may have 5th element: sub-index into operand
-            (def sub (if (null? r4) 0 (first r4)))
-            (def val
-              (if (eq? (%op-type arg) 'label)
+            (def arg (%arm64-nth (first f) args))
+            (def given
+              (if (eq? (first arg) 'label)
                 (do
-                  (def ptype (if (= width 26) 'arm64-rel 'arm64-rel19))
-                  (asm-patch! asm 4 ptype (%op-value arg))
+                  (asm-patch! asm 4 (if (int= width 26) 'arm64-rel 'arm64-rel19) (first (rest arg)))
                   0)
-                (if (= sub 0)
-                  (%op-value arg)
-                  (%arm64-nth (+ sub 1) arg))))
-            (def mask (- (<< 1 width) 1))
-            (def bits (<< (& (>> val sh) mask) pos))
-            (self (rest flds) (| w bits))))))
+                ; Field may have 5th element: sub-index into operand
+                (if (null? r4) (first (rest arg))
+                  (if (int= (first r4) 0) (first (rest arg))
+                    (%arm64-nth (int+ (first r4) 1) arg)))))
+            ; the one value here that the caller supplied: see asm.x's emit path
+            (def val (if (eq? (type-of given) (type-of 0)) given (& given -1)))
+            (self (rest flds)
+              (int| w (int<< (int& (int>> val (first r3)) (int- (int<< 1 width) 1))
+                             (first r1))))))))
     (%emit-u32-le! asm (%enc fields word))))
 
 ; --- MOVZ encoder: load 16-bit immediate into register ---
@@ -75,22 +75,23 @@
     (def rd (%op-value (first args)))
     (def val (%op-value (first (rest args))))
     ; MOVZ X<d>, #<imm16> = 0xD2800000 | (imm16 << 5) | Rd
-    (def word (| 3531603968 (| (<< (& val 65535) 5) (& rd 31))))
+    (def word (int| 3531603968 (int| (int<< (& val 65535) 5) (& rd 31))))
     (%emit-u32-le! asm word)))
 
 ; --- Load 64-bit immediate into register (MOVZ + 3 MOVK) ---
 ; Used for loading function addresses and large constants
 (def asm-load-imm64!
   (fn (_ asm rd-reg val)
-    (def rd (if (pair? rd-reg) (%op-value rd-reg) rd-reg))
+    (def rd (& (if (pair? rd-reg) (%op-value rd-reg) rd-reg) 31))
+    (def v (if (eq? (type-of val) (type-of 0)) val (& val -1)))
     ; MOVZ Xd, #bits[15:0]
-    (%emit-u32-le! asm (| 3531603968 (| (<< (& val 65535) 5) (& rd 31))))
+    (%emit-u32-le! asm (int| 3531603968 (int| (int<< (int& v 65535) 5) rd)))
     ; MOVK Xd, #bits[31:16], LSL #16
-    (%emit-u32-le! asm (| 4070572032 (| (<< (& (>> val 16) 65535) 5) (& rd 31))))
+    (%emit-u32-le! asm (int| 4070572032 (int| (int<< (int& (int>> v 16) 65535) 5) rd)))
     ; MOVK Xd, #bits[47:32], LSL #32
-    (%emit-u32-le! asm (| 4072669184 (| (<< (& (>> val 32) 65535) 5) (& rd 31))))
+    (%emit-u32-le! asm (int| 4072669184 (int| (int<< (int& (int>> v 32) 65535) 5) rd)))
     ; MOVK Xd, #bits[63:48], LSL #48
-    (%emit-u32-le! asm (| 4074766336 (| (<< (& (>> val 48) 65535) 5) (& rd 31))))))
+    (%emit-u32-le! asm (int| 4074766336 (int| (int<< (int& (int>> v 48) 65535) 5) rd)))))
 
 ; --- Opcode table ---
 ; Constants verified with: python3 -c "print(hex(N))"
@@ -478,10 +479,10 @@
 ; route tripled a big build's allocation when it briefly carried these).
 (def asm-push!
   (fn (_ asm r)
-    (%emit-u32-le! asm (| 4162785248 (& (first (rest r)) 31)))))  ; 0xF81F0FE0|Rt
+    (%emit-u32-le! asm (int| 4162785248 (& (first (rest r)) 31)))))  ; 0xF81F0FE0|Rt
 (def asm-pop!
   (fn (_ asm r)
-    (%emit-u32-le! asm (| 4165011424 (& (first (rest r)) 31)))))  ; 0xF84107E0|Rt
+    (%emit-u32-le! asm (int| 4165011424 (& (first (rest r)) 31)))))  ; 0xF84107E0|Rt
 
 ; asm-prologue!: save x29 (fp) and x30 (lr), and x19-x22, set up frame.
 ; The portable model's x23 and x24 are callee-saved too, on every target,

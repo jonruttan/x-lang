@@ -8,7 +8,7 @@
 ; two accessors emit exports.
 (import x/tool/compile/emit compile-fvars-set! compile-fvar-lookup)
 ; Fetch the raw-object prims from the catalogue (ns `obj` is de-registered, R5).
-(import x/core/doors ffi-dlopen ffi-dlsym int% io-write-to-str obj->ptr ptr->int ptr-call ptr-set-word! str->sym type-of image-recache-hook! image-transient!)
+(import x/core/doors ffi-dlopen ffi-dlsym int+ int% io-write-to-str obj->ptr ptr->int ptr-call ptr-set-word! str->sym type-of image-recache-hook! image-transient!)
 (def %make-callable (prim-ref 'obj 'make-callable))
 
 ; Fetch the string prims from the catalogue (ns `str` is de-registered, R5).
@@ -508,7 +508,7 @@
       (fn (self ps idx)
         (if (null? ps)
           (Err raise 'value (Str append "asm-compile: unbound: " (symbol->str name)) ())
-          (if (eq? name (first ps)) idx (self (rest ps) (+ idx 1))))))
+          (if (eq? name (first ps)) idx (self (rest ps) (int+ idx 1))))))
     ; THE SELF PARAM IS ARG SLOT 0.  A looping analyser state must RETURN
     ; ITSELF -- the tokenizer's replace-analyser protocol loops by handing the
     ; same handler back -- and an fvar cannot self-reference (the pointer does
