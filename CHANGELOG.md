@@ -5,6 +5,177 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-12-24
+
+**Making a class instance inside a read handler no longer crashes.**
+([#1652]) A handler on a `(Base make-tok)` base that made an instance,
+or raised an `Err`, died with SIGSEGV; `new` there answers nil, as it
+did in 0.71.0.
+
+**The assembler's emit path works on the integer doors.** ([#1651])
+Compiling a function with an empty cache spends less time emitting its
+code. The seven engines a TLS connect builds, on arm64 with an empty
+cache: 24.7 s -> 13.2 s. The code emitted is unchanged on arm64 and
+x86-64.
+
+**Raw HTML comes back from a PDF.** ([#1643]) `PdfWrite` no longer drops
+an `html-block` or `html-inline`: it paints nothing for it and holds its
+text, as it was, where it stood.  `PdfText` reads it back in place, an
+inline among its line's text and inside a link when it was in one, so
+a document with raw HTML survives a trip through a PDF.
+
+**Html blocks and Css blocks lay out an element tree as it is.**
+([#1642]) (Html blocks TREE) answers the blocks (Html parse) gives, and
+(Css blocks TREE FETCH) those (Css page) gives, for a tree changed after
+the parse with x/codec/dom's writes.
+
+**A bounded base refuses a call of a value that is not a function.**
+([#1641]) A script that called a string, a number, a list or a node ran
+its class's method unchecked, or the engine's own handler, which can
+read past a string's end.  It now raises "bounded base: only a function
+can be called".  A function given with (bb bind) still makes its own
+method calls, and can make values of the caller's types, which ended
+the process before.  A bounded base now needs the assembler lane
+(native/jit).
+
+**Light spec jobs run beside a full heavy cap.** ([#1646]) The spec
+runner under `PARALLEL` starts light jobs while the heavy cap
+(`SPEC_HEAVY_JOBS`) is full, where they waited for every heavy job to
+finish.  A suite with many weighted files finishes sooner at the same
+`PARALLEL_JOBS` and `SPEC_HEAVY_JOBS`.
+
+**`List range`, `List repeat` and `List times` count on the integer
+doors.** ([#1647]) `(List range 0 100)`: 0.55 ms and 6,976 objects ->
+0.18 ms and 2,359 objects.
+
+**`apropos`, and `help` on a name with no entry, no longer walk the
+registry once for every documented name, and reading a ruled table out
+of a PDF asks each pair of rules whether they meet once.** ([#1647]) The
+doc spec file: 28 s -> 6 s. A 50-row table read back by
+`PdfText parse`: 7.3 s -> 2.7 s.
+
+**The Host /proc fixture no longer links to / and /tmp.** ([#1640]) An
+editor or `find -L` over the checkout stays inside the fixture.
+
+**Pdf reads an object stream whose first object is an array.** ([#1638])
+Such a stream's objects all failed with "an object ends early".
+
+**Pdf writes an object's syntax and appends an incremental update.**
+([#1638]) `(Pdf write x)` reads back with `(Pdf read)` as the same
+object, and `(Pdf append f objects)` answers the file with the objects
+written after its own bytes, under a cross-reference table or stream to
+match the file's, so `(list n g ())` takes object n away.
+
+**A field read or write in a method costs the same wherever the field
+stands, and far less.** ([#1635]) An instance holds its declared fields
+in numbered slots, and a method's `(field 'name)` and
+`(set-field! 'name v)` with the name written out are the slot read and
+write themselves. On a 12-field class, reading the last field fell from
+12.1 us to 0.18 us and writing it from 15.9 us to 1.1 us; the first
+field's read fell from 1.8 us to 0.15 us. An accessor passed as a value
+or given a computed name still works, finding the slot by name, and a
+key `set-field!` adds beyond the declared fields still lives on that
+one instance.
+
+**Doc strings can run over several lines, and they are Markdown.**
+([#1637]) The indentation a doc's later lines carry in the source is
+taken out before the text is shown, so a long description wraps at the
+editor's width instead of running off it. `help` listings show the
+first paragraph on one line and `(help name)` shows the whole text; the
+reference pages render it as Markdown, and the man pages as paragraphs.
+`(Doc clean s)` and `(Doc summary s)` answer the cleaned text and the
+summary. The Sublime Text and VS Code grammars colour Markdown inside
+doc prose, and the Sublime syntax, which `.gitignore` had kept out of
+the repository, is now tracked. A one-line doc reads and renders
+exactly as before.
+
+**Tab goes through a listed completion, and a completer can say how a
+name is written back.** ([#1636]) After the second Tab lists the names,
+in columns now, each Tab writes the next one over the word and
+Shift-Tab the one before; Enter keeps the one shown without running the
+line and ctrl-g puts back what was typed. A completer may answer its
+typed text as (raw meant write), so a lang can write a name back
+quoted: x-ash puts `Star Trek` back as `"Star Trek"`.
+
+**A reduction of a small tensor costs about half the objects it did.**
+([#1634]) Tensor sum, mean and the other reductions find their compiled
+kernel without walking every kernel's lane, so a Table aggregate of
+many small groups allocates about a fifth less.
+
+**A picture among text comes back from a PDF in its line.** ([#1632])
+`PdfWrite` sets an image inside a paragraph, a heading or a table's
+cell on the line, its bottom on the baseline, made smaller to the
+text's size when it is taller, and `PdfText` reads it back as an
+`(image ...)` among the line's inlines, inside a link when it was in
+one.  A paragraph that is one picture is set and read as before.
+
+- Transformer on Metal no longer runs the eight-column layer kernel,
+  which could stop a pass with a GPU hang error; Metal takes four
+  columns, as it did when measured. ([#1633])
+
+**Dom changes a page's element tree.** ([#1630]) `(Dom text!)`,
+`(Dom attr!)`, `(Dom append!)` and `(Dom remove!)` set a node's text,
+set or take away an attribute, and add and take out a child;
+`(Dom element)` and `(Dom run)` make a node to add. `(Css style!)` run
+again after a change works the styles out from the tree as it stands.
+
+**BoundedBase is a base for code that is not trusted.** ([#1631]) The
+new x/type/bounded-base makes a fresh base and writes over every word
+in it: a word a script gets checks its arguments and raises a string,
+and every other word of the base raises by its name. `(bb eval FORM)`
+runs a form, `(bb bind NAME VALUE)` gives a script a word of the
+caller's, and `(bb steps! N)` limits how many calls a script makes. Of
+138 small forms run in a fresh `(Base make)`, 46 end the process; none
+does in a bounded base. A step of a loop costs 55 objects against 8 in
+a fresh base. A script that calls itself thousands deep without a tail
+call still ends the process.
+
+**Sublime Text and VS Code highlight x-lang.** ([#1628]) editors/ holds
+a Sublime Text syntax and a VS Code or Codium extension for .x and .xon
+files, with install steps in editors/README.md. Constructs, classes,
+privates, numbers in every tower form, characters, regexes and quote
+forms each have their colour, and the code in a #"..." hole is coloured
+as code. The construct names come from lib/x/constructs.x:
+tools/dev/editor-grammars.x rewrites them, and with --check fails when
+a grammar has fallen behind.
+
+**A Tensor or Matrix operation on small operands costs about a fifth of
+what it did.** ([#1627]) A 13 by 2 Matrix plus a row makes 4,000
+objects in 0.66 ms, down from 20,000 in 1.95 ms: the per-operation
+closures are written in match, def and fn, and a kernel's lane is found
+at the front of the lanes once it has been used. Constructing an
+instance of a class with no `%init` hook no longer walks the class's
+methods to find that out: a Tensor instance costs 240 objects, down
+from 870.
+
+**`def-class` refuses a marked field beside a same-named method with
+another mark.** ([#1629]) `(protected row)` with a public
+`(method row ...)` used to make the method protected, since the method
+takes the name's one door and the mark belongs to the name; it now
+errors naming both marks.  A read-only field is a plain field with a
+same-named reader method.
+
+[#1627]: https://github.com/jonruttan/x-lang/pull/1627
+[#1628]: https://github.com/jonruttan/x-lang/pull/1628
+[#1629]: https://github.com/jonruttan/x-lang/pull/1629
+[#1630]: https://github.com/jonruttan/x-lang/pull/1630
+[#1631]: https://github.com/jonruttan/x-lang/pull/1631
+[#1632]: https://github.com/jonruttan/x-lang/pull/1632
+[#1633]: https://github.com/jonruttan/x-lang/pull/1633
+[#1634]: https://github.com/jonruttan/x-lang/pull/1634
+[#1635]: https://github.com/jonruttan/x-lang/pull/1635
+[#1636]: https://github.com/jonruttan/x-lang/pull/1636
+[#1637]: https://github.com/jonruttan/x-lang/pull/1637
+[#1638]: https://github.com/jonruttan/x-lang/pull/1638
+[#1640]: https://github.com/jonruttan/x-lang/pull/1640
+[#1641]: https://github.com/jonruttan/x-lang/pull/1641
+[#1642]: https://github.com/jonruttan/x-lang/pull/1642
+[#1643]: https://github.com/jonruttan/x-lang/pull/1643
+[#1646]: https://github.com/jonruttan/x-lang/pull/1646
+[#1647]: https://github.com/jonruttan/x-lang/pull/1647
+[#1651]: https://github.com/jonruttan/x-lang/pull/1651
+[#1652]: https://github.com/jonruttan/x-lang/pull/1652
+
 ## [0.71.0] - 2026-12-18
 
 **Tls13 connect and over take the roots a server's chain may end at.**
