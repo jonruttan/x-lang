@@ -1953,11 +1953,16 @@
 ; a constructing default ((Set make), (list 1 2)) is fresh per instance while a
 ; quoted one ('(1 2)) is the one literal, exactly as quote means; null? on the
 ; box distinguishes a supplied 0/nil from a missing key.
+;
+; Nil when obj-make is: it finds FIELDS by handle in the CURRENT base's types,
+; and a type-free base (Base make-tok, whose read handlers run in it) has none.
+; obj-set! is compiled with no check of its operand, so writing a nil there
+; stores through address 0.  type-make-instance answers nil in such a base too,
+; so the instance is nil either way.
 (def %init-fields
   (fn (_ fields at inits e eval?)
     (def n (%length fields))
     (def slots (obj-make %slots-type (int+ n 2)))
-    (obj-set! slots 0 (int+ n 1))
     (def fill
       (fn (loop fields at)
         (match
@@ -1971,7 +1976,10 @@
                  (loop (rest fields) (rest at)))
                (rest (first fields))
                (%opt-cell (first (first fields)) inits))))))
-    (fill fields at)))
+    (if (null? slots)
+      ()
+      (do (obj-set! slots 0 (int+ n 1))
+          (fill fields at)))))
 
 (doc class-call-handler "Make the call handler that gives a type's values method dispatch: (value selector args...) calls the class's static method, subject-last, and any other call form is echoed as data."
   (param class CLASS "The class whose static methods answer the value's messages")
