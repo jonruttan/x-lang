@@ -1,0 +1,18 @@
+# Scratch: how long each macOS runner label waits for a runner.  Runs only
+# on this branch; not for merging.
+name: macos runner wait
+on:
+  push:
+    branches: [scratch/macos-runner-wait]
+jobs:
+  wait:
+    name: ${{ matrix.os }} (${{ matrix.n }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-15-intel, macos-26-intel]
+        n: [1, 2]
+    steps:
+      - run: sw_vers && uname -m
