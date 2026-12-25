@@ -194,3 +194,14 @@ baseline 15 down; bold is font 1, 12 a byte, the same line; code is font 2,
 ```
 ---
     ((0 0 20 15 ((0 50 "[alt]" 0 3336 0))))
+
+### a type=button is its text in brackets, one bold piece numbered as a link is
+
+```x
+(do (import x/codec/layout) (import x/codec/html) (import x/tui/style)
+  (def lsf (Layout surface (fn (_ s l m) (if m 2 (if (> l 0) 3 (if (Style has? s 'bold) 1 0)))) (fn (_ t f) (* (List ref f '(10 12 8 20)) (Str8 length t))) () (fn (_ f) (List ref f '(20 20 18 40))) (fn (_ f) (List ref f '(15 15 14 30))) (fn (_ d) (if (str=? d "p.png") (pair 300 100) ())) ()))
+  (def l (Layout make (Html parse "<button type=button value=1>Go</button>") 200 lsf))
+  (list (List map (fn (_ r) (List ref 2 r)) (List ref 4 (first (Layout lines-in l 0 20)))) (List map (fn (_ k) (List ref 2 k)) (Layout links l))))
+```
+---
+    (("[Go]") (((0 0 48 20))))

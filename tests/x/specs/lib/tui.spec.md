@@ -122,6 +122,15 @@ On the last row, where the cells end, and on a row above a wide character the ne
 ---
     (("Name: Ann Lee_____________" "***_________________" "[X] yes ( ) no [Two] [Go now]" "u [Submit]") (("n" ((0 6 20))) ("p" ((1 0 20))) ("c" ((2 0 3))) ("r" ((2 8 3))) ("s" ((2 15 5))) ("b" ((2 21 8))) ("/u" ((3 0 1))) (() ((3 2 8)))) 0 1 'field 0)
 
+### a type=button is its text in brackets, or its value, and nothing between them with neither
+
+```x
+(do (import x/codec/html) (import x/tui/page)
+  (Page line-text (Page markdown (Html parse "<button type=button value=1>Go</button> <input type=button value=Do> <button type=button></button>") 30) 0))
+```
+---
+    "[Go] [Do] []"
+
 ### a table is a grid: its columns as wide as their widest cells when they fit, sharing the width when they do not, a rule under a header row, a column aligned, a link in a cell numbered in reading order
 
 ```x
