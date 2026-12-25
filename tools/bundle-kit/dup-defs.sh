@@ -43,7 +43,8 @@
 # Its provide binds in the root the exports it marks (global NAME) and the
 # exports that are classes (lib/x/boot/module.x); there a plain def of the
 # same name in an unscoped file is exactly the collision this check is for.
-# Any other export stays the module's own, reached with a selective import.
+# Any other export stays the module's own, reached with a selective import,
+# and so does a class marked (own NAME).
 # A module may be written in several files, each headed with its name, and
 # they are one environment: one unit here, so a private name defined
 # differently in two of them is the collision it would be in one.
@@ -106,16 +107,18 @@ _FILES="$_FILES $_SCRIPTS"
 # so one unit here -- then a G line per export the file marks (global NAME)
 # and an E line per plain export, by module.  The marks are folded to @NAME
 # first, so a provide list runs to its first `)`; comments are stripped a
-# line at a time.
+# line at a time.  An export marked (own NAME), folded to =NAME, gets no
+# line: a class so marked is not bound in the root.
 _scoped_provides() {
 	# shellcheck disable=SC2086
 	for _f in $(grep -l '^(module ' $_FILES /dev/null); do
 		_m=$(sed -n 's/^(module \([^ )]*\)).*/\1/p' "$_f" | head -1)
 		printf 'S\t%s\t%s\n' "$_f" "$_m"
-		sed 's/;.*$//' "$_f" | tr '\n' ' ' | sed 's/(global \([^()]*\))/@\1/g' \
+		sed 's/;.*$//' "$_f" | tr '\n' ' ' | sed -e 's/(global \([^()]*\))/@\1/g' -e 's/(own \([^()]*\))/=\1/g' \
 			| grep -o '(provide [^)]*' \
 			| awk -v m="$_m" '{ for (i = 3; i <= NF; i++)
 				if ($i ~ /^@/) printf "G\t%s\t%s\n", m, substr($i, 2)
+				else if ($i ~ /^=/) continue
 				else printf "E\t%s\t%s\n", m, $i }'
 	done
 }

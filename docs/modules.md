@@ -39,6 +39,18 @@ second module that provides a name another owns is refused, naming both,
 unless it is re-exporting the very same object (the way `x/core` re-exports
 its submodules' names).
 
+A class the list marks `(own NAME)` is not bound in the root. It stays the
+module's own, as a plain export does, and an importer names it:
+
+```x
+(provide editor/line (own Line))     ; in the module
+(import editor/line Line)            ; in each file that uses it
+```
+
+The mark is for a class whose name another module's class has in the root,
+so that one program can load both. The importer's `Line` is its own
+binding, and the root's is the other module's everywhere else.
+
 ### `import`
 
 Loads a module by name, with deduplication:
@@ -195,9 +207,10 @@ The resolution rule is: `lib/<module-name>.x` where slashes in the module name b
 A file whose **first form** is `(module NAME)` is a *scoped module*: its
 top-level definitions live in an environment of their own, a child of the
 root, and only what `provide` lists leaves it -- to the root for a class or
-a `(global NAME)`, to an importer for any other export. Everything else — a
-private helper, module state, an intermediate — stays inside the module and
-cannot be seen or clobbered from outside. Two scoped modules may use the
+a `(global NAME)`, to an importer for any other export and for a class
+marked `(own NAME)`. Everything else — a private helper, module state, an
+intermediate — stays inside the module and cannot be seen or clobbered from
+outside. Two scoped modules may use the
 same private name without collision, and export the same plain name too.
 
 ```x
@@ -287,7 +300,7 @@ Two extensions to the rule:
 | from | how |
 |---|---|
 | anywhere, a class or a `(global NAME)` export | by name: `provide` binds both in the root |
-| an importer, any other export | `(import x/type/str append)` copies it into the importer's own environment |
+| an importer, any other export, or a class marked `(own NAME)` | `(import x/type/str append)` copies it into the importer's own environment |
 | hot code in the root, a module's exports | the same selective import; an unscoped importer's environment is the root, so the copy is a root binding, as `num/tower.x` takes the number modules' operations |
 | code that wants the whole module | `(def S (module x/type/str))` then `(S append a b)`, a dispatch per call |
 | a spec, or a tool that drives the module's internals | `(eval (lit NAME) (module M))`; the module grows no public surface for either |
@@ -315,7 +328,8 @@ sides and the name.
       provide: x/foo exports map, owned by x/core/list
 
   The same module providing again is a reload and rebinds. A re-export of
-  the very object the owner bound binds nothing new.
+  the very object the owner bound binds nothing new. Two classes of one
+  name load together when one module marks its class `(own NAME)`.
 - **Import against import.** One binding per name per environment. An
   import of a name the importer already binds to a different object is
   refused, whether the earlier binding came from another module or its own
