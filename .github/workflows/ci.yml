@@ -239,13 +239,15 @@ jobs:
         run: make conformance
       # Doctest ratchet (#16): every (example ...) in the doc registry is an
       # executable contract; a stale example is a red build, not quiet rot.
-      - name: Doctests
+      # Linux runs them in the doctests job.
+      - name: Doctests (macOS)
+        if: runner.os == 'macOS'
         run: make doctest
         # One spec file per module, each its own process, so they run side by
         # side as the x-lang specs do; the arm/v7 leg already runs them so.
         env:
           PARALLEL: "1"
-          SPEC_HEAVY_JOBS: ${{ runner.os == 'Linux' && '1' || '2' }}
+          SPEC_HEAVY_JOBS: "2"
       # spec.md's worked examples (#70 seam 2), same extract-and-execute
       # shape.  In `make test` and the release gate since promotion day but
       # absent here until #330 -- so a drifting example surfaced at RELEASE
@@ -269,6 +271,37 @@ jobs:
       # job is a free choice.
       - name: Tool specs
         run: make test-tools
+
+  # The doctests on Linux, beside the specs legs rather than inside them:
+  # there they took four to five and a half minutes of a leg that comes
+  # within a minute of its cap on a slow runner (2026-12-23).  macOS runs
+  # them as a step of its specs leg, as it does the examples in gates: a
+  # hosted macOS runner is the scarce thing.
+  doctests:
+    name: doctests (${{ matrix.os }})
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.tested != 'true' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    # The arm64 leg reports and does not gate, as in specs.
+    continue-on-error: ${{ matrix.os == 'ubuntu-24.04-arm' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Acquire the engine
+        run: make engine
+      - name: Build
+        run: make
+      - name: Doctests
+        run: make doctest
+        # One spec file per module, each its own process, side by side as the
+        # x-lang specs run, at the width the specs legs have on Linux.
+        env:
+          PARALLEL: "1"
+          SPEC_HEAVY_JOBS: "1"
 
   gates:
     name: gates (${{ matrix.os }})
