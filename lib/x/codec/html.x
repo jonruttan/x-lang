@@ -24,16 +24,17 @@
 ;
 ;   input                     TYPE text, search, password, email, url,
 ;                             number, hidden, checkbox, radio, file or
-;                             submit (an unknown type is text; a button,
+;                             submit or button (an unknown type is text; a
 ;                             reset or image input is nothing), VALUE its
 ;                             value ("on" for a box, "Submit" for a button,
 ;                             "" for a file, whose value a page cannot set)
 ;   textarea                  TYPE textarea, VALUE its text
 ;   select                    TYPE select, OPTIONS its options, each
 ;                             (VALUE . LABEL), VALUE the selected one's
-;   button                    TYPE submit, VALUE its value or its text,
-;                             OPTIONS its one (VALUE . TEXT) (a button or
-;                             reset button is nothing)
+;   button                    TYPE submit, or button for a type=button, which
+;                             sends no form, VALUE its value or its text,
+;                             OPTIONS its one (VALUE . TEXT) (a reset button is
+;                             nothing)
 ;
 ; NAME is the name attribute or nil, ON whether a checkbox or radio is
 ; checked, and FORM the form the field is in, (INDEX ACTION METHOD
@@ -617,8 +618,8 @@
   (list (pair "text" (lit text)) (pair "search" (lit search)) (pair "password" (lit password))
         (pair "email" (lit email)) (pair "url" (lit url)) (pair "number" (lit number))
         (pair "hidden" (lit hidden)) (pair "checkbox" (lit checkbox)) (pair "radio" (lit radio))
-        (pair "file" (lit file)) (pair "submit" (lit submit))))
-; An input's field: an unknown type is text; a button, reset or image input
+        (pair "file" (lit file)) (pair "submit" (lit submit)) (pair "button" (lit button))))
+; An input's field: an unknown type is text; a reset or image input
 ; is nil.  A file input's value is "": a page cannot name the file.
 (def %ht-input
   (fn (_ x)
@@ -626,7 +627,7 @@
     (def hit (%ht-assoc kind %ht-input-types))
     (def type
       (match ((not (null? hit)) (rest hit))
-             ((%ht-member? kind (list "button" "reset" "image")) ())
+             ((%ht-member? kind (list "reset" "image")) ())
              (#t (lit text))))
     (match
       ((null? type) ())
@@ -662,18 +663,19 @@
            (#t (walk (rest kids) out))))
        (%ht-kids x) ()))
     (%ht-field (lit select) x (match ((null? chosen) "") (#t chosen)) #f (%reverse options))))
-; A button's field: a submit button's value, else its text, with its text
-; as the one option's label, since the two differ; a button or reset
-; button is nil.
+; A button's field: its value, else its text, with its text as the one
+; option's label, since the two differ; a submit button with no text reads
+; Submit, one of type=button is empty, and one of any other type is nil.
 (def %ht-button
   (fn (_ x)
     (def kind (%ht-lower (%ht-attr-or x "type" "submit")))
+    (def type (match ((str=? kind "button") (lit button)) (#t (lit submit))))
     (match
-      ((not (str=? kind "submit")) ())
+      ((not (%ht-member? kind (list "submit" "button"))) ())
       (#t ((fn (_ label)
-             ((fn (_ value) (%ht-field (lit submit) x value #f (list (pair value label))))
+             ((fn (_ value) (%ht-field type x value #f (list (pair value label))))
               (%ht-attr-or x "value" label)))
-           ((fn (_ t) (match ((str=? t "") "Submit") (#t t))) (%ht-label x)))))))
+           ((fn (_ t) (match ((str=? t "") (match ((eq? type (lit submit)) "Submit") (#t ""))) (#t t))) (%ht-label x)))))))
 ; The field F (or nil) onto OUT; after one that is drawn a space is a space.
 (def %ht-field-onto
   (fn (_ f sp out)
@@ -973,7 +975,7 @@
     (see parse) (see tree) (see blocks) (see title))
   (static
     (method parse (self (param text STRING "HTML text"))
-      (doc "Parse HTML into a list of blocks as (Markdown parse) answers them: (heading LEVEL INLINES), (paragraph INLINES), (code-block INFO TEXT), (block-quote BLOCKS), (list ORDERED? START TIGHT? ITEMS) with each item a list of blocks, (thematic-break), (table HEADER? ALIGNS ROWS) with each row a list of cells and each cell its inlines, a caption a paragraph before it.  Inlines are strings and (emph INLINES), (strong INLINES), (code TEXT), (link HREF TITLE INLINES), (image SRC TITLE INLINES) for an img, INLINES its alt text, (hardbreak), and a form's fields, (field TYPE NAME VALUE ON OPTIONS FORM): TYPE text, search, password, email, url, number, hidden, file, textarea, checkbox, radio, select or submit, ON whether a box is checked, OPTIONS a select's (VALUE . LABEL) options or a button element's one, FORM the form's (INDEX ACTION METHOD ENCODING), ENCODING multipart or urlencoded, or nil.  Tolerant of unclosed p, li, td and th, attributes in either quote or none, and names in any case; head, script, style and comments are dropped, entities decoded, white space collapsed."
+      (doc "Parse HTML into a list of blocks as (Markdown parse) answers them: (heading LEVEL INLINES), (paragraph INLINES), (code-block INFO TEXT), (block-quote BLOCKS), (list ORDERED? START TIGHT? ITEMS) with each item a list of blocks, (thematic-break), (table HEADER? ALIGNS ROWS) with each row a list of cells and each cell its inlines, a caption a paragraph before it.  Inlines are strings and (emph INLINES), (strong INLINES), (code TEXT), (link HREF TITLE INLINES), (image SRC TITLE INLINES) for an img, INLINES its alt text, (hardbreak), and a form's fields, (field TYPE NAME VALUE ON OPTIONS FORM): TYPE text, search, password, email, url, number, hidden, file, textarea, checkbox, radio, select, submit or button, ON whether a box is checked, OPTIONS a select's (VALUE . LABEL) options or a button element's one, FORM the form's (INDEX ACTION METHOD ENCODING), ENCODING multipart or urlencoded, or nil.  Tolerant of unclosed p, li, td and th, attributes in either quote or none, and names in any case; head, script, style and comments are dropped, entities decoded, white space collapsed."
         (returns LIST "The page's blocks")
         (example "(Html parse \"<UL><li>one<li><a href=/u title='t'>two</a></UL>\")" "(('list #f () #t ((('paragraph (\"one\"))) (('paragraph (('link \"/u\" \"t\" (\"two\"))))))))")
         (example "(Html parse \"<pre>\\nx &lt; y\\n</pre><hr><blockquote>q</blockquote>\")" "(('code-block \"\" \"x < y\\n\") ('thematic-break) ('block-quote (('paragraph (\"q\")))))")

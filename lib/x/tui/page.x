@@ -20,8 +20,8 @@
 ; across lines: a text field as its value padded with underscores to
 ; twenty columns (a password's as asterisks), a checkbox as [ ] or [X], a
 ; radio button as ( ) or (*), a select as its chosen option's label in
-; brackets, a submit button as its label (its text, or its value, or
-; Submit with neither) in brackets; a hidden field is not drawn.
+; brackets, a button as its label (its text, or its value, or for a submit
+; button Submit with neither) in brackets; a hidden field is not drawn.
 ;
 ; Links and fields are numbered together from 0 in the order they appear,
 ; and each is kept as (DESTINATION TITLE SPANS): a link's destination and
@@ -164,6 +164,7 @@
       ((eq? type (lit select)) (%str-concat (list "[" (label (%pg-6th f)) "]")))
       ((eq? type (lit submit))
         ((fn (_ l) (%str-concat (list "[" (match ((str=? l "") "Submit") (#t l)) "]"))) (label (%pg-6th f))))
+      ((eq? type (lit button)) (%str-concat (list "[" (label (%pg-6th f)) "]")))
       ((eq? type (lit password)) (padded (%pg-repeat "*" (text-width value))))
       (#t (padded (Str8 replace "\n" " " value))))))
 (def %pg-pieces

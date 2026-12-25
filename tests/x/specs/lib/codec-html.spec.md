@@ -122,14 +122,14 @@ decode) and (Entity at) read character references for both codecs.
 
 ## forms
 
-### a form's fields are inlines, each with its form: inputs by type, a textarea, a select with its options and the one selected, boxes, buttons; reset and button inputs are nothing
+### a form's fields are inlines, each with its form: inputs by type, a textarea, a select with its options and the one selected, boxes, buttons; a type=button is a button, and a reset is nothing
 
 ```x
 (do (import x/codec/html)
-  (Html parse "<form action=\"/s\" method=POST><p>Q: <input name=q value=\"a b\"> <input type=hidden name=h value=1><input type=checkbox name=c checked> <input type=radio name=r value=x> <select name=s><option>One<optgroup><option value=2 selected>Two</optgroup></select> <textarea name=t>\nline</textarea> <button name=b>Go</button> <input type=submit value=Send> <input type=reset value=Clear></p></form><form><input type=search name=z><button type=button>No</button></form><input type=password name=p>"))
+  (Html parse "<form action=\"/s\" method=POST><p>Q: <input name=q value=\"a b\"> <input type=hidden name=h value=1><input type=checkbox name=c checked> <input type=radio name=r value=x> <select name=s><option>One<optgroup><option value=2 selected>Two</optgroup></select> <textarea name=t>\nline</textarea> <button name=b>Go</button> <input type=submit value=Send> <input type=reset value=Clear></p></form><form><input type=search name=z><button type=button>No</button><input type=button value=Do><button type=button></button><button type=reset>R</button></form><input type=password name=p>"))
 ```
 ---
-    (('paragraph ("Q: " ('field 'text "q" "a b" #f () (0 "/s" 'post 'urlencoded)) " " ('field 'hidden "h" "1" #f () (0 "/s" 'post 'urlencoded)) ('field 'checkbox "c" "on" #t () (0 "/s" 'post 'urlencoded)) " " ('field 'radio "r" "x" #f () (0 "/s" 'post 'urlencoded)) " " ('field 'select "s" "2" #f (("One" . "One") ("2" . "Two")) (0 "/s" 'post 'urlencoded)) " " ('field 'textarea "t" "line" #f () (0 "/s" 'post 'urlencoded)) " " ('field 'submit "b" "Go" #f (("Go" . "Go")) (0 "/s" 'post 'urlencoded)) " " ('field 'submit () "Send" #f () (0 "/s" 'post 'urlencoded)))) ('paragraph (('field 'search "z" "" #f () (1 "" 'get 'urlencoded)))) ('paragraph (('field 'password "p" "" #f () ()))))
+    (('paragraph ("Q: " ('field 'text "q" "a b" #f () (0 "/s" 'post 'urlencoded)) " " ('field 'hidden "h" "1" #f () (0 "/s" 'post 'urlencoded)) ('field 'checkbox "c" "on" #t () (0 "/s" 'post 'urlencoded)) " " ('field 'radio "r" "x" #f () (0 "/s" 'post 'urlencoded)) " " ('field 'select "s" "2" #f (("One" . "One") ("2" . "Two")) (0 "/s" 'post 'urlencoded)) " " ('field 'textarea "t" "line" #f () (0 "/s" 'post 'urlencoded)) " " ('field 'submit "b" "Go" #f (("Go" . "Go")) (0 "/s" 'post 'urlencoded)) " " ('field 'submit () "Send" #f () (0 "/s" 'post 'urlencoded)))) ('paragraph (('field 'search "z" "" #f () (1 "" 'get 'urlencoded)) ('field 'button () "No" #f (("No" . "No")) (1 "" 'get 'urlencoded)) ('field 'button () "Do" #f () (1 "" 'get 'urlencoded)) ('field 'button () "" #f (("" . "")) (1 "" 'get 'urlencoded)))) ('paragraph (('field 'password "p" "" #f () ()))))
 
 ### a field keeps its place among the text: a label, a list item, a table cell; an unknown input type is text; a button's value and its text are both kept, a button with no text is Submit
 

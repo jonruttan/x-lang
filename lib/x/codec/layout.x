@@ -219,6 +219,7 @@
       ((eq? type (lit select)) (%str-concat (list "[" (label (%ly-6th f)) "]")))
       ((eq? type (lit submit))
         ((fn (_ l) (%str-concat (list "[" (match ((str=? l "") "Submit") (#t l)) "]"))) (label (%ly-6th f))))
+      ((eq? type (lit button)) (%str-concat (list "[" (label (%ly-6th f)) "]")))
       ((eq? type (lit password)) (padded (%ly-repeat "*" (text-width value))))
       (#t (padded (Str8 replace "\n" " " value))))))
 ; A picture SIZE, (WIDTH . HEIGHT), no wider than LIMIT, its height in
