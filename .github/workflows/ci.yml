@@ -304,6 +304,7 @@ jobs:
           SPEC_HEAVY_JOBS: "1"
       # TEMPORARY: the peak memory of each state-image writer, one at a time.
       - name: Measure the image writers
+        if: always()
         run: |
           sh x.sh -q -c 1 > /dev/null 2>&1 || true
           { printf '%s\n' lib/x-core.x lib/x.x lib/he.x lib/x-base.x lib/ne.x lib/xe.x lib/rn.x
