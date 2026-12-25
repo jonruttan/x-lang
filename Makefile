@@ -476,7 +476,7 @@ check-help-examples: $(EXECUTABLE) ## Count the doc entries that show no example
 # CI's "Contract gates" step runs exactly this target.  They must not
 # drift -- ci.yml once hand-listed a subset, and check-pin's first run
 # on Linux happened in the RELEASE job (where it promptly died).
-gates: engine-link check-engine-fetch check-bundles-fetch check-boot-closed check-isa check-prim-coverage check-obj-layout check-base-paths check-boot-order check-path-literals check-boot-amalgam check-bundle-kit-harness check-bundle-kit-lint check-bundle-kit-spec-gate check-bundle-kit-dup-defs check-bundle-kit-card check-bundle-kit-doctest check-bundle-kit-roll check-card check-pin check-release-manifest check-bootstrap check-image-smoke check-package check-dup-defs check-bare-globals check-private-reads check-provide-names check-percent-globals check-constraints check-engine-contract check-compliance check-conformance-coverage check-engine-seam check-platform-seam check-second-engine check-base-routes check-seam check-asan-boot check-bundles check-wrapper check-spec-weights check-spec-globals check-release-version check-changelog-commits check-dialect-cover check-highlight-roundtrip check-primitives-doc check-help-examples ## Run the contract gates
+gates: engine-link check-engine-fetch check-bundles-fetch check-boot-closed check-isa check-prim-coverage check-obj-layout check-base-paths check-boot-order check-path-literals check-boot-amalgam check-bundle-kit-harness check-bundle-kit-lint check-bundle-kit-spec-gate check-bundle-kit-dup-defs check-bundle-kit-card check-bundle-kit-doctest check-bundle-kit-roll check-card check-pin check-release-manifest check-bootstrap check-image-smoke check-package check-dup-defs check-bare-globals check-private-reads check-provide-names check-percent-globals check-constraints check-engine-contract check-compliance check-conformance-coverage check-engine-seam check-platform-seam check-second-engine check-base-routes check-seam check-asan-boot check-bundles check-wrapper check-spec-weights check-spec-globals check-spec-runner-job-fds check-release-version check-changelog-commits check-dialect-cover check-highlight-roundtrip check-primitives-doc check-help-examples ## Run the contract gates
 .PHONY: gates
 
 .PHONY: check-spec-weights
@@ -490,6 +490,10 @@ check-wrapper: ## x.sh's entry points (-c, -f, -F, stdin, -l) evaluate what they
 
 check-spec-weights: ## Every spec file declares a `# @weight N`
 	sh tools/check/spec-weights.sh
+
+.PHONY: check-spec-runner-job-fds
+check-spec-runner-job-fds: ## A PARALLEL spec job holds none of the runner's queue descriptors
+	sh tools/check/spec-runner-job-fds.sh
 
 # Glob mode buckets SPEC_BATCH files into one interpreter, and the harness
 # evaluates top-level snippet forms with eval!, so a spec that defs a shared
@@ -507,7 +511,7 @@ check-spec-globals: ## No spec rebinds a name the engine or library owns
 # ratchet, none of the targets that build or boot artifacts.  The hook
 # runs test-fast; CI still runs the FULL `make test` on every push/PR
 # (ci.yml unchanged -- it stays the enforcing gate for the heavy surface).
-gates-fast: engine-link check-engine-fetch check-bundles-fetch check-isa check-prim-coverage check-obj-layout check-base-paths check-boot-order check-path-literals check-bundle-kit-harness check-bundle-kit-lint check-bundle-kit-spec-gate check-bundle-kit-dup-defs check-bundle-kit-card check-bundle-kit-doctest check-bundle-kit-roll check-card check-dup-defs check-bare-globals check-private-reads check-provide-names check-percent-globals check-constraints check-engine-contract check-conformance-coverage check-engine-seam check-platform-seam check-second-engine check-base-routes check-seam check-wrapper check-spec-weights check-spec-globals check-release-version check-changelog-commits check-dialect-cover check-primitives-doc ## The fast contract gates (pre-push subset)
+gates-fast: engine-link check-engine-fetch check-bundles-fetch check-isa check-prim-coverage check-obj-layout check-base-paths check-boot-order check-path-literals check-bundle-kit-harness check-bundle-kit-lint check-bundle-kit-spec-gate check-bundle-kit-dup-defs check-bundle-kit-card check-bundle-kit-doctest check-bundle-kit-roll check-card check-dup-defs check-bare-globals check-private-reads check-provide-names check-percent-globals check-constraints check-engine-contract check-conformance-coverage check-engine-seam check-platform-seam check-second-engine check-base-routes check-seam check-wrapper check-spec-weights check-spec-globals check-spec-runner-job-fds check-release-version check-changelog-commits check-dialect-cover check-primitives-doc ## The fast contract gates (pre-push subset)
 .PHONY: gates-fast
 
 test-fast: gates-fast check-asan-boot test-c test-x ## Pre-push gate: fast gates, the ASan boot, both spec suites (CI runs full `make test`)

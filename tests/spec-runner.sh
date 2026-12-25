@@ -401,7 +401,7 @@ _spawn() {
           -v NUL_FILTER="$_NUL_FILTER" \
           -v X_ROOT="$_X_ROOT" \
           -f "$RUNNER" "$@"
-    ) &
+    ) 3<&- 4<&- &
     _register "$!" "$_I" "$_w_adm"
   else
     awk -v X_BIN="$X_BIN" \
@@ -692,6 +692,9 @@ if [ "$_args_mode" = 0 ]; then
         printf '%s|%s\n' "$_w" "$_rest" >> "$_JOBS.light"
       fi
     done < "$_JOBS.sorted"
+    # The queues are read on descriptors 3 and 4, which _spawn closes in
+    # each job: a spec that opens or reads either would otherwise take the
+    # queue file for its own, and a read there takes the queue's lines.
     exec 3< "$_JOBS.heavy" 4< "$_JOBS.light"
     _hq=""; _lq=""; _hmore=1; _lmore=1
     while :; do
