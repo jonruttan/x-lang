@@ -302,6 +302,16 @@ jobs:
         env:
           PARALLEL: "1"
           SPEC_HEAVY_JOBS: "1"
+      # TEMPORARY: the peak memory of each state-image writer, one at a time.
+      - name: Measure the image writers
+        run: |
+          sh x.sh -q -c 1 > /dev/null 2>&1 || true
+          { printf '%s\n' lib/x-core.x lib/x.x lib/he.x lib/x-base.x lib/ne.x lib/xe.x lib/rn.x
+            grep -rho '^# @lib \.\./tests/x/lib/[a-z-]*\.x' tests/x/specs | sed 's|^# @lib \.\./||' | sort -u
+          } | while read -r f; do
+            /usr/bin/time -f "%M KB %e s $f" sh tools/dev/image-build.sh "$f" measured-images 2>&1 > /dev/null < /dev/null | tail -1
+          done | sort -rn
+          free -m; nproc
 
   gates:
     name: gates (${{ matrix.os }})
