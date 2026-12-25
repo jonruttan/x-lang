@@ -181,6 +181,19 @@ word first, on a 4-byte word.  1.5 is 0x3FF8000000000000: a high word of
 ---
     5.0
 
+### from converts a whole number of either sign, zero, and one past a machine word
+
+A machine integer is made a float without the catalogue's search; a
+Bigint still goes by the catalogue.
+
+```x
+(import x/num/bigint)
+(list (Float from -7) (Float from 0) (Float * (Float from 3) 0.5)
+      (Float from (* 1000000000000 1000000000000)))
+```
+---
+    (-7.0 0.0 1.5 1.0e+24)
+
 ### from converts a string the reader reads as one number
 
 ```x
