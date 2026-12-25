@@ -57,6 +57,20 @@ trap 'rm -f "$_TMP"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# ONE BOOT BEFORE THE WALK.  x-core's boot takes compiled code from the byte
+# cache (x/core/first-rest).  On a miss it loads the compiler, whose doc
+# entries would then be registered before the walk starts and be emitted
+# under "boot surface", with no import to run them by.  This boot fills the
+# cache, so the walk's own boot hits it and the spec is the same on a fresh
+# machine as on a used one.
+{
+  printf '(alloc-limit! %s)\n' "$X_ALLOC_LIMIT_OBJS"
+  cat lib/x-core.x
+} | "$X_BIN" > /dev/null || {
+  echo "doctest.sh: FAIL -- x-core did not boot" >&2
+  exit 1
+}
+
 {
   printf '(alloc-limit! %s)\n' "$X_ALLOC_LIMIT_OBJS"
   cat lib/x-core.x tools/check/doctest.x
