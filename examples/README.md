@@ -20,6 +20,7 @@ No flags needed — these run on the default dialect.
 | [`x/lists.x`](x/lists.x) | Pairs, list construction, and the higher-order functions (`map`, `filter`, `fold`) |
 | [`x/factorial.x`](x/factorial.x) | **Self-as-argument-0** — recursion without a global name — plus a tail-recursive accumulator and a note on where 64-bit integers run out |
 | [`x/fibonacci.x`](x/fibonacci.x) | Recursion and iteration compared |
+| [`x/strip-highlights.x`](x/strip-highlights.x) | A command-line tool: reads a PDF named after `--` and writes a copy without its highlights, using `Pdf append` |
 
 ```sh
 sh x.sh -f examples/x/hello.x

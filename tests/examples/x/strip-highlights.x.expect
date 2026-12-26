@@ -1,0 +1,1 @@
+usage: sh x.sh -q -f examples/x/strip-highlights.x -- IN.pdf [OUT.pdf] [--notes]
