@@ -474,6 +474,47 @@ word.
 ---
     (#t #f)
 
+### a reduction may be named in place of a function, and answers what the function does
+
+```x
+(import x/num/float/literal)
+(import x/data/table) (import x/num/tensor)
+(let ((f (Table from (list (list 'k (list 2.0 1.0 2.0 () 1.0 3.0 () 3.0))
+                           (list 'v (list 1.0 4.0 () 2.0 8.0 5.0 6.0 7.0)))))
+      (s (Table from (list (list 'k (list "b" "a" "b" "a" "c" "c")) (list 'v (list 3.0 1.0 2.0 9.0 4.0 4.0)))))
+      (folds '((s v sum) (m v mean) (lo v min) (hi v max)))
+      (stats '((var v variance) (dev v deviation) (med v median))))
+  (let ((written
+          (fn (_ specs)
+            (List map
+              (fn (_ sp)
+                (list (first sp) (List ref 1 sp)
+                  (let ((r (List ref 2 sp)))
+                    (match ((eq? r 'sum) (fn (_ c) (c sum))) ((eq? r 'mean) (fn (_ c) (c mean)))
+                           ((eq? r 'min) (fn (_ c) (c min))) ((eq? r 'max) (fn (_ c) (c max)))
+                           ((eq? r 'variance) (fn (_ c) (c variance))) ((eq? r 'deviation) (fn (_ c) (c deviation)))
+                           (#t (fn (_ c) (c median)))))))
+              specs))))
+    (let ((same? (fn (_ t specs) (equal? ((t aggregate 'k specs) write 'json) ((t aggregate 'k (written specs)) write 'json)))))
+      (let ((run (fn (_) (list (same? f folds) (same? s folds) (same? s stats)))))
+        (let ((before (run)))
+          (Tensor jit!)
+          (list before (run) ((f aggregate 'k folds) write 'json)))))))
+```
+---
+    ((#t #t #t) (#t #t #t) "[[\"k\",[2.0,1.0,null,3.0]],[\"s\",[null,12.0,8.0,12.0]],[\"m\",[null,6.0,4.0,6.0]],[\"lo\",[null,4.0,2.0,5.0]],[\"hi\",[null,8.0,6.0,7.0]]]")
+
+### a name that is not a reduction is refused
+
+```x
+(import x/num/float/literal)
+(import x/data/table)
+(let ((t (Table from '((city ("Ely" "Ayr")) (age (31.0 45.0))))))
+  (guard (e (Err label e)) (t aggregate 'city '((x age oldest)))))
+```
+---
+    'value
+
 ### no specs answers the distinct values alone, and a table of no rows answers none
 
 ```x
