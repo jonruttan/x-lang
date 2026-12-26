@@ -773,11 +773,19 @@
 
 ; Door: promote to float through the catalogue; a miss is a raise, never nil
 ; into (first)/d+d (the C core is unchecked -- guards live in x-lang).
+;
+; A machine integer is made a float here, as the catalogue's own entry for
+; one makes it: the catalogue's search costs some 600 objects, and a whole
+; number is what arithmetic on pixels and counts hands over.
+(def %converted
+  (fn (_ x f what) (match ((float? f) f) (#t (Err raise 'type what x)))))
+
 (def %to-float
   (fn (_ x what)
-    (if (float? x) x
-      (let ((f (%cvt x float)))
-        (if (float? f) f (Err raise 'type what x))))))
+    (match
+      ((float? x) x)
+      ((%int-number? x) (type-make-instance float (int->float x)))
+      (#t (%converted x (%cvt x float) what)))))
 
 (def float-of
   (fn (_ x) (%to-float x "Float from: not convertible to FLOAT")))
