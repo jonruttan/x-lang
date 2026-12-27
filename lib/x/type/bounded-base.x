@@ -25,6 +25,9 @@
 ; below); one a word of the caller's makes goes on.  So a bounded base needs
 ; the assembler lane.
 ;
+; Compiled words: a word of the caller's may be compiled, or call what is, and
+; needs the caller's apply routine, so each eval lends the base that too.
+;
 ; Types: a word of the caller's that makes a value looks its type up in the
 ; base's list of types, so each eval lends the base the caller's.
 ;
@@ -382,6 +385,7 @@
       (example "(do (import x/type/bounded-base) (def bb (BoundedBase make)) (bb eval (lit (def twice (fn (_ n) (* 2 n))))) (bb eval (lit (twice 21))))" "42")
       (example "(do (import x/type/bounded-base) (def bb (BoundedBase make)) (bb bind (lit make) (fn (_) (Vector make 2 0))) (bb eval (lit (make))))" "#(0 0)"))
     (%bb-lend-types! (self types))
+    (Base lend-apply! (self base))
     ((self base) eval form))
   (method bind (self (param name SYMBOL "The name to define") (param val ANY "The value to bind"))
     (doc "Define NAME as VAL in the bounded base: how a script is given a word of the caller's.  A function given this way runs with the caller's reach, and checks what a script hands it."

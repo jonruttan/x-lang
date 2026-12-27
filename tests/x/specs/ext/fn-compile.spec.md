@@ -1327,3 +1327,24 @@ and uses each of them.
 ---
     ((('%tab-find! 'compiled) ('%fold-go 'compiled) ('%rev-onto 'compiled) ('str=? 'compiled)) ('hid . 5) 4 ('hid . 5) #t #f (3 2 1) 6 'prim 'prim)
 
+
+## called from another base
+
+### a tail call the function makes, inside another call and alone, and an apply of it to a list, answer as they do here, in a fresh base and in a bounded one
+
+```x
+(import x/tool/fn-compile compile-fn!)
+(import x/type/bounded-base)
+(def %fc-same (fn (_ v) v))
+(def %fc-tail (fn (_ v) (%fc-same v)))
+(def %fc-e (compile-fn! (lit %fc-tail) %fc-tail))
+(def %fc-words
+  (fn (_ b)
+    (b bind (lit alone) %fc-tail)
+    (b bind (lit inside) (fn (_) (list (%fc-tail (list 7)))))
+    (b bind (lit applied) (fn (_) (apply %fc-tail (list (lit (+ 1 2))))))
+    (list (b eval (lit (alone 5))) (b eval (lit (inside))) (b eval (lit (applied))))))
+(write (list (%fc-e state) (%fc-words (Base make)) (%fc-words (BoundedBase make)) (list (%fc-tail (list 7)))))
+```
+---
+    ('compiled (5 ((7)) ('+ 1 2)) (5 ((7)) ('+ 1 2)) ((7)))
