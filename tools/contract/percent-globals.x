@@ -41,9 +41,9 @@
 ; reached only on the way to raising.  It takes a row because BOTH error
 ; sites need it (%dispatch-miss and the two call handlers), and its own
 ; six helpers are nested inside it rather than spent as rows.
-; boot/printer.x is 74: the engine raises a typed ERR, which dispatches to
-; its own display handler like anything else, so no helper special-cases an
-; identity-known error atom.
+; boot/printer.x is 1: the file evaluates its body in an environment of its
+; own, a child of the root made with pair, so its helpers bind there.  It
+; binds in the root, from inside, the names other files read.
 ; core/logic.x grew by one, 1 -> 2, for %equal? -- the library's own handle on
 ; structural equality, shared by six seats in four files (type/dict, type/list
 ; x4, type/assoc, type/record).  One row rather than four private captures,
@@ -151,7 +151,7 @@
 (file "lib/x/boot/data.x" 17)   ; +3 %data-int+ %data-int* %data-off-1: the slot formula's integer doors and the rest slot's hoisted offset, off the tower's + and * on every slot access
 (file "lib/x/boot/engine.x" 2)
 (file "lib/x/boot/module.x" 70)   ; +18 for scoped modules (x-lang#719): env/owner registries, provide/import doors, the header, its reader and the amalgam markers; +3 for the program environment: %module-program-env, %module-top?, %module-program! -- boot code, no class to home them on
-(file "lib/x/boot/printer.x" 75)   ; +1 %apply: a write/display handler from a type cell may be a C handler atom
+(file "lib/x/boot/printer.x" 1)    ; %apply; the file binds seven more at its end, from inside its own environment, which this count does not see
 (file "lib/x/boot/reflect.x" 33)   ; +1 %apply: the iter handler from a type cell may be a C handler atom
 (file "lib/x/boot/registry.x" 8)
 (file "lib/x/boot/string.x" 25)

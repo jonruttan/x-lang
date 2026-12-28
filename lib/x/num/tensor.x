@@ -205,6 +205,7 @@
       (self %jit (lit f64-places))
       (self %jit (lit f64-run-ids))
       (self %jit (lit row-pairs))
+      (self %jit (lit group-folds))
       (self compiled))
 
     (method compiled (self)
@@ -1415,6 +1416,108 @@
             (do ids r)))
         (do (self %lane-credit! (lit row-pairs) (int* 2 (int+ n m))) ())))
 
+    ; --- the group folds kernel ------------------------------------------------
+    ; One fold of each group of a run of doubles, for Table aggregate: the
+    ; doubles' address in word 0, and in word 1 the address of words that
+    ; give each group its first double and its count, two words a group;
+    ; each group's fold is written, a double, to the doubles at word 2.
+    ; Word 3 is the number of groups and word 9 the fold: 0 the sum, 1 the
+    ; least, 2 the greatest and 3 the mean, folded as Tensor's reductions
+    ; fold, in order, a NaN kept once met.  Word 4 is the group reached,
+    ; word 7 0 at a group's start and 1 within it, word 5 the double
+    ; reached, word 6 the group's end and word 10 its count; the fold so
+    ; far is the double 16.  The budget is word 8.
+    (%group-folds-form
+      (lit (fn (self s)
+             (match
+               ((= (%mem-ref s 8) 0) 0)
+               ((< (%mem-ref s 4) (%mem-ref s 3))
+                 (do (if (= (%mem-ref s 7) 0)
+                       (do (%mem-set! s 5 (%mem-ref-at (%mem-ref s 1) (* 2 (%mem-ref s 4))))
+                           (%mem-set! s 10 (%mem-ref-at (%mem-ref s 1) (+ (* 2 (%mem-ref s 4)) 1)))
+                           (%mem-set! s 6 (+ (%mem-ref s 5) (%mem-ref s 10)))
+                           (if (= (%mem-ref s 9) 1)
+                             (f-set! s 16 (f-ref (%mem-ref s 0) (%mem-ref s 5)))
+                             (if (= (%mem-ref s 9) 2)
+                               (f-set! s 16 (f-ref (%mem-ref s 0) (%mem-ref s 5)))
+                               (f-set! s 16 (i->f 0))))
+                           (%mem-set! s 7 1))
+                       (if (< (%mem-ref s 5) (%mem-ref s 6))
+                         (do (f-set! s 16
+                               (if (= (%mem-ref s 9) 1)
+                                 (if (f< (f-ref (%mem-ref s 0) (%mem-ref s 5)) (f-ref s 16))
+                                   (f-ref (%mem-ref s 0) (%mem-ref s 5))
+                                   (if (f= (f-ref (%mem-ref s 0) (%mem-ref s 5)) (f-ref (%mem-ref s 0) (%mem-ref s 5)))
+                                     (f-ref s 16)
+                                     (f-ref (%mem-ref s 0) (%mem-ref s 5))))
+                                 (if (= (%mem-ref s 9) 2)
+                                   (if (f< (f-ref s 16) (f-ref (%mem-ref s 0) (%mem-ref s 5)))
+                                     (f-ref (%mem-ref s 0) (%mem-ref s 5))
+                                     (if (f= (f-ref (%mem-ref s 0) (%mem-ref s 5)) (f-ref (%mem-ref s 0) (%mem-ref s 5)))
+                                       (f-ref s 16)
+                                       (f-ref (%mem-ref s 0) (%mem-ref s 5))))
+                                   (f+ (f-ref s 16) (f-ref (%mem-ref s 0) (%mem-ref s 5))))))
+                             (%mem-set! s 5 (+ (%mem-ref s 5) 1)))
+                         (do (if (= (%mem-ref s 9) 3)
+                               (f-set! (%mem-ref s 2) (%mem-ref s 4) (f/ (f-ref s 16) (i->f (%mem-ref s 10))))
+                               (f-set! (%mem-ref s 2) (%mem-ref s 4) (f-ref s 16)))
+                             (%mem-set! s 4 (+ (%mem-ref s 4) 1))
+                             (%mem-set! s 7 0))))
+                     (%mem-set! s 8 (- (%mem-ref s 8) 1))
+                     (self s)))
+               (#t 1)))))
+
+    ; The fold of each group, a fresh f64 tensor of one double a group,
+    ; written by RUN, a function called with the scratch: the doubles at
+    ; address VALUES, GROUPS packed words as word 1 takes them for N
+    ; groups, and WHICH the fold as word 9 takes it.
+    (method %group-folds-with (self run values groups n which)
+      (let ((out ((obj-ref (self %fast) 4) (lit f64) (list n))) (s (str-make 256)))
+        (def fill
+          (fn (go i xs)
+            (if (null? xs) () (do (ptr-set-word! (str->ptr s) (int* i %word-size) (first xs)) (go (int+ i 1) (rest xs))))))
+        (fill 0 (list values (ptr->int (str->ptr (first groups)))
+                      ((obj-ref (self %fast) 13) out) n 0 0 0 0 1073741823 which 0))
+        (run s)
+        ; groups is held to here, so its address stayed good
+        (do groups (self %make out))))
+
+    ; Whether the compiled kernel folds three groups of eight doubles, a
+    ; NaN among them and one group of one, as the pure one does, each of
+    ; the four folds.
+    (method %group-folds-agrees? (self compiled)
+      (let ((in (self %check-input (lit f64) (list 3 -1 7 0 -5 2 1 4)))
+            (groups (self %pack-rows (list 0 3 3 1 4 4)))
+            (pure (word-form-pure (self %group-folds-form))))
+        (let ((a (rest in)))
+          ; a NaN at element 5
+          (((obj-ref (self %fast) 6) (lit f64)) a 5 (f-div (float-of 0) (float-of 0)))
+          (let ((run (fn (_ kern which)
+                       ((self %group-folds-with (fn (_ s) (kern (ptr->int (str->ptr s)))) a groups 3 which)
+                        %st))))
+            (def same
+              (fn (_ x y)
+                (int= (mem-cmp (str->ptr (List ref 4 x)) (str->ptr (List ref 4 y)) (int* 3 8)) 0)))
+            (let ((ok (List all? (fn (_ w) (same (run pure w) (run compiled w))) (list 0 1 2 3))))
+              ; in and groups are held to here, so their addresses stayed good
+              (do in groups ok))))))
+
+    ; The fold WHICH, sum, min, max or mean, of each group of the f64
+    ; tensor VALUES, contiguous from its element 0, the groups being GROUPS,
+    ; a list of (START . COUNT), each COUNT at least 1: a Tensor of a fold
+    ; a group, in the order of GROUPS.  () until the kernel has compiled,
+    ; when the caller folds the groups itself and the kernel is credited
+    ; with the steps.
+    (method %group-folds (self values groups which)
+      (if (List ref 1 (self %lane (lit group-folds)))
+        (let ((drive (obj-ref (self %fast) 14))
+              (packed (self %pack-rows (List flat-map (fn (_ g) (list (first g) (rest g))) groups)))
+              (st (values %st)))
+          (self %group-folds-with (fn (_ s) (drive (lit group-folds) s))
+            ((obj-ref (self %fast) 13) st) packed (List length groups)
+            (match ((eq? which (lit sum)) 0) ((eq? which (lit min)) 1) ((eq? which (lit max)) 2) (#t 3))))
+        (do (self %lane-credit! (lit group-folds) (int* 2 (values size))) ())))
+
     ; --- the places kernel ----------------------------------------------------
     ; The places of the doubles that are not 0, in order: the doubles'
     ; address in word 0, the buffer the places are written to in word 1,
@@ -2182,6 +2285,7 @@
 (Tensor %register! (lit f64-places) (Tensor %places-form) (fn (_ compiled) (Tensor %places-agrees? compiled)))
 (Tensor %register! (lit f64-run-ids) (Tensor %run-ids-form) (fn (_ compiled) (Tensor %run-ids-agrees? compiled)))
 (Tensor %register! (lit row-pairs) (Tensor %row-pairs-form) (fn (_ compiled) (Tensor %row-pairs-agrees? compiled)))
+(Tensor %register! (lit group-folds) (Tensor %group-folds-form) (fn (_ compiled) (Tensor %group-folds-agrees? compiled)))
 
 (doc (provide x/num/tensor Tensor)
   "Tensor: n-dimensional arrays of f64, f32, i64 or c128 packed in bytes, with views that share them, broadcasting element-wise arithmetic and reductions run in kernels that compile once they have run long enough."

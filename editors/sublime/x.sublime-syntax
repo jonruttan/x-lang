@@ -3,7 +3,7 @@
 # x-lang for Sublime Text.  The constructs, binders and class_binders
 # variables are written by tools/dev/editor-grammars.x from
 # lib/x/constructs.x; the rest is edited by hand, in step with
-# editors/vscode/syntaxes/x.tmLanguage.json.
+# the other grammars in editors/.
 name: x-lang
 scope: source.x
 version: 2

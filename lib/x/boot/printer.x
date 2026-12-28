@@ -18,12 +18,26 @@
 ; number->str / str-append dependencies below are CALL-time only, and
 ; string.x loads immediately after -- before anything prints.
 
-; --- the OUT door and the sink ---
-(def %print-out (prim-ref (lit io) (lit write-str)))
 ; The engine's apply, kept under a fixed name: a handler read from a type's
 ; write or display cell may be one of the engine's C handler atoms, which the
 ; library's apply (lib/x/core/fn.x) does not take.
 (def %apply apply)
+
+; --- the scope ---
+; The rest of the file is one form, evaluated in an environment of its own:
+; a child of the root, made with pair, which the engine keeps as a tree as
+; it does the root's.  A def here binds in that environment, so the helpers
+; below are reachable from each other and from nothing else.  The names
+; other files read are bound in the root at the end.
+(eval (lit (do
+
+(def %print-root (rest ((op () e e))))
+(def %print-publish!
+  (fn (_ name value)
+    (eval (pair (lit def) (pair name (pair (pair (lit lit) (pair value ())) ()))) %print-root)))
+
+; --- the OUT door and the sink ---
+(def %print-out (prim-ref (lit io) (lit write-str)))
 ; The sink box: (first %print-sink) is the current emitter, a fn of one
 ; string.  to-str swaps it for a collector; everything renders through it.
 (def %print-sink (pair (fn (_ s) (%print-out s)) ()))
@@ -350,7 +364,9 @@
     (do (set! %print-int-tw  (%reflect-type-word 0))
         (set! %print-str-tw  (%reflect-type-word ""))
         (set! %print-symq-tw (%reflect-type-word (lit q)))
-        (set! %print-listq-tw (%reflect-type-word (lit (0)))))))
+        (set! %print-listq-tw (%reflect-type-word (lit (0))))
+        (%print-publish! (lit %print-int-tw) %print-int-tw)
+        (%print-publish! (lit %print-str-tw) %print-str-tw))))
 (def %print-int-wnode  (%print-node-of (%print-type-of 0)        %print-wstack-parent))
 (def %print-int-dnode  (%print-node-of (%print-type-of 0)        %print-dstack-parent))
 (def %print-str-wnode  (%print-node-of (%print-type-of "")       %print-wstack-parent))
@@ -564,3 +580,18 @@
       ((eq? args ()) ())
       (#t (pair (eval (first args) e) (self (rest args) e))))))
 
+; --- the names bound in the root ---
+; write and display are the verbs.  %print-sink is the box a lang swaps to
+; capture output (x-r5rs's ports).  The rest are read by
+; tests/x/specs/meta/printer.spec.md and the state image spec.
+(%print-publish! (lit write) write)
+(%print-publish! (lit display) display)
+(%print-publish! (lit %print-sink) %print-sink)
+(%print-publish! (lit %print-emit) %print-emit)
+(%print-publish! (lit %print-type-of) %print-type-of)
+(%print-publish! (lit %print-path-write-stack) %print-path-write-stack)
+(%print-publish! (lit %print-handle-by-name) %print-handle-by-name)
+(%print-publish! (lit %print-int-tw) %print-int-tw)
+(%print-publish! (lit %print-str-tw) %print-str-tw)
+()))
+  (pair () ((op () e e))))

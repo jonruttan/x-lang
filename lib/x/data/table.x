@@ -903,21 +903,62 @@
             (rest cats) pieces)))))
 
   (method aggregate (self (param name SYMBOL|STRING "The column whose distinct values make the rows")
-                          (param specs LIST "A list for each column made: its name, the column it is worked out from, and a function called with that column's values for one distinct value, as a Column"))
-    (doc "A table with a row for each distinct value of the named column, in the order the values first come: that column, then a column for each spec, holding what its function answers of the source column's values among the rows with that value. The rows whose value is missing make one row of it."
+                          (param specs LIST "A list for each column made: its name, the column it is worked out from, and how: a function called with that column's values for one distinct value, as a Column, or the name of a Column reduction, sum, mean, min, max, variance, deviation or median"))
+    (doc "A table with a row for each distinct value of the named column, in the order the values first come: that column, then a column for each spec, holding what its function answers of the source column's values among the rows with that value, or what its reduction answers of them. The rows whose value is missing make one row of it. A reduction named rather than written as a function answers the same; sum, mean, min and max of a column of f64 numbers are worked out for every value in one pass."
       (known-as "group by" "summarize" "summarise")
       (returns Table "A table of the named column and a column for each spec")
-      (example "(((Table from '((city (\"Ely\" \"Ayr\" \"Ely\")) (age (31.0 45.0 29.0)))) aggregate 'city (list (list 'mean-age 'age (fn (_ c) (c mean))))) ->list)" "(('city (\"Ely\" \"Ayr\")) ('mean-age (30.0 45.0)))"))
+      (example "(((Table from '((city (\"Ely\" \"Ayr\" \"Ely\")) (age (31.0 45.0 29.0)))) aggregate 'city (list (list 'mean-age 'age (fn (_ c) (c mean))))) ->list)" "(('city (\"Ely\" \"Ayr\")) ('mean-age (30.0 45.0)))")
+      (example "(((Table from '((city (\"Ely\" \"Ayr\" \"Ely\")) (age (31.0 45.0 29.0)))) aggregate 'city '((oldest age max) (total age sum))) ->list)" "(('city (\"Ely\" \"Ayr\")) ('oldest (31.0 45.0)) ('total (60.0 45.0)))"))
     (let ((name (%name name)) (cats (self %categories name)))
       (let ((picks (self %picks cats)))
         (Table %of
           (pair name (List map (fn (_ s) (%name (first s))) specs))
           (pair (Column from (List map first (rest cats)))
                 (List map
-                  (fn (_ s)
-                    (let ((f (List ref 2 s)))
-                      (Column from (List map f (self %pieces (self column (List ref 1 s)) cats picks)))))
+                  (fn (_ s) (self %aggregated (self column (List ref 1 s)) (List ref 2 s) cats picks))
                   specs))))))
+
+  ; Column SOURCE worked out for each category of CATS by HOW, a spec's
+  ; function or reduction's name.
+  (method %aggregated (self source how cats picks)
+    (if (symbol? how)
+      (let ((folded (if (List includes? how (lit (sum mean min max))) (self %folded source how cats) ())))
+        (if (null? folded)
+          (Column from (List map (self %reduction how) (self %pieces source cats picks)))
+          folded))
+      (Column from (List map how (self %pieces source cats picks)))))
+
+  ; The function a spec's reduction's name stands for.
+  (method %reduction (self how)
+    (match
+      ((eq? how (lit sum)) (fn (_ c) (c sum)))
+      ((eq? how (lit mean)) (fn (_ c) (c mean)))
+      ((eq? how (lit min)) (fn (_ c) (c min)))
+      ((eq? how (lit max)) (fn (_ c) (c max)))
+      ((eq? how (lit variance)) (fn (_ c) (c variance)))
+      ((eq? how (lit deviation)) (fn (_ c) (c deviation)))
+      ((eq? how (lit median)) (fn (_ c) (c median)))
+      (#t (Err raise (lit value) "Table aggregate: no such reduction" how))))
+
+  ; The fold WHICH of Column SOURCE's values for each category of CATS,
+  ; as a Column, by Tensor's group folds over the values gathered once in
+  ; the categories' order; () for a column not of f64 numbers, for no
+  ; categories, and until the kernel has compiled.
+  (method %folded (self source which cats)
+    (if (if (eq? (source encoding) (lit f64)) (pair? (rest cats)) #f)
+      (let ((parts
+              (if (null? (first cats))
+                (let ((rows (List flat-map rest (rest cats))))
+                  (pair (source %take rows (Tensor %pack-rows rows))
+                        (let go ((left (rest cats)) (at 0) (acc ()))
+                          (if (null? left) (List reverse acc)
+                            (let ((n (List length (rest (first left)))))
+                              (go (rest left) (int+ at n) (pair (pair at n) acc)))))))
+                (pair (source %take () (first cats))
+                      (List map rest (rest cats))))))
+        (let ((out (Tensor %group-folds ((first parts) tensor) (rest parts) which)))
+          (if (null? out) () (Column from out))))
+      ()))
 
   (method join (self (param other Table "The table whose rows are paired with self's")
                      (param on SYMBOL|STRING|LIST "The name of the column both tables are matched by, or a list of such names")
