@@ -1,5 +1,5 @@
 {
-  "$comment": "x-lang for VS Code and Codium. Each (?#constructs), (?#binders) and (?#class-binders) group is written by tools/dev/editor-grammars.x from lib/x/constructs.x; the rest is edited by hand, in step with editors/sublime/x.sublime-syntax.",
+  "$comment": "x-lang for VS Code and Codium. Each (?#constructs), (?#binders) and (?#class-binders) group is written by tools/dev/editor-grammars.x from lib/x/constructs.x; the rest is edited by hand, in step with the other grammars in editors/.",
   "name": "x-lang",
   "scopeName": "source.x",
   "fileTypes": ["x", "xon"],
