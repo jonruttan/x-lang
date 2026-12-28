@@ -58,6 +58,9 @@
     (Str8 append "#<base:objs "
       (Str8 append (%number->str (%cell-int (first (self cell (lit alloc-count))))) ">")))
   (static
+    ; The engine's own %base, taken as this file loads: a program may bind the
+    ; name to a base of its own, and (Base make) still reads the caller's.
+    (%caller %base)
     (method make (self)
       (doc "Create a fully initialized, isolated interpreter base, wrapped as a Base instance: the built-in types, the C prims, and a read buffer -- no lib is loaded."
         (note "A function of the caller's bound in the new base runs there compiled as it does here: the base is given the caller's tail-call cell and its apply routine as they are now. A caller that compiles its first function after making a base sends it (Base lend-apply! b) before a script there applies one.")
@@ -78,7 +81,7 @@
     (method %share-tail-calls! (self raw)
       (def path (%reflect-path (lit tco-expr) %base-paths))
       (def above ((fn (go l) (if (null? (rest l)) () (pair (first l) (go (rest l))))) path))
-      (%set-first! (%reflect-step raw above) (%reflect-step (%base) path)))
+      (%set-first! (%reflect-step raw above) (%reflect-step ((Base %caller)) path)))
     ; A compiled function applied is told by the apply routine that it is
     ; handed values, not expressions (x/tool/fn-compile); a fresh base has the
     ; engine's own, which does not say so.
@@ -87,7 +90,7 @@
         (returns ANY "target")
         (example "(let ((b (Base make))) (Base lend-apply! b) (= (Base slot b 'callable-apply) (Base slot (%base) 'callable-apply)))" "#t"))
       (def i (int+ (Base %slot-position (lit callable-apply)) 1))
-      (obj-set! (obj-ref (Base raw-of target) 1) i (obj-ref (obj-ref (%base) 1) i))
+      (obj-set! (obj-ref (Base raw-of target) 1) i (obj-ref (obj-ref ((Base %caller)) 1) i))
       target)
     (method make-tok (self)
       (doc "Create a minimal tokenizer base, wrapped as a Base instance: no types, no prims -- only the boolean singletons are inherited. For custom tokenizer type registration on an isolated base."
