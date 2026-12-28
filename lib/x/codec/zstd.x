@@ -41,7 +41,9 @@
 ; longest code, 0 for none; the three FSE tables the last block used,
 ; each a region and its accuracy; the backward bitstream, its address,
 ; length and the bits still unread; the three FSE states; a region for a
-; Huffman tree's weights; the loops' turns since the last collection.
+; Huffman tree's weights; the loops' turns since the last collection;
+; the three predefined FSE tables, each made the first time a block of
+; this decode uses it.
 (def %IN 1)
 (def %INLEN 2)
 (def %INCNT 3)
@@ -75,7 +77,10 @@
 (def %SML 31)
 (def %WTS 32)
 (def %TURNS 33)
-(def %SLOTS 33)
+(def %LLP 34)
+(def %OFP 35)
+(def %MLP 36)
+(def %SLOTS 36)
 
 ; A block never holds more than 128K, whatever the window.
 (def %BLOCK-MAX 131072)
@@ -354,14 +359,19 @@
     (if (int< (int<< (int- to from) 3) pos) (%fail "an FSE table description past the end of its section") ())
     (list (%fse-build counts (obj-ref f %FNSYM) al) al (int>> (int+ pos 7) 3))))
 
-; The predefined tables (RFC 8878 3.1.1.3.2.2).
+; The predefined tables (RFC 8878 3.1.1.3.2.2), each its counts and its
+; accuracy.  The table itself is built in the decode that needs it, not
+; here: a table is a region with zero bytes in it, and a state image
+; carries a STRING's bytes only to the first zero byte, so a table built
+; at load would come back from an image cut short.
 (def %predefined
-  (fn (_ counts al)
-    (list (%fse-build (Vector from-list counts) (List length counts) al) al)))
+  (fn (_ pre)
+    (def counts (first pre))
+    (%fse-build (Vector from-list counts) (List length counts) (first (rest pre)))))
 
-(def %ll-pre (%predefined (lit (4 3 2 2 2 2 2 2 2 2 2 2 2 1 1 1 2 2 2 2 2 2 2 2 2 3 2 1 1 1 1 1 -1 -1 -1 -1)) 6))
-(def %ml-pre (%predefined (lit (1 4 3 2 2 2 2 2 2 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 -1 -1 -1 -1 -1 -1 -1)) 6))
-(def %of-pre (%predefined (lit (1 1 1 1 1 1 2 2 2 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 -1 -1 -1 -1 -1)) 5))
+(def %ll-pre (list (lit (4 3 2 2 2 2 2 2 2 2 2 2 2 1 1 1 2 2 2 2 2 2 2 2 2 3 2 1 1 1 1 1 -1 -1 -1 -1)) 6))
+(def %ml-pre (list (lit (1 4 3 2 2 2 2 2 2 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 -1 -1 -1 -1 -1 -1 -1)) 6))
+(def %of-pre (list (lit (1 1 1 1 1 1 2 2 2 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 -1 -1 -1 -1 -1)) 5))
 
 ; Each literal-length and match-length code's baseline and extra bits.
 (def %ll-base (Vector from-list (lit (0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 18 20 22 24 28 32 40 48 64 128 256 512 1024 2048 4096 8192 16384 32768 65536))))
@@ -569,12 +579,15 @@
 
 ; --- sequences ---------------------------------------------------------
 
-; The table a code takes: mode 0 the predefined, 1 one code repeated, 2 a
-; table described here, 3 the one the block before used.
+; The table a code takes: mode 0 the predefined, built into pslot the
+; first time, 1 one code repeated, 2 a table described here, 3 the one the
+; block before used.
 (def %table!
-  (fn (_ s end mode tslot aslot maxal maxsym pre)
+  (fn (_ s end mode tslot aslot maxal maxsym pslot pre)
     (if (int= mode 0)
-      (do (obj-set! s tslot (first pre)) (obj-set! s aslot (first (rest pre))))
+      (do (if (null? (obj-ref s pslot)) (obj-set! s pslot (%predefined pre)) ())
+          (obj-set! s tslot (obj-ref s pslot))
+          (obj-set! s aslot (first (rest pre))))
       (if (int= mode 1)
         (do (def b (%byte-in s end))
             (if (int< maxsym b) (%fail "a sequence code past the last there is") ())
@@ -676,9 +689,9 @@
       (if (int= (obj-ref s %INCNT) end) () (%fail "a block with bytes after its sequences"))
       (do (def modes (%byte-in s end))
           (if (int= (int& modes 3) 0) () (%fail "a sequences header with its reserved bits set"))
-          (%table! s end (int>> modes 6) %LLT %LLA 9 35 %ll-pre)
-          (%table! s end (int& (int>> modes 4) 3) %OFT %OFA 8 31 %of-pre)
-          (%table! s end (int& (int>> modes 2) 3) %MLT %MLA 9 52 %ml-pre)
+          (%table! s end (int>> modes 6) %LLT %LLA 9 35 %LLP %ll-pre)
+          (%table! s end (int& (int>> modes 4) 3) %OFT %OFA 8 31 %OFP %of-pre)
+          (%table! s end (int& (int>> modes 2) 3) %MLT %MLA 9 52 %MLP %ml-pre)
           (%bits-init! s (obj-ref s %INCNT) end)
           (obj-set! s %SLL (%read s (obj-ref s %LLA)))
           (obj-set! s %SOF (%read s (obj-ref s %OFA)))
@@ -1055,6 +1068,9 @@
     (obj-set! s %HSYM ())
     (obj-set! s %HNB ())
     (obj-set! s %WTS ())
+    (obj-set! s %LLP ())
+    (obj-set! s %OFP ())
+    (obj-set! s %MLP ())
     (%frames! s)
     (list (obj-ref s %OUT) (obj-ref s %OUTCNT) (obj-ref s %INCNT))))
 
