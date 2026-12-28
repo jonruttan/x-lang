@@ -16,7 +16,7 @@ set cpo&vim
 syn case match
 syn sync fromstart
 
-syn cluster xCode contains=xAtom,xClass,xPrivate,xConstruct,xNumber,xBoolean,xQuote,xSymbol,xOpen,xClose,xCharacter,xRegexp,xString,xInterpolated,xComment
+syn cluster xCode contains=xAtom,xClass,xPrivate,xConstruct,xBinder,xClassBinder,xNumber,xBoolean,xQuote,xSymbol,xOpen,xClose,xCharacter,xRegexp,xString,xInterpolated,xComment
 
 " An atom runs to a blank, a paren or a semicolon.  It does not start with a
 " quote, a quasiquote or an unquote, and a } ends it so a #"...{expr}" hole
@@ -30,11 +30,14 @@ syn match xBoolean /\v#[tf]%([[:space:]();]|$)@=/
 syn match xQuote /\v['`]|,\@?/
 syn match xSymbol /\v'[^[:space:]();"'`,}][^[:space:]();}]*/
 
-" The name after an opening paren and def, or def-class, is a definition.
-syn match xOpen /\v#?\(/ nextgroup=xBinder,xClassBinder skipwhite skipempty
+syn match xOpen /\v#?\(/
 syn match xClose /)/
-syn match xBinder /\v%(def|def-generic|def-trait)%([[:space:]();]|$)@=/ contained nextgroup=xDefinition skipwhite skipempty
-syn match xClassBinder /\v%(def-class|def-record)%([[:space:]();]|$)@=/ contained nextgroup=xClassDefinition skipwhite skipempty
+
+" The name after an opening paren and def, or def-class, is a definition.
+" The paren is looked back at rather than matched, since a rainbow
+" parentheses plugin takes it for an item of its own.
+syn match xBinder /\v%(\(\s*)@<=%(def|def-generic|def-trait)%([[:space:]();]|$)@=/ nextgroup=xDefinition skipwhite skipempty
+syn match xClassBinder /\v%(\(\s*)@<=%(def-class|def-record)%([[:space:]();]|$)@=/ nextgroup=xClassDefinition skipwhite skipempty
 syn match xDefinition /\v[^[:space:]();"'`,}][^[:space:]();}]*/ contained
 syn match xClassDefinition /\v[^[:space:]();"'`,}][^[:space:]();}]*/ contained
 

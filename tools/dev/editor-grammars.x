@@ -15,7 +15,8 @@
 ; TextMate grammar has no variables, so each place it uses one opens with an
 ; inline comment, `(?#NAME)(?:...)`.  The Obsidian plugin holds each as a
 ; property, `"NAME": /^(?:...)$/`, and the Vim syntax as a match group,
-; `syn match xConstruct /\v%(...)`.  The tool replaces what stands between
+; `syn match xConstruct /\v%(...)`, a binder's after a look back for its
+; opening paren.  The tool replaces what stands between
 ; that opening and the next `)`, in every place, and refuses a grammar where
 ; a name has none.
 
@@ -64,10 +65,10 @@
                             (Str8 append alt (Str8 sub close (- (Str8 length p) close) p))))
                         (rest pieces)))))
 
-    ; The Vim syntax group that holds each name.
-    (%vim-groups '((constructs . "xConstruct")
-                   (binders . "xBinder")
-                   (class-binders . "xClassBinder")))
+    ; Each name's opening in the Vim syntax.
+    (%vim-openings '((constructs . "syn match xConstruct /\\v%(")
+                     (binders . "syn match xBinder /\\v%(\\(\\s*)@<=%(")
+                     (class-binders . "syn match xClassBinder /\\v%(\\(\\s*)@<=%(")))
 
     ; Each grammar: its path, how a name's opening is spelt, and how the
     ; alternation is escaped for the file's own string syntax.
@@ -82,7 +83,7 @@
                   (fn (_ name) (Str8 append "\"" name "\": /^(?:"))
                   (fn (_ s) (Str8 replace "/" "\\/" s)))
             (list (EditorGrammars %path root "editors/vim/syntax/xlang.vim")
-                  (fn (_ name) (Str8 append "syn match " (Assoc get (Str8 ->sym name) (EditorGrammars %vim-groups)) " /\\v%("))
+                  (fn (_ name) (Assoc get (Str8 ->sym name) (EditorGrammars %vim-openings)))
                   ; under \v these are operators too
                   (fn (_ s) (List fold (fn (_ acc c) (Str8 replace c (Str8 append "\\" c) acc))
                               s (list "/" "=" "<" ">" "@" "&" "~" "%"))))))
