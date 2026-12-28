@@ -193,13 +193,20 @@ jobs:
             git checkout --quiet -B "$BRANCH"
           fi
 
+          # `bump` reads every file under the bundle for the release's
+          # mentions, so the platform's checkout and its build are taken
+          # away first: the install runs without them.
+          rm -rf .x-lang
+
           was=$(sed -n "$ROW" bundle.xon)
           X_BUNDLE_DIR="$RUNNER_TEMP/bundles" "$RUNNER_TEMP/x/bin/x" -l bundle -- bump "$RELEASE"
           if git diff --quiet -- bundle.xon; then
             echo "bundle.xon is as it was: nothing to push" >&2
             exit 1
           fi
-          git commit --quiet -m "Require x-lang $RELEASE" -m "bundle.xon required $was." -- bundle.xon
+          # The row, and each tracked file whose mention of the release
+          # `bump` moved with it.
+          git commit --quiet -a -m "Require x-lang $RELEASE" -m "bundle.xon required $was."
 
           # A branch whose pull request is merged or closed is replaced.
           if [ "$MODE" = move ]; then
