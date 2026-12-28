@@ -13,7 +13,7 @@
 ; through type/type.x's %layout-* helpers (that module loads earlier).
 
 (import x/type/class)
-(import x/core/doors int->ptr obj->ptr obj-ref obj-set! ptr->int ptr->obj str-append)
+(import x/core/doors int+ int->ptr obj->ptr obj-ref obj-set! ptr->int ptr->obj str-append)
 
 (def-class Base ()
   (doc "Execution-context / sandbox objects: each base is a whole, isolated interpreter -- its own environment, type registry, and reader state -- wrapped as a Base instance."
@@ -58,11 +58,40 @@
     (Str8 append "#<base:objs "
       (Str8 append (%number->str (%cell-int (first (self cell (lit alloc-count))))) ">")))
   (static
+    ; The engine's own %base, taken as this file loads: a program may bind the
+    ; name to a base of its own, and (Base make) still reads the caller's.
+    (%caller %base)
     (method make (self)
       (doc "Create a fully initialized, isolated interpreter base, wrapped as a Base instance: the built-in types, the C prims, and a read buffer -- no lib is loaded."
+        (note "A function of the caller's bound in the new base runs there compiled as it does here: the base is given the caller's tail-call cell and its apply routine as they are now. A caller that compiles its first function after making a base sends it (Base lend-apply! b) before a script there applies one.")
         (returns OBJECT "A Base instance; its raw field is the C base object")
         (example "(let ((b (Base make))) (b eval '(* 6 7)))" "42"))
-      (let ((raw ((prim-ref (lit base) (lit make))))) (new Base raw raw)))
+      (let ((raw ((prim-ref (lit base) (lit make)))))
+        (Base %share-tail-calls! raw)
+        (Base lend-apply! raw)
+        (new Base raw raw)))
+    ; The caller's tco-expr cell in the base RAW, in place of its own.  A
+    ; compiled function leaves a tail call in the cell of the base that
+    ; compiled it, by its address, and the evaluator that called it reads the
+    ; cell of the base it runs in: called from another base the call was lost,
+    ; and the function answered nil.  Each evaluation empties the cell as it
+    ; reads it, and one inside another finds it empty, so two bases share it as
+    ; two evaluations in one base do.  The cell is the first of the pair one
+    ; step above it.
+    (method %share-tail-calls! (self raw)
+      (def path (%reflect-path (lit tco-expr) %base-paths))
+      (def above ((fn (go l) (if (null? (rest l)) () (pair (first l) (go (rest l))))) path))
+      (%set-first! (%reflect-step raw above) (%reflect-step ((Base %caller)) path)))
+    ; A compiled function applied is told by the apply routine that it is
+    ; handed values, not expressions (x/tool/fn-compile); a fresh base has the
+    ; engine's own, which does not say so.
+    (method lend-apply! (self (param target ANY "The base to give it to (instance or raw)"))
+      (doc "Put the caller's apply routine, as it is now, in target. (Base make) does this; the routine changes when the caller compiles its first function (x/tool/fn-compile), and a base made before then has the old one."
+        (returns ANY "target")
+        (example "(let ((b (Base make))) (Base lend-apply! b) (= (Base slot b 'callable-apply) (Base slot (%base) 'callable-apply)))" "#t"))
+      (def i (int+ (Base %slot-position (lit callable-apply)) 1))
+      (obj-set! (obj-ref (Base raw-of target) 1) i (obj-ref (obj-ref ((Base %caller)) 1) i))
+      target)
     (method make-tok (self)
       (doc "Create a minimal tokenizer base, wrapped as a Base instance: no types, no prims -- only the boolean singletons are inherited. For custom tokenizer type registration on an isolated base."
         (returns OBJECT "A Base instance")
