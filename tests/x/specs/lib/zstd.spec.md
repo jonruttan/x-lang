@@ -1,4 +1,5 @@
 # Zstd: Zstandard frames in pure x-lang
+# @lib ../tests/x/lib/zstd.x
 # @weight 3
 
 Each case decompresses frames the zstd tool (v1.6.0) wrote, carried here
@@ -12,6 +13,11 @@ tool writes only from 4GB; a block's raw literals, all one byte, written
 as a one-byte literals section; a dictionary id of 0; a skippable frame;
 and each refused frame.  `%zs-sum` decodes a frame and `%zs-refused`
 answers the label and message a refused one raises.
+
+The harness loads the decoder, so `make test-x` runs these cases on the
+decoder as a state image carries it, and `IMG=0` on one loaded from
+source.  The predefined FSE tables are among what must come through the
+image whole: the compressed blocks' sequences decode with them.
 
 ## frames
 
