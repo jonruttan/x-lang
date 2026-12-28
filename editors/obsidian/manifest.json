@@ -1,0 +1,10 @@
+{
+  "id": "x-lang",
+  "name": "x-lang",
+  "version": "0.1.0",
+  "minAppVersion": "1.0.0",
+  "description": "Syntax highlighting for x-lang code blocks, in Reading view and while editing.",
+  "author": "Jon Ruttan",
+  "authorUrl": "https://github.com/jonruttan/x-lang",
+  "isDesktopOnly": false
+}

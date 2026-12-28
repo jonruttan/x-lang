@@ -13,7 +13,9 @@
 ;
 ; The Sublime syntax holds each as a variable line, `  NAME: '(?:...)'`; the
 ; TextMate grammar has no variables, so each place it uses one opens with an
-; inline comment, `(?#NAME)(?:...)`.  The tool replaces what stands between
+; inline comment, `(?#NAME)(?:...)`.  The Obsidian plugin holds each as a
+; property, `"NAME": /^(?:...)$/`, and the Vim syntax as a match group,
+; `syn match xConstruct /\v%(...)`.  The tool replaces what stands between
 ; that opening and the next `)`, in every place, and refuses a grammar where
 ; a name has none.
 
@@ -62,6 +64,11 @@
                             (Str8 append alt (Str8 sub close (- (Str8 length p) close) p))))
                         (rest pieces)))))
 
+    ; The Vim syntax group that holds each name.
+    (%vim-groups '((constructs . "xConstruct")
+                   (binders . "xBinder")
+                   (class-binders . "xClassBinder")))
+
     ; Each grammar: its path, how a name's opening is spelt, and how the
     ; alternation is escaped for the file's own string syntax.
     (method %grammars (self root)
@@ -70,7 +77,15 @@
                   (fn (_ s) (Str8 replace "'" "''" s)))
             (list (EditorGrammars %path root "editors/vscode/syntaxes/x.tmLanguage.json")
                   (fn (_ name) (Str8 append "(?#" name ")(?:"))
-                  (fn (_ s) (Str8 replace "\"" "\\\"" (Str8 replace "\\" "\\\\" s))))))
+                  (fn (_ s) (Str8 replace "\"" "\\\"" (Str8 replace "\\" "\\\\" s))))
+            (list (EditorGrammars %path root "editors/obsidian/main.js")
+                  (fn (_ name) (Str8 append "\"" name "\": /^(?:"))
+                  (fn (_ s) (Str8 replace "/" "\\/" s)))
+            (list (EditorGrammars %path root "editors/vim/syntax/xlang.vim")
+                  (fn (_ name) (Str8 append "syn match " (Assoc get (Str8 ->sym name) (EditorGrammars %vim-groups)) " /\\v%("))
+                  ; under \v these are operators too
+                  (fn (_ s) (List fold (fn (_ acc c) (Str8 replace c (Str8 append "\\" c) acc))
+                              s (list "/" "=" "<" ">" "@" "&" "~" "%"))))))
 
     ; #t when the grammar G differs from what the alternations make of it;
     ; written unless CHECK.
