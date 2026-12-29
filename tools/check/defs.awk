@@ -9,7 +9,13 @@
 # (do ...), so a column-0 line grep sees almost nothing.
 #
 # Recognized definers: (def NAME ...), (def-class NAME ...), and their
-# (doc ...) wrappers.  Strings, #\X char literals and ; comments are tracked
+# (doc ...) wrappers.
+#
+# A file scope is a top-level (eval (lit (do ...)) ENV): the file evaluates
+# its body in an environment of its own (lib/x/boot/printer.x).  A def in
+# that body does not bind globally and is not emitted.  A direct child of
+# the body of the form (%NAME-publish! (lit N) VALUE) binds N in the root,
+# and is emitted as N with VALUE for its body.  Strings, #\X char literals and ; comments are tracked
 # so their parens and semicolons cannot be miscounted.
 #
 # Consumers: tools/check/percent-globals.sh (counts %-names per file) and
@@ -48,10 +54,54 @@ function split_children(f, kids,    s, i, n, c, depth, start, cnt, str) {
   return cnt
 }
 
+# The first balanced list of s, which starts at s's first paren.
+function first_list(s,    i, n, c, depth, str) {
+  n = length(s); depth = 0; str = 0
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (str) {
+      if (c == "\\") i++
+      else if (c == "\"") str = 0
+      continue
+    }
+    if (c == "#" && substr(s, i, 2) == "#\\") { i += 2; continue }
+    if (c == "\"") { str = 1; continue }
+    if (c == "(") depth++
+    else if (c == ")") {
+      depth--
+      if (depth == 0) return substr(s, 1, i)
+    }
+  }
+  return ""
+}
+
+# A file scope's body: its definitions bind in the file's own environment
+# and are not emitted.  A root binding among its children is.
+function handle_scope(f,    kids, nk, j, tmp, name, body) {
+  nk = split_children(f, kids)
+  for (j = 1; j <= nk; j++) {
+    tmp = kids[j]
+    if (tmp !~ /^\(%[^ ()]*publish! \(lit [^ ()]+\)/) continue
+    sub(/^\(%[^ ()]*publish! \(lit /, "", tmp)
+    name = tmp
+    sub(/\).*$/, "", name)
+    body = tmp
+    sub(/^[^ ()]+\) ?/, "", body)
+    sub(/\)$/, "", body)
+    printf "%s\t%s\t%s\n", FILENAME, name, body
+  }
+}
+
 function handle(f,    tmp, name, body, kids, nk, j) {
   if (f ~ /^\(do[ \t(]/) {
     nk = split_children(f, kids)
     for (j = 1; j <= nk; j++) handle(kids[j])
+    return
+  }
+  if (f ~ /^\(eval \(lit \(do[ \t(]/) {
+    tmp = f
+    sub(/^\(eval \(lit /, "", tmp)
+    handle_scope(first_list(tmp))
     return
   }
   tmp = f
