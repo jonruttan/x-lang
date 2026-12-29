@@ -150,7 +150,7 @@
 (file "lib/img.x" 36)
 (file "lib/x/boot/data.x" 17)   ; +3 %data-int+ %data-int* %data-off-1: the slot formula's integer doors and the rest slot's hoisted offset, off the tower's + and * on every slot access
 (file "lib/x/boot/engine.x" 2)
-(file "lib/x/boot/module.x" 70)   ; +18 for scoped modules (x-lang#719): env/owner registries, provide/import doors, the header, its reader and the amalgam markers; +3 for the program environment: %module-program-env, %module-top?, %module-program! -- boot code, no class to home them on
+(file "lib/x/boot/module.x" 71)   ; +1 for %module-read-from: the push of a descriptor onto the base's input stack, taken out of include's loader so Reader (x/reader/reader) pushes through the same function;+18 for scoped modules (x-lang#719): env/owner registries, provide/import doors, the header, its reader and the amalgam markers; +3 for the program environment: %module-program-env, %module-top?, %module-program! -- boot code, no class to home them on
 (file "lib/x/boot/printer.x" 1)    ; %apply; the file binds seven more at its end, from inside its own environment, which this count does not see
 (file "lib/x/boot/reflect.x" 33)   ; +1 %apply: the iter handler from a type cell may be a C handler atom
 (file "lib/x/boot/registry.x" 8)

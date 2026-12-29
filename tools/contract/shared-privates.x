@@ -113,6 +113,7 @@
 (shared "lib/x/boot/module.x" %doc-registry-cell "the cell that holds the documentation registry")
 (shared "lib/x/boot/module.x" %module-loaded-cell "the cell that holds the names of the loaded modules")
 (shared "lib/x/boot/module.x" %import-roots-cell "the cell that holds the import roots")
+(shared "lib/x/boot/module.x" %module-read-from "a descriptor onto the base's input stack for the length of a thunk")
 (shared "lib/x/boot/module.x" %module-resolve "a module name to the path of its file")
 (shared "lib/x/boot/module.x" %module-resolve-file "a relative file name to its path under the import roots")
 (shared "lib/x/boot/module.x" %module-parse-spec "a version spec string to its parsed form")
