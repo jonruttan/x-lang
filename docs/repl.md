@@ -303,6 +303,22 @@ beside it, so `sh x.sh -l xe -l python` opens at xenon's prompt with
 A seam a bundle does not name takes x-lang's value for it, so nil is said
 rather than left out: no painter, Tab off.
 
+A bundle has one more entry, for a caller that holds a text and no prompt:
+`%repl-eval-text`, a function from a whole text to the text of its last
+value, or nil when it has none. It reads everything the text holds,
+evaluates it in the session and raises on a text that ends inside a form
+rather than asking for more. `(Lang run "python" TEXT)` calls a registered
+lang's on a text without installing the lang, so the prompt stays where it
+was and texts in several languages run in turn in one session:
+
+```x
+(Lang run "x" "(def n 20) (+ n 1)")   ; => "21"
+```
+
+A lang that registered none is refused there. The rule that a missing seam
+takes x-lang's value holds for installing a lang, and x-lang's text
+evaluator reads x-lang.
+
 x-lang's own bundle is `"x"`, assembled by the files that own its parts as
 they load and re-assembled after a state image loads, so switching back
 restores the coloured printer, the painter and the completer of the running
