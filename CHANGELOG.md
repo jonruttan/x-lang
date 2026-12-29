@@ -5,6 +5,71 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+## [0.73.0] - 2026-12-29
+
+**A compiled function answers right when it is called from a made
+base.** ([#1661]) A compiled function called or applied from a base
+`(Base make)` or `(BoundedBase make)` made answers as it does at the
+root; in a process started from a compiled bundle's image, class sends
+from such a base could miss their member. `(Base lend-apply! b)` gives
+a base the caller's apply routine as it is now.
+
+**Vim colours the name after def and def-class when a rainbow
+parentheses plugin is on.** ([#1665]) It was coloured as an ordinary
+name.
+
+**`Zstd decode` works when x/codec/zstd is loaded from a state image.**
+([#1663]) Its predefined FSE tables were built at load as regions
+holding zero bytes, which an image carries only to the first zero byte;
+a decode from an image crashed on the first block whose sequences used
+them. The tables are now built in the decode that needs them.
+
+**Table aggregate takes a reduction by name.** ([#1660]) A spec's third
+element may be `sum`, `mean`, `min`, `max`, `variance`, `deviation` or
+`median` in place of a function, as `(oldest age max)`. Named sum,
+mean, min and max of an f64 column are worked out for every value in
+one pass, so four of them over 2,000 rows in 100 groups make 304,229
+objects rather than 1,401,083.
+
+**Syntax highlighting for Obsidian, Vim and Neovim.** ([#1662])
+editors/obsidian colours x-lang code blocks in Reading view and while
+editing; editors/vim gives .x and .xon files a filetype, xlang, and a
+syntax. editors/README.md has the install steps.
+
+**A spec job under `PARALLEL` no longer inherits the runner's queue
+descriptors.** ([#1658]) Since v0.72.0 every job held fds 3 and 4 open
+on the runner's job queues, so a spec that opened or read either took a
+queue file for its own descriptor, and a read there dropped later spec
+files from the run. x-coreutils' httpd, ssl_client and ssl_server specs
+failed 16 tests under it; they pass again, and the run is back from 138
+tests to 320 over the same files.
+
+**Making a whole number a float costs about a fourteenth of what it
+did.** ([#1656]) `float-of`, `Float from` and Float's arithmetic on a
+whole operand sent a machine integer through the conversion catalogue,
+about 660 objects a call; they now make the float directly, 47 objects.
+Code that mixes pixel counts or loop counters with floats makes that
+much less garbage for the collector.
+
+**Html parse keeps a button.** ([#1657]) `(Html parse)` answers a
+type=button button or input as a field of TYPE button, which was
+dropped; x/tui/page and x/codec/layout draw it as its label in
+brackets. Code that sends a form's fields leaves this type out.
+
+**A module's provide can mark a class `(own NAME)`.** ([#1654]) It is
+not bound in the root, so two modules' classes of one name load
+together, and an importer takes it with `(import MODULE NAME)`.
+
+[#1654]: https://github.com/jonruttan/x-lang/pull/1654
+[#1656]: https://github.com/jonruttan/x-lang/pull/1656
+[#1657]: https://github.com/jonruttan/x-lang/pull/1657
+[#1658]: https://github.com/jonruttan/x-lang/pull/1658
+[#1660]: https://github.com/jonruttan/x-lang/pull/1660
+[#1661]: https://github.com/jonruttan/x-lang/pull/1661
+[#1662]: https://github.com/jonruttan/x-lang/pull/1662
+[#1663]: https://github.com/jonruttan/x-lang/pull/1663
+[#1665]: https://github.com/jonruttan/x-lang/pull/1665
+
 ## [0.72.0] - 2026-12-24
 
 **Making a class instance inside a read handler no longer crashes.**
