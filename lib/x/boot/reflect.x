@@ -32,6 +32,21 @@
 
 (def %ptr->obj (prim-ref (lit ptr) (lit ->obj)))
 
+; --- the scope ---
+; The rest of the file is one form, evaluated in an environment of its own:
+; a child of the root, made with pair, which the engine keeps as a tree as
+; it does the root's.  A def here binds in that environment, so the helpers
+; below are reachable from each other and from nothing else.  The names
+; other files read are bound in the root at the end.  A name that is
+; assigned after it is bound is bound in the root where it stands, and in
+; no other place, so that an assignment and every reader meet one binding.
+(eval (lit (do
+
+(def %reflect-root (rest ((op () e e))))
+(def %reflect-publish!
+  (fn (_ name value)
+    (eval (pair (lit def) (pair name (pair (pair (lit lit) (pair value ())) ()))) %reflect-root)))
+
 ; Header-word byte offsets, computed ONCE: these accessors run multiple
 ; times per printed cell, and the multiply is a boot constant.
 (def %reflect-flags-off (* %obj-slot-flags %word-size))
@@ -133,9 +148,9 @@
 ; TYPE's own label, probed from the first type-alist entry; C files the
 ; alist during init, before any lib loads.
 (def %reflect-type-alist-cell (%reflect-base-cell (lit type-alist)))
-(def %reflect-satom-tw
+(%reflect-publish! (lit %reflect-satom-tw)
   (%reflect-type-word ((prim-ref (lit type) (lit of)) 0)))
-(def %reflect-spair-tw
+(%reflect-publish! (lit %reflect-spair-tw)
   (%reflect-type-word (rest (first (first %reflect-type-alist-cell)))))
 
 ;  THOSE TWO ARE ADDRESSES, AND ADDRESSES DO NOT SURVIVE A STATE IMAGE
@@ -144,7 +159,7 @@
 ; them.  A module that caches an address adds a thunk that recomputes it;
 ; the loader calls (%image-recache!) once its install is done, and nothing
 ; else does.
-(def %image-recache-hooks ())
+(%reflect-publish! (lit %image-recache-hooks) ())
 ;  A value that is this process's alone and NOT recomputable from the image
 ; -- float.x's dlopen handle -- is a TRANSIENT: the module names the global
 ; here, the writer images it as nil, and the module's own thunk above
@@ -155,7 +170,7 @@
 ; writer runs it inside the child before its walk, and the thunk puts the
 ; carryable form back (tower-compiled.x restores its interpreted analysers);
 ; the module's recache thunk above remakes the rest after the load.
-(def %image-transients ())
+(%reflect-publish! (lit %image-transients) ())
 ;  In the order the modules added them: bool.x's relabel resolves its handle
 ; through the labels this module recomputes, so this module's thunk runs first.
 ; The walk RECURSES FIRST and calls on the way out, which is what puts the
@@ -342,3 +357,21 @@
   (fn (_ hook)
     (set! %image-recache-hooks (pair hook %image-recache-hooks))
     ()))
+
+; --- the names bound in the root ---
+; prim-reg! is the catalogue's producer half.  The rest are read by the boot
+; files after this one, the image tools, lib/x/type and the specs.
+(%reflect-publish! (lit prim-reg!) prim-reg!)
+(%reflect-publish! (lit %reflect-flags) %reflect-flags)
+(%reflect-publish! (lit %reflect-type-off) %reflect-type-off)
+(%reflect-publish! (lit %reflect-obj-ref) %reflect-obj-ref)
+(%reflect-publish! (lit %reflect-meta-set!) %reflect-meta-set!)
+(%reflect-publish! (lit %reflect-meta-extra-cell) %reflect-meta-extra-cell)
+(%reflect-publish! (lit %reflect-type-word) %reflect-type-word)
+(%reflect-publish! (lit %reflect-type-alist-cell) %reflect-type-alist-cell)
+(%reflect-publish! (lit %image-recache!) %image-recache!)
+(%reflect-publish! (lit %reflect-sym->str) %reflect-sym->str)
+(%reflect-publish! (lit %reflect-type-name-atom) %reflect-type-name-atom)
+(%reflect-publish! (lit %reflect-type-name) %reflect-type-name)
+()))
+  (pair () ((op () e e))))

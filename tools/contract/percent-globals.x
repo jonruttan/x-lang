@@ -152,7 +152,7 @@
 (file "lib/x/boot/engine.x" 2)
 (file "lib/x/boot/module.x" 70)   ; +18 for scoped modules (x-lang#719): env/owner registries, provide/import doors, the header, its reader and the amalgam markers; +3 for the program environment: %module-program-env, %module-top?, %module-program! -- boot code, no class to home them on
 (file "lib/x/boot/printer.x" 8)    ; %apply, and seven the file binds in the root from inside its own environment: %print-sink for a lang's ports, six for the printer and state image specs
-(file "lib/x/boot/reflect.x" 33)   ; +1 %apply: the iter handler from a type cell may be a C handler atom
+(file "lib/x/boot/reflect.x" 17)   ; %apply, %ptr->obj, and fifteen the file binds in the root from inside its own environment: the names the boot files after it, the image tools, lib/x/type and the specs read
 (file "lib/x/boot/registry.x" 8)
 (file "lib/x/boot/string.x" 25)
 ; tower-compiled.x rose 18 to 20 for %tower-jit? and %tower-asm: the burst
