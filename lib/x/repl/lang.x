@@ -20,14 +20,23 @@
 ; A lang that does not say what a seam is inherits x's answer for it.  Nil
 ; is an answer -- no painter, Tab off -- so a lang that wants neither says
 ; so rather than leaving the key out.
+;
+; One seam serves a caller with no prompt at all: %repl-eval-text, a whole
+; text in, the text of its last value out.  `run` calls a named lang's
+; without installing the lang, so a caller holding texts in several
+; languages runs each in turn in the one session.  There the inheritance
+; rule stops: x's evaluator reads x-lang, and a text in another language
+; handed to it is a wrong answer rather than a default, so `run` refuses a
+; lang that registered none.
 
 (def-class Lang ()
-  (doc "The languages a session can switch between, each a bundle of the REPL's seams keyed by name: the prompt, the continuation prompt, the printer, the painter, the bracket marks, Tab's candidate source and what a finished line means. x-lang's own is \"x\"; a lang registers its own as it loads, and `(lang NAME)` installs one."
-    (note "A bundle is an alist from seam name to value, over the closed vocabulary `keys` answers: %repl-prompt, %repl-prompt-more, %repl-print, %repl-paint, %repl-marks, %repl-complete, %repl-eval-line, %lang-name and %lang-version. An unknown key is an error at registration.")
+  (doc "The languages a session can switch between, each a bundle of the REPL's seams keyed by name: the prompt, the continuation prompt, the printer, the painter, the bracket marks, Tab's candidate source, what a finished line means and what a whole text means. x-lang's own is \"x\"; a lang registers its own as it loads, `(lang NAME)` installs one, and `(Lang run NAME TEXT)` runs a text in one without installing it."
+    (note "A bundle is an alist from seam name to value, over the closed vocabulary `keys` answers: %repl-prompt, %repl-prompt-more, %repl-print, %repl-paint, %repl-marks, %repl-complete, %repl-eval-line, %repl-eval-text, %lang-name and %lang-version. An unknown key is an error at registration.")
+    (note "%repl-eval-text is a function from a whole text to the text of its last value, or nil when it has none: it reads everything the text holds, evaluates it in the session, sends what the text prints to the current output, and raises rather than asking for more.")
     (note "Installing a lang sets every seam it names, and every seam it does not name to x's value for it. Nil is a value -- no painter, Tab off -- so a lang that wants neither says so.")
     (note "Registering a name again merges: keys given replace, keys omitted stay. This is how \"x\" is assembled by the files that own its parts, and re-assembled after a state image loads.")
     (example "(Lang current)" "\"x\"")
-    (see register!) (see use!) (see get) (see names) (see current) (see keys))
+    (see register!) (see use!) (see run) (see get) (see names) (see current) (see keys))
 
   (static
     ; ((name . alist) ...), in registration order; "x" first.
@@ -36,7 +45,8 @@
     (%lang-vocabulary
       (list (lit %repl-prompt) (lit %repl-prompt-more) (lit %repl-print)
             (lit %repl-paint) (lit %repl-marks) (lit %repl-complete)
-            (lit %repl-eval-line) (lit %lang-name) (lit %lang-version)))
+            (lit %repl-eval-line) (lit %repl-eval-text)
+            (lit %lang-name) (lit %lang-version)))
 
     ; A name as a string, whichever spelling arrived: `(lang python)` hands
     ; the op a symbol, `(Lang use! "python")` a string.
@@ -103,6 +113,33 @@
             (%set-first! (Lang %lang-current-cell) name)
             ()))))
 
+    ; x-lang's own answer to %repl-eval-text.  The newline ends a final atom
+    ; or comment the text leaves open, as repl/line.x's evaluator does for a
+    ; line; a text that ends inside a form raises from the reader.  The last
+    ; value is written, not displayed, so the text reads back as the value.
+    (method %lang-x-eval-text (self text)
+      (let ((forms ((prim-ref (lit tok) (lit read-str)) (%base) (%str-append text "\n"))))
+        (let ((value (List fold (fn (_ acc f) (eval! f)) () forms)))
+          (if (null? value) ()
+            ((prim-ref (lit io) (lit write-to-str)) value)))))
+
+    (method run (self (param name ANY "A registered name, a string or a symbol")
+                      (param text STRING "A whole text in that lang: any number of forms, statements or lines"))
+      (doc "Run a text in a registered lang, in this session, without installing the lang: its %repl-eval-text is called on the text. What the text prints goes to the current output. Raises when no lang has the name, when the lang registered no text evaluator, and whatever the text itself raises."
+        (returns ANY "The text of the last value, a string, or nil when the text has none")
+        (example "(Lang run \"x\" \"(+ 1 2) (* 4 5)\")" "\"20\"")
+        (example "(null? (Lang run \"x\" \"\"))" "#t")
+        (note "The current lang is left as it was: the prompt, the painter and the line evaluator are not touched.")
+        (note "A lang inherits x's seams when it is installed, and not here: x's text evaluator reads x-lang, so a lang that registered none is refused."))
+      (let ((name (Lang %lang-str name)))
+        (let ((entry (Lang %lang-entry name)))
+          (when (null? entry)
+            (Err raise (lit lang) (%str-append "no such lang: " name) ()))
+          (let ((f (Assoc get (lit %repl-eval-text) (rest entry))))
+            (when (null? f)
+              (Err raise (lit lang) (%str-append "lang has no text evaluator: " name) ()))
+            (f text)))))
+
     (method get (self (param name ANY "A name, a string or a symbol"))
       (doc "A registered lang's alist, or nil when none has the name."
         (returns LIST "((seam . value) ...)")
@@ -145,10 +182,13 @@
 
 ; What boot knows of x-lang's own prompt.  The rest of "x" arrives as the
 ; files that own it load; see the module note.
-(Lang register! "x"
-  (list (pair (lit %repl-prompt) %repl-prompt)
-        (pair (lit %repl-prompt-more) %repl-prompt-more)
-        (pair (lit %repl-print) %repl-print)))
+(let ((run-text (fn (_ text) (Lang %lang-x-eval-text text))))
+  (Lang register! "x"
+    (list (pair (lit %repl-prompt) %repl-prompt)
+          (pair (lit %repl-prompt-more) %repl-prompt-more)
+          (pair (lit %repl-print) %repl-print)
+          (pair (lit %repl-eval-text) run-text)))
+  (set! %repl-eval-text run-text))
 
 (doc (def lang
   (op names _
@@ -165,7 +205,7 @@
   "Switch the session to a registered lang, or list them.")
 
 (doc (provide x/repl/lang Lang lang)
-  (note "x-lang's own prompt is registered as \"x\" by the files that own its parts, merging as each loads: this file the prompts and the plain printer, repl/ansi.x the coloured printer, repl/paint.x the painter and marks, repl/line.x the completer and the line evaluator.")
+  (note "x-lang's own prompt is registered as \"x\" by the files that own its parts, merging as each loads: this file the prompts, the plain printer and the text evaluator, repl/ansi.x the coloured printer, repl/paint.x the painter and marks, repl/line.x the completer and the line evaluator.")
   (note "A lang registers itself from its entry, then installs itself with use! if it owns the session, or leaves the platform's prompt in place if it was loaded beside another lang.")
   (example "(Lang current)" "\"x\"")
   "Lang: the languages a session can switch between, and `lang`, the switch.")

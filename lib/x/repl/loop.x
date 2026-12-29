@@ -109,6 +109,16 @@
 ; the editor reads that lang.  The install rule is %repl-paint's.
 (def %repl-eval-line ())
 
+; What a whole text means: a function from a text of any length to the text
+; of its last value, or nil when it has none.  It reads everything the text
+; holds, evaluates it in the session and never asks for more: a text that
+; ends inside a form is an error, raised like any other.  What the text
+; prints goes to the current output.  Nothing here calls it; a caller that
+; holds a text rather than a prompt does -- a notebook cell, a script
+; fragment -- through (Lang run NAME TEXT).  x/repl/lang registers the
+; platform's.
+(def %repl-eval-text ())
+
 (def %repl-prompt "> ")
 ; The continuation prompt: the second and later lines of one entry, a form
 ; the reader could not finish or a block a lang is still collecting.  Beside
@@ -208,7 +218,7 @@
                 (%stderr "\n"))))
           (%repl-print (eval! %r)))
         (repl))))))
-  (note "Customizable via %repl-prompt (default \"> \"), %repl-prompt-more, %repl-print, %repl-paint (nil, or a line-text -> display-text function used by the line editor), %repl-marks (nil, or a (text point) -> marks function naming the parens to highlight), %repl-complete (Tab's candidate source) and %repl-eval-line (what the editor does with a finished line). x/repl/lang bundles the seven as a named lang, and (lang NAME) installs one.")
+  (note "Customizable via %repl-prompt (default \"> \"), %repl-prompt-more, %repl-print, %repl-paint (nil, or a line-text -> display-text function used by the line editor), %repl-marks (nil, or a (text point) -> marks function naming the parens to highlight), %repl-complete (Tab's candidate source) and %repl-eval-line (what the editor does with a finished line). x/repl/lang bundles the seven, with %repl-eval-text (what a whole text means, for a caller that holds a text rather than a prompt), as a named lang, and (lang NAME) installs one.")
   (note "Uses dynamic scoping so def persists across iterations.")
   (note "Uses eval! (no env save/restore) so definitions persist.")
   (sample "(repl)" "the > prompt: each form typed is evaluated and its value printed, until ctrl-d or (quit)")

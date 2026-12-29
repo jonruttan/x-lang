@@ -228,7 +228,10 @@
 ; helpers, on the grounds %repl-paint's row states, and the last is what lets
 ; a lang keep the line editor instead of replacing the loop.  x/repl/lang
 ; bundles the seven as a named lang.
-(file "lib/x/repl/loop.x" 14)
+; loop.x grew by one for %repl-eval-text: what a whole text means, for a
+; caller that holds a text and no prompt.  A seam on the same grounds, and
+; beside %repl-eval-line because a lang answers the two together.
+(file "lib/x/repl/loop.x" 15)
 (file "lib/x/sys/pact.x" 12)
 ; asm-cache.x is a new file and 60 is nearly all DOORS: ~20 prim-refs and 10
 ; dlsym'd libc entries, fetched once at load because this module may not walk
