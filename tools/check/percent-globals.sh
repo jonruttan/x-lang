@@ -27,6 +27,9 @@
 #     documented helper;
 #   - a def directly inside a top-level (do ...) binds in the caller's
 #     env, which is how the tool scripts write nearly everything.
+#   - a file that evaluates its body in an environment of its own
+#     (lib/x/boot/printer.x) binds its defs there, and they are not
+#     counted; the names it binds in the root from inside are.
 #
 # Hot-path files keep large budgets on measured grounds: class dispatch costs
 # 8-30x, so sha256/asm are de-dispatched deliberately.
