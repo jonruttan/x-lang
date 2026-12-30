@@ -882,6 +882,7 @@ that is one of another module's files; and `constructs.x`, which is data.
 
 An example is evaluated after `(import MODULE)`, so what it calls has to be
 reachable from there: a class, or a name the module provides as `(global …)`.
+A class the module provides as `(own …)` is imported by name as well.
 
 What it does not do, where `make doctest` does: test each call's arguments
 against the parameter annotations. A bundle's examples are held to what they
