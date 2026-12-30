@@ -537,8 +537,8 @@ in every dialect:
 | `%repl-marks` | the bracket marks — nil, or a function from the line and the cursor to `(offset depth focused)` per bracket | `lib/x/repl/loop.x` |
 | `%repl-complete` | Tab's candidate source — nil, or a function from the edit buffer to `(typed . names)` | `lib/x/repl/loop.x` |
 | `%repl-eval-line` | what a finished line means — nil, or a function from the line's text that reads, evaluates and prints, reading on itself for more | `lib/x/repl/loop.x` |
-| `%repl-eval-text` | what a whole text means — nil, or a function from a text to the text of its last value or nil, which reads all of it, evaluates and raises rather than reading on | `lib/x/repl/loop.x` |
-| `Lang` | the registry of langs a session can switch between: `register!`, `use!`, `run`, `get`, `names`, `current` | `lib/x/repl/lang.x` |
+| `%repl-eval-input` | what the reader's input means read to its end — nil, or a function of no arguments, called with a source on the reader's input stack, which reads it a form or statement at a time, evaluates each, raises rather than reading on, and answers the last value or nil | `lib/x/repl/loop.x` |
+| `Lang` | the registry of langs a session can switch between: `register!`, `use!`, `run`, `run-file`, `get`, `names`, `current` | `lib/x/repl/lang.x` |
 | `lang` | the switch: `(lang NAME)` installs a registered lang, `(lang)` lists them | `lib/x/repl/lang.x` |
 | `%batch?` | `-f`/`--batch` was passed | x-core, via `repl/banner.x` |
 | `%install-root` | the installed tree's root, when installed | `lib/x/boot/module.x` |
