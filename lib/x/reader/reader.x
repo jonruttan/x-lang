@@ -110,6 +110,50 @@
                   (undo)
                   value)))))))
 
+    (method line (self)
+      (doc "The next line of the reader's input as a string, without its newline, or the end marker when the input is at its end. The line is read as one token, whatever it holds: prose is not read as forms, and a blank line is an empty string."
+        (returns ANY "A string, or the end marker")
+        (note "The line is taken from where the reader is, so a line read after a form begins just past that form.")
+        (note "A line ends at its newline. Text the input ends in with no newline is not a line: the answer there is the end marker.")
+        (sample "(Reader with-fd fd (fn (_) (Reader line)))" "\"it's prose (so far\", when that is the first line on fd"))
+      (let ((token (prim-ref (lit buf) (lit tok)))
+            (cell-of (prim-ref (lit type) (lit analyse-cell)))
+            (ts ((prim-ref (lit type) (lit by-atom)) ((prim-ref (lit type) (lit of)) "x"))))
+        (let ((read-cell ((prim-ref (lit type) (lit read-cell)) ts))
+              ; A reader callback: primitive `if` only.
+              (state (fn (me buffer score chr)
+                       (if (= chr #\newline) (%score-set score 1 buffer) me)))
+              (read (fn (_ buffer . rest)
+                      (let ((t (token buffer)))
+                        (let ((n (%str-length t)))
+                          (if (= n 0) t
+                            (if (= (%str-ref t (- n 1)) #\newline) (%substring t 0 (- n 1)) t))))))
+              ; Every type's analysers come off for the read, this one's
+              ; put in their place: the longest token wins, and the run of
+              ; whitespace a blank line begins is longer than the line.
+              (quiet (fn (self l acc)
+                       (if (null? l) acc
+                         (let ((cell (cell-of (rest (first l)))))
+                           (let ((was (first cell)))
+                             (if (null? was) (self (rest l) acc)
+                               (%seq (%set-first! cell (pair () (rest was)))
+                                 (self (rest l) (pair (pair cell was) acc))))))))))
+          (let ((readers (first read-cell))
+                (saved (quiet (first (Base cell (%base) (lit type-alist))) ()))
+                (analyse-cell (cell-of ts)))
+            (let ((undo (fn (_)
+                          ((fn (self l)
+                             (if (null? l) ()
+                               (%seq (%set-first! (first (first l)) (rest (first l)))
+                                 (self (rest l)))))
+                           saved)
+                          (%set-first! read-cell readers))))
+              (%set-first! analyse-cell (pair (list state) (rest (first analyse-cell))))
+              (%set-first! read-cell (pair (list read) (rest readers)))
+              (let ((value (guard (e (undo) (error e)) ((prim-ref (lit io) (lit read))))))
+                (undo)
+                value))))))
+
     (method read (self)
       (doc "The next form from the reader's input, or the end marker when the input is at its end. A () in the input is a form; test the answer with eof?."
         (returns ANY "A form, unevaluated, or the end marker")
