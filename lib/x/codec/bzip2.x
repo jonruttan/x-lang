@@ -28,11 +28,10 @@
 (import x/tool/compiled)
 (import x/codec/bytes)
 
-(import x/core/doors int% int& int+ int- int->ptr int/ int< int<< int= int>> int| mem-cmp mem-copy mem-set obj-ref obj-set! ptr->int ptr-ref ptr-set! str->ptr str-byte-len str-make type-of)
+(import x/core/doors int% int& int+ int- int->ptr int/ int< int<< int= int>> int^ int| mem-cmp mem-copy mem-set obj-ref obj-set! ptr->int ptr-ref ptr-set! str->ptr str-byte-len str-make type-of)
 
 ; The one coordinate the doors module does not carry.  There is no int >
 ; or >= either: a > b is (int< b a).
-(def %xor (prim-ref (lit int) (lit ^)))
 
 (def %int-type (type-of 0))
 
@@ -116,7 +115,7 @@
     (if (int= k 0) c
       (self (if (int= (int& c 0x80000000) 0)
               (int& (int<< c 1) %M32)
-              (%xor (int& (int<< c 1) %M32) 79764919))
+              (int^ (int& (int<< c 1) %M32) 79764919))
             (int- k 1)))))
 
 (def %crc-fill!
@@ -137,7 +136,7 @@
 
 (def %crc-byte
   (fn (_ p crc b)
-    (%xor (int& (int<< crc 8) %M32) (%wref p (int& (%xor (int>> crc 24) b) 255)))))
+    (int^ (int& (int<< crc 8) %M32) (%wref p (int& (int^ (int>> crc 24) b) 255)))))
 
 (def %crc-run
   (fn (self p crc b k)
@@ -798,9 +797,9 @@
     (def n (obj-ref e %NBLOCK))
     (def origin
       (if (int= n 0) 0
-        (do (obj-set! e %CRC (%xor (obj-ref e %CRC) %M32))
+        (do (obj-set! e %CRC (int^ (obj-ref e %CRC) %M32))
             (def c (obj-ref e %COMBINED))
-            (obj-set! e %COMBINED (%xor (int& (int| (int<< c 1) (int& (int>> c 31) 1)) %M32) (obj-ref e %CRC)))
+            (obj-set! e %COMBINED (int^ (int& (int| (int<< c 1) (int& (int>> c 31) 1)) %M32) (obj-ref e %CRC)))
             ((first (rest engine)) e))))
     (when (int= (obj-ref e %BLOCKNO) 1)
       (%u32! e (int+ 1113221168 (obj-ref e %LEVEL))))

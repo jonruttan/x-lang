@@ -23,9 +23,8 @@
 (import x/tool/compiled)
 (import x/codec/bytes)
 (import x/codec/inflate Inflate)
-(import x/core/doors int% int& int* int+ int- int/ int< int<< int= int>> int| mem-cmp mem-copy obj-ref obj-set! ptr->int int->ptr ptr-ref ptr-ref-word ptr-set! ptr-set-word! str->ptr str-byte-len str-make type-of)
+(import x/core/doors int% int& int* int+ int- int->ptr int/ int< int<< int= int>> int^ int| mem-cmp mem-copy obj-ref obj-set! ptr->int ptr-ref ptr-ref-word ptr-set! ptr-set-word! str->ptr str-byte-len str-make type-of)
 
-(def %xor (prim-ref (lit int) (lit ^)))
 (def %int-type (type-of 0))
 
 (def %at (fn (_ p off) (int->ptr (int+ (ptr->int p) off))))
@@ -48,13 +47,13 @@
 ; tries, D_INDEX2.
 (def %dindex1
   (fn (_ i ip mask)
-    (def a (%xor (int<< (%ib i (int+ ip 3)) 6) (%ib i (int+ ip 2))))
-    (def b (%xor (int<< a 5) (%ib i (int+ ip 1))))
-    (def x (%xor (int<< b 5) (%ib i ip)))
+    (def a (int^ (int<< (%ib i (int+ ip 3)) 6) (%ib i (int+ ip 2))))
+    (def b (int^ (int<< a 5) (%ib i (int+ ip 1))))
+    (def x (int^ (int<< b 5) (%ib i ip)))
     (int& (int>> (int+ (int<< x 5) x) 5) mask)))
 
 (def %dindex2
-  (fn (_ d mask) (%xor (int& d (int& mask 2047)) (int| (int+ (int>> mask 1) 1) 31))))
+  (fn (_ d mask) (int^ (int& d (int& mask 2047)) (int| (int+ (int>> mask 1) 1) 31))))
 
 ; --- LZO1X blocks ---------------------------------------------------------------
 ;

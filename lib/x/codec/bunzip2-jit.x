@@ -20,8 +20,7 @@
 
 (import x/tool/compile compile-asm)
 
-(import x/core/doors obj-ref obj-set! ptr->int ptr-ref-word ptr-set-word! str->ptr str-make)
-(def %bj-xor (prim-ref (lit int) (lit ^)))
+(import x/core/doors int^ obj-ref obj-set! ptr->int ptr-ref-word ptr-set-word! str->ptr str-make)
 
 ; scratch layout (words)
 (def %IN 0)         ; input address
@@ -424,7 +423,7 @@
                (%walk-step %addr)
                (obj-set! s (%slot (lit outcnt)) (%peek %OCNT))
                (when (= (%peek %ST) 2) (self)))))
-        (%bj-xor (%peek %CRC) %M32)))
+        (int^ (%peek %CRC) %M32)))
     (def engine (list %symbols %link %walk))
     (unless (check engine)
       (Err raise (lit state) "bunzip2-jit: engine disagrees with the pure-x decoder" ()))

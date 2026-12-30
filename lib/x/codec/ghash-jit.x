@@ -18,19 +18,11 @@
 ; allow; the driver here, in x, runs it a run of blocks an entry.
 (module x/codec/ghash-jit)
 
+(import x/core/doors char->int int<< ptr->int ptr-ref-word ptr-set! ptr-set-word! str->ptr str-byte-ref str-make)
 (import x/tool/jit-group jit-group)
 
-(def %gj-make-str (prim-ref (lit str) (lit make)))
-(def %gj-str->ptr (prim-ref (lit str) (lit ->ptr)))
-(def %gj-ptr->int (prim-ref (lit ptr) (lit ->int)))
-(def %gj-pset (prim-ref (lit ptr) (lit set-word!)))
-(def %gj-pref (prim-ref (lit ptr) (lit ref-word)))
-(def %gj-pset1 (prim-ref (lit ptr) (lit set!)))
-(def %gj-byte-ref (prim-ref (lit str) (lit byte-ref)))
-(def %gj-char->int (prim-ref (lit char) (lit ->int)))
 ; the word's left shift: a byte or bit moved to the top of a 4-byte word
 ; wraps, where generic << promotes once x/num/bigint is loaded
-(def %gj<< (prim-ref (lit int) (lit <<)))
 
 ; scratch layout, one buffer (words):
 ;   0..63 the multiples of H, four words each | 64..79 the fold table |
@@ -133,8 +125,8 @@
 ; a time with R folded in, the rest their sums.
 (def %gj-multiples!
   (fn (_ poke peek h)
-    (def b (fn (_ i) (%gj-char->int (%gj-byte-ref h i))))
-    (def word (fn (_ k) (| (%gj<< (b (* 4 k)) 24) (| (%gj<< (b (+ (* 4 k) 1)) 16) (| (%gj<< (b (+ (* 4 k) 2)) 8) (b (+ (* 4 k) 3)))))))
+    (def b (fn (_ i) (char->int (str-byte-ref h i))))
+    (def word (fn (_ k) (| (int<< (b (* 4 k)) 24) (| (int<< (b (+ (* 4 k) 1)) 16) (| (int<< (b (+ (* 4 k) 2)) 8) (b (+ (* 4 k) 3)))))))
     (def put (fn (_ n ws) ((fn (self k ws) (unless (null? ws) (do (poke (+ (* 4 n) k) (first ws)) (self (+ k 1) (rest ws))))) 0 ws)))
     (def get (fn (_ n) (list (peek (* 4 n)) (peek (+ (* 4 n) 1)) (peek (+ (* 4 n) 2)) (peek (+ (* 4 n) 3)))))
     (def half
@@ -144,9 +136,9 @@
         (def srl1 (fn (_ x) (& (>> x 1) 0x7FFFFFFF)))
         (def top (srl1 v0))
         (list (if (= (& v3 1) 1) (%gj-xor top 0xE1000000) top)
-              (| (srl1 v1) (%gj<< (& v0 1) 31))
-              (| (srl1 v2) (%gj<< (& v1 1) 31))
-              (| (srl1 v3) (%gj<< (& v2 1) 31)))))
+              (| (srl1 v1) (int<< (& v0 1) 31))
+              (| (srl1 v2) (int<< (& v1 1) 31))
+              (| (srl1 v3) (int<< (& v2 1) 31)))))
     (def sum
       (fn (_ x y)
         ((fn (self x y) (if (null? x) () (pair (%gj-xor (first x) (first y)) (self (rest x) (rest y))))) x y)))
@@ -172,28 +164,28 @@
 (def %gj-wire
   (fn (_ ref %block replayed?)
     (unless replayed? (Heap collect))
-    (def %buf (%gj-make-str (* %word-size %gj-words)))
-    (def %ptr (%gj-str->ptr %buf))
-    (def %addr (%gj-ptr->int %ptr))
-    (def %poke (fn (_ i v) (%gj-pset %ptr (* i %word-size) v)))
-    (def %peek (fn (_ i) (%gj-pref %ptr (* i %word-size))))
-    ((fn (self i rs) (unless (null? rs) (do (%poke (+ %gj-REM i) (%gj<< (first rs) 16)) (self (+ i 1) (rest rs))))) 0 %gj-rems)
-    (def %b (fn (_ s i) (%gj-char->int (%gj-byte-ref s i))))
+    (def %buf (str-make (* %word-size %gj-words)))
+    (def %ptr (str->ptr %buf))
+    (def %addr (ptr->int %ptr))
+    (def %poke (fn (_ i v) (ptr-set-word! %ptr (* i %word-size) v)))
+    (def %peek (fn (_ i) (ptr-ref-word %ptr (* i %word-size))))
+    ((fn (self i rs) (unless (null? rs) (do (%poke (+ %gj-REM i) (int<< (first rs) 16)) (self (+ i 1) (rest rs))))) 0 %gj-rems)
+    (def %b (fn (_ s i) (char->int (str-byte-ref s i))))
     (def %same
       (fn (self x y i n)
         (if (= i n) #t
           (if (= (%b x i) (%b y i)) (self x y (+ i 1) n) #f))))
     ; the multiples are kept for the last H, which a connection reuses
-    (def %h (%gj-make-str 16))
+    (def %h (str-make 16))
     (%poke %gj-SET 0)
     (def %engine
       (fn (_ h s len)
         (when (if (= (%peek %gj-SET) 0) #t (not (%same h %h 0 16)))
           (%gj-multiples! %poke %peek h)
-          ((fn (self i) (unless (= i 16) (do (%gj-pset1 (%gj-str->ptr %h) i (%b h i) 1) (self (+ i 1))))) 0)
+          ((fn (self i) (unless (= i 16) (do (ptr-set! (str->ptr %h) i (%b h i) 1) (self (+ i 1))))) 0)
           (%poke %gj-SET 1))
         ((fn (self k) (unless (= k 4) (do (%poke (+ %gj-Y k) 0) (self (+ k 1))))) 0)
-        (%poke %gj-IN (%gj-ptr->int (%gj-str->ptr s)))
+        (%poke %gj-IN (ptr->int (str->ptr s)))
         (%poke %gj-LEN len)
         ((fn (self pos)
            (when (< pos len)
@@ -201,19 +193,19 @@
              (%poke %gj-RUN %gj-run)
              (%block %addr -1)
              (self (%peek %gj-POS)))) 0)
-        (def out (%gj-make-str 16))
-        (def p (%gj-str->ptr out))
+        (def out (str-make 16))
+        (def p (str->ptr out))
         ((fn (self i)
            (unless (= i 16)
-             (do (%gj-pset1 p i (& (>> (%peek (+ %gj-Y (>> i 2))) (- 24 (* 8 (& i 3)))) 255) 1)
+             (do (ptr-set! p i (& (>> (%peek (+ %gj-Y (>> i 2))) (- 24 (* 8 (& i 3)))) 255) 1)
                  (self (+ i 1)))))
          0)
         out))
     (def %ramp
       (fn (_ n from step)
-        (def r (%gj-make-str n))
-        (def p (%gj-str->ptr r))
-        ((fn (self i) (unless (= i n) (do (%gj-pset1 p i (& (+ from (* i step)) 255) 1) (self (+ i 1))))) 0)
+        (def r (str-make n))
+        (def p (str->ptr r))
+        ((fn (self i) (unless (= i n) (do (ptr-set! p i (& (+ from (* i step)) 255) 1) (self (+ i 1))))) 0)
         r))
     (def %check
       (fn (_ h s len)

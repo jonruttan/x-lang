@@ -23,11 +23,10 @@
 (import x/type/vector)
 (import x/tool/compiled)
 
-(import x/core/doors int& int+ int- int->ptr int< int<< int= int>> int| mem-cmp mem-copy obj-ref obj-set! ptr->int ptr-ref ptr-set! str->ptr str-byte-len str-make)
+(import x/core/doors int& int+ int- int->ptr int< int<< int= int>> int^ int| mem-cmp mem-copy obj-ref obj-set! ptr->int ptr-ref ptr-set! str->ptr str-byte-len str-make)
 
 ; The int doors: the generic comparisons and bit operations dispatch
 ; through the tower.  There is no int > or >=: a > b is (int< b a).
-(def %xor (prim-ref (lit int) (lit ^)))
 
 (def %M32 0xFFFFFFFF)
 ; The bit buffer keeps 40 bits on an 8-byte word; a 4-byte word keeps its
@@ -132,7 +131,7 @@
     (if (int= k 0) c
       (self (if (int= (int& c 0x80000000) 0)
               (int& (int<< c 1) %M32)
-              (%xor (int& (int<< c 1) %M32) 79764919))
+              (int^ (int& (int<< c 1) %M32) 79764919))
             (int- k 1)))))
 
 (def %crc-table (Vector make 256 0))
@@ -145,7 +144,7 @@
 
 (def %crc-byte
   (fn (_ crc b)
-    (%xor (int& (int<< crc 8) %M32) (obj-ref %crc-table (int+ (int& (%xor (int>> crc 24) b) 255) 1)))))
+    (int^ (int& (int<< crc 8) %M32) (obj-ref %crc-table (int+ (int& (int^ (int>> crc 24) b) 255) 1)))))
 
 ; --- the block header ---------------------------------------------------------
 
@@ -418,7 +417,7 @@
 ; four alike, the next byte is how many more.  Answers the block's CRC.
 (def %walk!
   (fn (self s p pos cur left countdown crc)
-    (if (int= left 0) (%xor crc %M32)
+    (if (int= left 0) (int^ crc %M32)
       (do (def e (ptr-ref p (int<< pos %wshift) %word-size))
           (def next (int& e 255))
           (def npos (int>> e 8))
@@ -517,7 +516,7 @@
       ((if (int= i 3227993) (int= j 2511705) #f)
         (do (def crc (%block! s))
             (if (int= crc stored)
-              (%xor (int& (int| (int<< combined 1) (int& (int>> combined 31) 1)) %M32) crc)
+              (int^ (int& (int| (int<< combined 1) (int& (int>> combined 31) 1)) %M32) crc)
               (pair (lit bad) crc))))
       (#t (%fail (lit data) "no block magic")))))
 
