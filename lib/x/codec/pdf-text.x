@@ -59,7 +59,9 @@
 ; the line's runs; any other is a paragraph of one, set among the lines by
 ; its top.  Raw HTML PdfWrite held, the /Html or /HtmlInline of marked
 ; content that paints nothing, is an html-block or an html-inline where it
-; stands, as a picture is.
+; stands, as a picture is, and so is a form field's widget: (field TYPE NAME
+; VALUE ON OPTIONS FORM), from its standard keys and PdfWrite's /XType,
+; /XOpt and /XForm.
 ;
 ; A code is a character through the font's /ToUnicode map; with none, a
 ; simple font's /Encoding and its /Differences, or the encoding an embedded
@@ -1357,6 +1359,75 @@
          ((int= style (rest (first l))) (self (rest l) (%str-concat (list text (first (first l)))) style acc))
          (#t (self (rest l) (first (first l)) (rest (first l)) (flush)))))
      pieces () 0 ())))
+; --- fields -----------------------------------------------------------------
+; Field types by name, and the names of a form's methods and encodings.
+(def %pt-field-names
+  (list (pair "text" (lit text)) (pair "search" (lit search)) (pair "password" (lit password)) (pair "email" (lit email))
+        (pair "url" (lit url)) (pair "number" (lit number)) (pair "hidden" (lit hidden)) (pair "file" (lit file))
+        (pair "textarea" (lit textarea)) (pair "checkbox" (lit checkbox)) (pair "radio" (lit radio)) (pair "select" (lit select))
+        (pair "submit" (lit submit)) (pair "button" (lit button))
+        (pair "get" (lit get)) (pair "post" (lit post)) (pair "multipart" (lit multipart)) (pair "urlencoded" (lit urlencoded))))
+(def %pt-field-sym
+  (fn (_ name) ((fn (_ hit) (match ((null? hit) ()) (#t (rest hit)))) (List find (fn (_ e) (str=? (first e) name)) %pt-field-names))))
+; The text of the string X as it is, or nil when X is no string.
+(def %pt-string-text (fn (_ x) (match ((%pt-tagged? x (lit string)) (%pt-text x)) (#t ()))))
+; The type of the widget W: its /XType (PdfWrite's), else what /FT, /Ff
+; and /F say: a hidden field, a push button a button, a radio button, a
+; check box, a combo box or list a select, a text field a password,
+; textarea, file or text.
+(def %pt-field-type
+  (fn (_ f w)
+    (def flags (%pt-int (Pdf lookup f w "Ff") 0))
+    (def ft (%pt-name (Pdf lookup f w "FT")))
+    (def bit? (fn (_ b) (not (int= (int& flags b) 0))))
+    ((fn (_ own)
+       (match ((not (null? own)) own)
+              ((not (int= (int& (%pt-int (Pdf lookup f w "F") 0) 2) 0)) (lit hidden))
+              ((str=? ft "Btn") (match ((bit? 65536) (lit button)) ((bit? 32768) (lit radio)) (#t (lit checkbox))))
+              ((str=? ft "Ch") (lit select))
+              ((bit? 8192) (lit password)) ((bit? 4096) (lit textarea)) ((bit? 1048576) (lit file))
+              (#t (lit text))))
+     (%pt-field-sym (%pt-name (Pdf lookup f w "XType"))))))
+; The pairs (VALUE . LABEL) of the options array X, an option that is one
+; string its own label.
+(def %pt-options
+  (fn (_ f x)
+    (List map (fn (_ o) ((fn (_ parts) (match ((null? (rest parts)) (pair (first parts) (first parts))) (#t (pair (first parts) (%pt-nth parts 1)))))
+                         (List map (fn (_ p) ((fn (_ t) (match ((null? t) "") (#t t))) (%pt-string-text (Pdf resolve f p))))
+                                   (match ((%pt-tagged? o (lit array)) (%pt-items o)) (#t (list o))))))
+              (List map (fn (_ o) (Pdf resolve f o)) (%pt-items (Pdf resolve f x))))))
+; A page's form fields, each (LEFT TOP RIGHT BOTTOM NODE) as a picture is,
+; NODE the (field TYPE NAME VALUE ON OPTIONS FORM) of a widget annotation
+; with a field type: NAME its /T, VALUE a box's /Opt, a button's caption
+; or else /V, ON whether a box's state is other than /Off, OPTIONS a
+; select's /Opt or the /XOpt, and FORM the /XForm, (INDEX ACTION METHOD
+; ENCODING), or nil.
+(def %pt-widgets
+  (fn (_ f page)
+    (List flat-map
+      (fn (_ w)
+        (match
+          ((not (match ((str=? (%pt-name (Pdf lookup f w "Subtype")) "Widget") (%pt-tagged? (Pdf lookup f w "FT") (lit name))) (#t #f))) ())
+          (#t ((fn (_ type rect v form)
+                 (def box? (List includes? type (list (lit checkbox) (lit radio))))
+                 (list (list (%pt-min (%pt-nth rect 0) (%pt-nth rect 2)) (%pt-max (%pt-nth rect 1) (%pt-nth rect 3))
+                             (%pt-max (%pt-nth rect 0) (%pt-nth rect 2)) (%pt-min (%pt-nth rect 1) (%pt-nth rect 3))
+                             (list (lit field) type (%pt-entry-text f w "T")
+                                   ((fn (_ t) (match ((null? t) "") (#t t)))
+                                    (match (box? ((fn (_ opts) (match ((null? opts) ()) (#t (%pt-string-text (Pdf resolve f (first opts))))))
+                                                  (%pt-items (Pdf lookup f w "Opt"))))
+                                           ((List includes? type (list (lit submit) (lit button))) (%pt-string-text (Pdf lookup f (Pdf lookup f w "MK") "CA")))
+                                           (#t (%pt-string-text v))))
+                                   (match (box? (match ((%pt-tagged? v (lit name)) (not (str=? (%pt-name v) "Off"))) (#t #f))) (#t #f))
+                                   (%pt-options f (Pdf lookup f w (match ((eq? type (lit select)) "Opt") (#t "XOpt"))))
+                                   (match ((int= (List length form) 4)
+                                            (list (first form) ((fn (_ t) (match ((null? t) "") (#t t))) (%pt-string-text (%pt-nth form 1)))
+                                                  (%pt-field-sym (%pt-name (%pt-nth form 2))) (%pt-field-sym (%pt-name (%pt-nth form 3)))))
+                                          (#t ()))))))
+               (%pt-field-type f w) (List map (fn (_ n) (%pt-milli n)) (%pt-items (Pdf lookup f w "Rect")))
+               (Pdf lookup f w "V") (List map (fn (_ x) (Pdf resolve f x)) (%pt-items (Pdf lookup f w "XForm")))))))
+      (List filter (fn (_ w) (int= (List length (%pt-items (Pdf lookup f w "Rect"))) 4))
+                   (List map (fn (_ a) (Pdf resolve f a)) (%pt-items (Pdf lookup f page "Annots")))))))
 ; --- links ------------------------------------------------------------------
 ; A page's link annotations that go to a URI, each (X1 Y1 X2 Y2 DEST
 ; TITLE) in thousandths of a point, the rectangle's corners in order, and
@@ -1832,13 +1903,13 @@
                           (List append (%pt-nth acc 1) (List map (fn (_ a) (pair (%pt-nth a 4) (%pt-nth a 5))) annotations))
                           (List append (%pt-nth acc 2) (%pt-nth lined 2))))
                   (%pt-page-lines followed (%pt-linked (first lined) annotations (List length (%pt-nth acc 1))))))
-               (%pt-lined (List reverse (%pt-get followed %S-RUNS)) (%pt-get followed %S-IMAGES) (List length (%pt-nth acc 2)))))
+               (%pt-lined (List reverse (%pt-get followed %S-RUNS)) (List append (%pt-get followed %S-IMAGES) (%pt-widgets f page)) (List length (%pt-nth acc 2)))))
             (%pt-annotations f page) (%pt-read f page)))
          (list () () ())
          (Pdf pages f))))
     (method parse (self (param s STRING "Bytes holding a PDF file")
                         . (param length INTEGER "How many bytes; default s's length to its first NUL"))
-      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), or a (hardbreak) where the next line's first word would have fitted and the document sets its paragraphs apart, a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST TITLE INLINES), TITLE its /Contents or nil. A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Lines all in a fixed-width font are (code-block INFO TEXT), each line indented by where it starts, INFO the /Info of the marked content they are shown in or \"\". The blocks right of an item's marker are the item's, a list inside it among them, and the blocks beside a plumb rule are a (block-quote BLOCKS). An image painted is (image SRC TITLE ALT), ALT the /Alt of the marked content around it, SRC its /Src or \"\" and TITLE its /Title or nil: an inline where its bottom is on a line's baseline beside its text, else a paragraph of one. Raw HTML held in an /Html or /HtmlInline is an html-block or an html-inline where it stands. Raises a label 'value for a file (Pdf open) refuses."
+      (doc "Read a PDF into blocks: (heading LEVEL INLINES) for a line set larger than the body's size, the largest level 1, (list ORDERED? START TIGHT? ITEMS) for paragraphs side by side that each lead with a bullet or a number, the marker taken off, and (paragraph INLINES) for the rest, a line end a (softbreak), or a (hardbreak) where the next line's first word would have fitted and the document sets its paragraphs apart, a bold run (strong INLINES), an italic one (emph INLINES), and the runs under a link annotation that goes to a URI (link DEST TITLE INLINES), TITLE its /Contents or nil. A grid of ruled cells is (table HEAD? ALIGNS ROWS), its first row the header when all bold, a column right or center when its cells are set so, and a lone rule two inches long a (thematic-break). Lines all in a fixed-width font are (code-block INFO TEXT), each line indented by where it starts, INFO the /Info of the marked content they are shown in or \"\". The blocks right of an item's marker are the item's, a list inside it among them, and the blocks beside a plumb rule are a (block-quote BLOCKS). An image painted is (image SRC TITLE ALT), ALT the /Alt of the marked content around it, SRC its /Src or \"\" and TITLE its /Title or nil: an inline where its bottom is on a line's baseline beside its text, else a paragraph of one. Raw HTML held in an /Html or /HtmlInline is an html-block or an html-inline where it stands, and a form field's widget a (field TYPE NAME VALUE ON OPTIONS FORM) there. Raises a label 'value for a file (Pdf open) refuses."
         (returns LIST "A document's blocks")
         (sample "(PdfText parse bytes size)" "(('heading 1 (\"1 Hello\")) ('paragraph (\"This is a small paragraph\" ('softbreak) \"of text.\")))"))
       (PdfText blocks (Pdf open s (match ((null? length) (str-byte-len s)) (#t (first length))))))

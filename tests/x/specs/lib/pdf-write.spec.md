@@ -237,6 +237,18 @@ objects, where its runs are placed, and the document its text spells.
 ---
     ("BT 72 709 Td /F0 11 Tf (go ) Tj ET\n/Span<</Alt(tall)/Src(t)>>BDC q 0.05 0 0 11 87.29 709 cm /Im1 Do Q EMC\nBT 87.34 709 Td /F0 11 Tf ( here) Tj ET\n" 10)
 
+### a form's field is a form field of the file: the catalogue's /AcroForm names each widget, a text field's /V its value, a box's state /Yes when it is on
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf)
+  (def %pwf-r (PdfWrite bytes (list (list (lit paragraph) (list "Name " (list (lit field) (lit text) "q" "hi" #f () ()) " " (list (lit field) (lit checkbox) "ok" "on" #t () ()))))))
+  (def %pwf-f (Pdf open (first %pwf-r) (List ref 2 %pwf-r)))
+  (def %pwf-fields (List map (fn (_ x) (Pdf resolve %pwf-f x)) (rest (Pdf lookup %pwf-f (Pdf lookup %pwf-f (Pdf lookup %pwf-f (Pdf trailer %pwf-f) "Root") "AcroForm") "Fields"))))
+  (List map (fn (_ w) (List map (fn (_ k) (Pdf lookup %pwf-f w k)) (list "Subtype" "FT" "T" "V" "XType"))) %pwf-fields))
+```
+---
+    ((('name "Widget") ('name "Tx") ('string "q" 1) ('string "hi" 2) ('name "text")) (('name "Widget") ('name "Btn") ('string "ok" 2) ('name "Yes") ('name "checkbox")))
+
 ## characters
 
 ### WinAnsi's characters are their bytes, a character outside it a question mark; a link is read back, an image is its alternative text, raw HTML where it stood
