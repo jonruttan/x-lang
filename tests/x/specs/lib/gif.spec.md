@@ -284,6 +284,28 @@ repeat and 9216 indexes make more than 4096 codes.  The sequence is
 ---
     (96 96 #t)
 
+### 160 x 128 of noise: written by the compiled loops, where the host compiles
+
+The loops over an image's indexes are compiled once the images written
+have 20,000 indexes between them, and this one has 20,480.  Where the
+assembler lane compiles a form, the entry `gif` is compiled after it;
+on any host the pixels come back.
+
+```x
+(do (import x/tool/compiled)
+  (def seed (pair 1 ()))
+  (def back
+    (spec-gif-back 160 128 256
+      (fn (_ i) (do (%set-first! seed (% (+ (* (first seed) 75) 74) 65537))
+                    (% (first seed) 256)))))
+  (def lane
+    (guard (_ #f)
+      ((fn (_) (import x/tool/compile compile-asm) (compile-asm (lit (fn (_ a) (+ a 1)))) #t))))
+  (list back (if lane (eq? ((Compiled named (lit gif)) state) (lit compiled)) #t)))
+```
+---
+    ((160 128 #t) #t)
+
 ### a frame at an offset with a transparent index, decoded
 
 A 4 x 3 screen; the frame is two indexes at column 1 of row 1, the
