@@ -272,13 +272,14 @@ Half a second is 50 hundredths, 0x32.
 ### 256 colours of noise, 96 x 96: the codes reach 12 bits and the table is cleared
 
 Each index is a step of a linear congruential sequence, so few strings
-repeat and 9216 indexes make more than 4096 codes.
+repeat and 9216 indexes make more than 4096 codes.  The sequence is
+75 s + 74 modulo 65537, whose products stay within a 32-bit word.
 
 ```x
 (do (def seed (pair 1 ()))
   (spec-gif-back 96 96 256
-    (fn (_ i) (do (%set-first! seed (% (+ (* (first seed) 1103515245) 12345) 2147483648))
-                  (% (/ (first seed) 65536) 256)))))
+    (fn (_ i) (do (%set-first! seed (% (+ (* (first seed) 75) 74) 65537))
+                  (% (first seed) 256)))))
 ```
 ---
     (96 96 #t)
