@@ -837,6 +837,156 @@ body.  A chain there is the same chain.
 ---
     #t
 
+## lint: inlined or and and (docs/code-quality.md 3.1)
+
+`(if A #t B)` is `(or A B)` spelled out and `(if A B #f)` is `(and A B)`.
+Outside a definition marked hot each is a finding, reported once a
+definition as NAME/COUNT.  `tools/dev/lint.sh` writes a `; lint: hot` mark
+as the form `(%lint-hot)`, or `(%lint-hot-file)` for one in a file's header
+comment, and that is how the cases below write one.
+
+### an inlined or warns, named NAME/COUNT
+
+```x
+(do
+  (def %r (lint-forms (list '(def f (fn (_ a b) (if a #t b)))) () ()))
+  (write (lint-warnings-of "inlined" %r)))
+```
+---
+    ("f/1")
+
+### an inlined and warns
+
+```x
+(do
+  (def %r (lint-forms (list '(def f (fn (_ a b) (if a b #f)))) () ()))
+  (write (lint-warnings-of "inlined" %r)))
+```
+---
+    ("f/1")
+
+### every inlined form in a definition is counted
+
+```x
+(do
+  (def %r (lint-forms (list '(def f (fn (_ a b c) (if (if a #t b) (if b c #f) c)))) () ()))
+  (write (lint-warnings-of "inlined" %r)))
+```
+---
+    ("f/2")
+
+### a plain if is not a finding
+
+An `if` with two operands, one whose else is nil, and `(if A #t #f)`, which
+is neither operative, are left alone.
+
+```x
+(do
+  (def %r (lint-forms (list '(def f (fn (_ a b) (list (if a b) (if a b ()) (if a #t) (if a #t #f) (if a 1 2))))) () ()))
+  (display (null? (lint-warnings-of "inlined" %r))))
+```
+---
+    #t
+
+### quoted data is not counted
+
+```x
+(do
+  (def %r (lint-forms (list '(def f (fn (_) (lit (if a #t b))))) () ()))
+  (display (null? (lint-warnings-of "inlined" %r))))
+```
+---
+    #t
+
+### a definition inside another is counted on its own
+
+```x
+(do
+  (def %r (lint-forms (list '(def f (fn (_ a b)
+             (def g (fn (_ c d) (if c d #f)))
+             (g a (if a #t b))))) () ()))
+  (def %w (lint-warnings-of "inlined" %r))
+  (write (list (lint-has? "f/1" %w) (lint-has? "g/1" %w))))
+```
+---
+    (#t #t)
+
+### a hot mark exempts the definition after it
+
+The definition after the marked one is still reported.
+
+```x
+(do
+  (def %r (lint-forms (list '(%lint-hot) '(def f (fn (_ a b) (if a #t b)))
+                            '(def g (fn (_ a b) (if a #t b)))) () ()))
+  (write (lint-warnings-of "inlined" %r)))
+```
+---
+    ("g/1")
+
+### a hot mark reaches a documented definition and the definitions inside it
+
+```x
+(do
+  (def %r (lint-forms (list '(%lint-hot)
+             '(doc (def f (fn (_ a b) (def g (fn (_ c d) (if c d #f))) (g a (if a #t b)))) "F."))
+             () ()))
+  (display (null? (lint-warnings-of "inlined" %r))))
+```
+---
+    #t
+
+### a mark inside a class or a record is taken out before the walk
+
+A mark above a method is written inside the class's body, or inside a static
+clause.  Taken out, it is no clause, and its name is no use.
+
+```x
+(do
+  (def %r (lint-forms (list '(def-class Lh ()
+             (%lint-hot)
+             (method m (self a b) a)
+             (static (%lint-hot) (method s (self a b) b)))
+           '(def-record Lr x (%lint-hot) (method m (self a) a))) () ()))
+  (display (lint-has? "%lint-hot" (first (rest %r)))))
+```
+---
+    #f
+
+### a mark in the header exempts the file
+
+```x
+(do
+  (def %r (lint-forms (list '(%lint-hot-file) '(def f (fn (_ a b) (if a #t b)))
+                            '(def g (fn (_ a b) (if a b #f)))) () ()))
+  (display (null? (lint-warnings-of "inlined" %r))))
+```
+---
+    #t
+
+### a mark does not carry into the next file
+
+Each call of `lint-forms` starts with nothing marked.
+
+```x
+(do
+  (lint-forms (list '(%lint-hot-file) '(def f (fn (_ a b) (if a #t b)))) () ())
+  (def %r (lint-forms (list '(def f (fn (_ a b) (if a #t b)))) () ()))
+  (write (lint-warnings-of "inlined" %r)))
+```
+---
+    ("f/1")
+
+### a mark is no definition, use or warning of its own
+
+```x
+(do
+  (def %r (lint-forms (list '(%lint-hot) '(def f (fn (_ a) a))) () ()))
+  (write (list (first %r) (lint-undefined (first %r) (first (rest %r))) (lint-warnings %r))))
+```
+---
+    (("f") () ())
+
 ## lint: depth warning, depth x size (docs/code-quality.md 1.3)
 
 Neither number is a finding alone: long-and-flat is a data table, and

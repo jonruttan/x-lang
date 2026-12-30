@@ -183,7 +183,7 @@
             %unused)))
 
     ; Pedantic warnings (advisory -- shown but do not fail the lint): arity,
-    ; call-nonfn, dup-def, ladder, malformed, shadow (lexical), unused (local).
+    ; call-nonfn, dup-def, inlined, ladder, malformed, shadow (lexical), unused (local).
     ; Grouped
     ; by label, discovered from the results so a new label needs no change here.
     (def %warnings (lint-warnings %result))

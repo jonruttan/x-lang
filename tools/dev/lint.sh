@@ -108,6 +108,36 @@ _boot_linter() {
 }
 
 LIB_MODE=0
+# A target file's text, with each hot mark written as a form.  The mark is the
+# comment `; lint: hot -- REASON` (docs/code-quality.md, "The hot marker"),
+# and the reader drops comments, so the linter is handed a form on the same
+# line instead, which keeps every later line where it was:
+#   - (%lint-hot) for a mark in column 0 on the line above a top-level form,
+#     and for an indented mark on the line above a method;
+#   - (%lint-hot-file) for a mark in column 0 in the header comment, before
+#     the file's first form.
+# A mark with no reason, or anywhere else, stays the comment it is, and marks
+# nothing.  lib/x/tool/lint.x takes the forms out again (Lint %hot-strip).
+_lint_text() {
+  awk '
+    function emit(nextline) {
+      if (held ~ /^;/ && nextline ~ /^\(/) print "(%lint-hot)"
+      else if (held !~ /^;/ && nextline ~ /^[ \t]+\((method|doc \(method) /) {
+        sub(/;.*/, "(%lint-hot)", held); print held
+      }
+      else if (held ~ /^;/ && !code) print "(%lint-hot-file)"
+      else print held
+    }
+    {
+      if (have) { emit($0); have = 0 }
+      if ($0 ~ /^[ \t]*; lint: hot[ \t]+(--[ \t]*)?[^ \t-]/) { held = $0; have = 1; next }
+      if ($0 ~ /^\(/) code = 1
+      print
+    }
+    END { if (have) emit("") }
+  ' "$1"
+}
+
 SHOW_WARNINGS=0
 
 # Parse flags (before file args)
@@ -329,7 +359,7 @@ if [ -n "${GROUP_LIST:-}" ]; then
       [ "$LIB_MODE" -eq 1 ] && printf '%%lint-lib\n'
       while IFS= read -r _f; do
         printf '(%%lint-next-file "%s")\n' "$(echo "$_f" | sed "s|$PROJECT_DIR/||")"
-        cat "$_f"
+        _lint_text "$_f"
         printf '\n'
       done < "$GROUP_LIST"
     } | { _boot_lib; printf '%s\n' "$_PRELOAD"; _boot_linter; cat "$DRIVER" -; } | "$X_BIN" 2>&1)
@@ -495,9 +525,9 @@ for f in "$@"; do
   # Run linter: library [+ app preload] + linter code, then constructs +
   # [mode flag] + target
   if [ "$LIB_MODE" -eq 1 ]; then
-    _OUT=$({ printf '%s\n%%lint-lib\n' "$_CONSTRUCTS_INPUT"; cat "$f"; } | { _boot_lib; printf '%s\n' "$_PRELOAD"; _boot_linter; cat "$DRIVER" -; } | "$X_BIN" 2>&1)
+    _OUT=$({ printf '%s\n%%lint-lib\n' "$_CONSTRUCTS_INPUT"; _lint_text "$f"; } | { _boot_lib; printf '%s\n' "$_PRELOAD"; _boot_linter; cat "$DRIVER" -; } | "$X_BIN" 2>&1)
   else
-    _OUT=$({ printf '%s\n' "$_CONSTRUCTS_INPUT"; cat "$f"; } | { _boot_lib; printf '%s\n' "$_PRELOAD"; _boot_linter; cat "$DRIVER" -; } | "$X_BIN" 2>&1)
+    _OUT=$({ printf '%s\n' "$_CONSTRUCTS_INPUT"; _lint_text "$f"; } | { _boot_lib; printf '%s\n' "$_PRELOAD"; _boot_linter; cat "$DRIVER" -; } | "$X_BIN" 2>&1)
   fi
   # Decide pass/fail from the linter's own output, not $?: an uncaught
   # x-lang (error) now exits non-zero, but output-based detection also
