@@ -109,6 +109,18 @@
 ; the editor reads that lang.  The install rule is %repl-paint's.
 (def %repl-eval-line ())
 
+; What the reader's input means, read to its end: a function of no arguments
+; that answers the last value, or nil when the input has none.  The source
+; is already on the reader's input stack when it is called; it asks the
+; reader for one form or statement at a time, evaluates each in the session
+; and never asks for more: an input that ends inside a form is an error,
+; raised like any other.  What the source prints goes to the current output.
+; Nothing here calls it; a caller that holds a source rather than a prompt
+; does -- a notebook cell, a script fragment -- through (Lang run NAME FD)
+; and (Lang run-file NAME PATH), which push the source.  x/repl/lang
+; registers the platform's.
+(def %repl-eval-input ())
+
 (def %repl-prompt "> ")
 ; The continuation prompt: the second and later lines of one entry, a form
 ; the reader could not finish or a block a lang is still collecting.  Beside
@@ -208,7 +220,7 @@
                 (%stderr "\n"))))
           (%repl-print (eval! %r)))
         (repl))))))
-  (note "Customizable via %repl-prompt (default \"> \"), %repl-prompt-more, %repl-print, %repl-paint (nil, or a line-text -> display-text function used by the line editor), %repl-marks (nil, or a (text point) -> marks function naming the parens to highlight), %repl-complete (Tab's candidate source) and %repl-eval-line (what the editor does with a finished line). x/repl/lang bundles the seven as a named lang, and (lang NAME) installs one.")
+  (note "Customizable via %repl-prompt (default \"> \"), %repl-prompt-more, %repl-print, %repl-paint (nil, or a line-text -> display-text function used by the line editor), %repl-marks (nil, or a (text point) -> marks function naming the parens to highlight), %repl-complete (Tab's candidate source) and %repl-eval-line (what the editor does with a finished line). x/repl/lang bundles the seven, with %repl-eval-input (what the reader's input means read to its end, for a caller that holds a source rather than a prompt), as a named lang, and (lang NAME) installs one.")
   (note "Uses dynamic scoping so def persists across iterations.")
   (note "Uses eval! (no env save/restore) so definitions persist.")
   (sample "(repl)" "the > prompt: each form typed is evaluated and its value printed, until ctrl-d or (quit)")

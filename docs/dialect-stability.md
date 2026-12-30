@@ -82,7 +82,7 @@ additions may change or be removed in any release.
 Beyond the evaluator rows above, a lang may rely on the seam: the names
 `tools/contract/seam.x` declares, held in every dialect by `make check-seam`.
 They are the REPL's seams (`%repl-prompt`, `%repl-print`, `%repl-paint`,
-`%repl-marks`, `%repl-complete`, `%repl-eval-line`), the `Lang` registry and
+`%repl-marks`, `%repl-complete`, `%repl-eval-line`, `%repl-eval-input`), the `Lang` registry and
 the `lang` switch, `import-path!`, `eval!`, and the names that say where a
 bundle is. [The Lang Contract](lang-contract.md) lists each with its meaning.
 

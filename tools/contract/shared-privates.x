@@ -48,6 +48,9 @@
 (shared "lib/x/boot/engine.x" %engine-root "the engine's root, as a path")
 (shared "lib/x/boot/engine.x" %engine-contract-root "the engine's contract directory, as a path")
 
+; --- boot/operatives.x ------------------------------------------------------
+(shared "lib/x/boot/operatives.x" %root-def! "binds a name in the root, for a boot file that evaluates its body in an environment of its own")
+
 ; --- boot/compiler.x: the compile ladder -------------------------------------
 (shared "lib/x/boot/compiler.x" %tower-jit-global! "compiles a state and binds it under its name, or binds the interpreted twin")
 (shared "lib/x/boot/compiler.x" %tower-jit-push! "pushes an analyser on a type and compiles it in the cell it landed in")
@@ -113,6 +116,7 @@
 (shared "lib/x/boot/module.x" %doc-registry-cell "the cell that holds the documentation registry")
 (shared "lib/x/boot/module.x" %module-loaded-cell "the cell that holds the names of the loaded modules")
 (shared "lib/x/boot/module.x" %import-roots-cell "the cell that holds the import roots")
+(shared "lib/x/boot/module.x" %module-read-from "a descriptor onto the base's input stack for the length of a thunk")
 (shared "lib/x/boot/module.x" %module-resolve "a module name to the path of its file")
 (shared "lib/x/boot/module.x" %module-resolve-file "a relative file name to its path under the import roots")
 (shared "lib/x/boot/module.x" %module-parse-spec "a version spec string to its parsed form")

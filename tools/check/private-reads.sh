@@ -189,6 +189,8 @@ _counts() {
     n = split(line, tok, /[ \t]+/)
     for (i = 1; i <= n; i++) {
       if (tok[i] == "def" && i < n && tok[i+1] ~ /^%/) owndef[tok[i+1]] = 1
+      # A file scope binds a name in the root with (%root-def! (lit %name) ...).
+      if (tok[i] == "%root-def!" && i + 3 <= n && tok[i+1] == "(" && tok[i+2] == "lit" && tok[i+3] ~ /^%/) owndef[tok[i+3]] = 1
       # A selector is not a read: (self %walk ...) and (Lint %lint-class ...)
       # send a message, and (method %walk ...) declares one.  The name
       # belongs to the receiver, whatever the root binds under that spelling.

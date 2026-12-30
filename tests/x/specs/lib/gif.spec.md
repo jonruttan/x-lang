@@ -169,3 +169,158 @@ onto the image.
 ```
 ---
     "Gif: a block that is neither an extension nor an image"
+
+## written
+
+A written file is checked two ways: its bytes against the format, worked
+out by hand, and its pixels by decoding it again.  `spec-gif-back` encodes
+W x H indexes, the Nth being `(index N)`, with a table of COUNT greys,
+decodes the file, and answers whether every pixel is its index's grey.
+
+### the header: the signature, the screen and a global table of two
+
+The packed byte f0 is a global table, 8 bits a colour, 2 colours.
+
+```x
+(do (import x/codec/gif) (import x/codec/bytes)
+  (Bytes hex (Gif header 2 1 (list (list 0 0 0) (list 255 255 255)) ())))
+```
+---
+    "47494638396102000100f00000000000ffffff"
+
+### a table of three is filled to four with black, and a loop count is a NETSCAPE2.0 block
+
+```x
+(do (import x/codec/gif) (import x/codec/bytes)
+  (Bytes hex (Gif header 3 2 (list (list 255 0 0) (list 0 255 0) (list 0 0 255)) 0)))
+```
+---
+    "47494638396103000200f10000ff000000ff000000ff00000021ff0b4e45545343415045322e300301000000"
+
+### a header with no table
+
+```x
+(do (import x/codec/gif) (import x/codec/bytes)
+  (Bytes hex (Gif header 3 2 () ())))
+```
+---
+    "47494638396103000200700000"
+
+### a frame of two indexes: the codes clear, 0, 1 and end, at 3 bits
+
+4, 0, 1 and 5 packed from the low bit are 0x0a44.  The graphic control
+extension's 04 leaves the image in place.
+
+```x
+(do (import x/codec/gif) (import x/codec/bytes)
+  (Bytes hex (Gif frame (Bytes of-list (list 0 1)) 2 1 0 0 0 () ())))
+```
+---
+    "21f90404000000002c0000000002000100000202440a00"
+
+### a frame at an offset, with a delay, a transparent index and a table of its own
+
+Half a second is 50 hundredths, 0x32.
+
+```x
+(do (import x/codec/gif) (import x/codec/bytes)
+  (Bytes hex (Gif frame (Bytes of-list (list 0 1)) 2 1 3 4 50 (list (list 0 0 0) (list 255 255 255)) 1)))
+```
+---
+    "21f90405320001002c030004000200010080000000ffffff0202440a00"
+
+### the indexes are a region: a start past the buffer's first byte
+
+```x
+(do (import x/codec/gif) (import x/codec/bytes)
+  (def r (Bytes of-list (list 9 9 0 1)))
+  (Bytes hex (Gif frame (list (first r) 2 2) 2 1 0 0 0 () ())))
+```
+---
+    "21f90404000000002c0000000002000100000202440a00"
+
+### a still image comes back: eight colours, 13 x 7
+
+```x
+(do (import x/codec/gif) (import x/codec/bytes)
+  (def spec-gif-back
+    (fn (_ w h count index)
+      (def n (* w h))
+      (def grey (fn (_ i) (/ (* i 255) (if (< count 2) 1 (- count 1)))))
+      (def ix (List map index (List range 0 n)))
+      (def g (Gif encode w h (List map (fn (_ i) (list (grey i) (grey i) (grey i))) (List range 0 count))
+               (Bytes of-list ix)))
+      (def d (Gif decode (first g) 0 (List ref 2 g)))
+      (def want
+        (Bytes of-list
+          (List fold (fn (_ acc i) (pair (grey i) (pair (grey i) (pair (grey i) (pair 255 acc))))) ()
+            (List reverse ix))))
+      (list (first d) (List ref 1 d) (Bytes same? (list (List ref 2 d) 0 (* 4 n)) want))))
+  (spec-gif-back 13 7 8 (fn (_ i) (% (* i 3) 8))))
+```
+---
+    (13 7 #t)
+
+### one colour, 64 x 64: a long run
+
+```x
+(spec-gif-back 64 64 1 (fn (_ i) 0))
+```
+---
+    (64 64 #t)
+
+### 256 colours of noise, 96 x 96: the codes reach 12 bits and the table is cleared
+
+Each index is a step of a linear congruential sequence, so few strings
+repeat and 9216 indexes make more than 4096 codes.  The sequence is
+75 s + 74 modulo 65537, whose products stay within a 32-bit word.
+
+```x
+(do (def seed (pair 1 ()))
+  (spec-gif-back 96 96 256
+    (fn (_ i) (do (%set-first! seed (% (+ (* (first seed) 75) 74) 65537))
+                  (% (first seed) 256)))))
+```
+---
+    (96 96 #t)
+
+### a frame at an offset with a transparent index, decoded
+
+A 4 x 3 screen; the frame is two indexes at column 1 of row 1, the
+first transparent.  Only the pixel at column 2 of row 1 is drawn.
+
+```x
+(do (import x/codec/gif) (import x/codec/bytes)
+  (def g (Bytes join (Gif header 4 3 (list (list 0 0 0) (list 255 255 255)) ())
+                     (Gif frame (Bytes of-list (list 0 1)) 2 1 1 1 0 () 0)
+                     (Gif trailer)))
+  (Bytes hex (list (List ref 2 (Gif decode (first g) 0 (List ref 2 g))) 0 48)))
+```
+---
+    "000000000000000000000000000000000000000000000000ffffffff0000000000000000000000000000000000000000"
+
+## not written
+
+### a size, a delay and a loop count out of range
+
+```x
+(do (import x/codec/gif) (import x/codec/bytes)
+  (def two (Bytes of-list (list 0 1)))
+  (list (guard (e (e msg)) (Gif header 0 1 () ()))
+        (guard (e (e msg)) (Gif header 1 65536 () ()))
+        (guard (e (e msg)) (Gif header 1 1 () 65536))
+        (guard (e (e msg)) (Gif frame two 2 1 0 0 65536 () ()))
+        (guard (e (e msg)) (Gif frame two 2 1 0 0 0 () 256))))
+```
+---
+    ("Gif: a width of 1 to 65535" "Gif: a height of 1 to 65535" "Gif: a loop count of 0 to 65535" "Gif: a delay of 0 to 65535" "Gif: a transparent index of 0 to 255")
+
+### a colour table of more than 256, and fewer indexes than pixels
+
+```x
+(do (import x/codec/gif) (import x/codec/bytes)
+  (list (guard (e (e msg)) (Gif header 1 1 (List map (fn (_ i) (list i i i)) (List range 0 257)) ()))
+        (guard (e (e msg)) (Gif frame (Bytes of-list (list 0 1)) 3 1 0 0 0 () ()))))
+```
+---
+    ("Gif: a colour table of 1 to 256 colours" "Gif: fewer indexes than the image has pixels")

@@ -189,7 +189,7 @@
 ; break every one of these, silently.  That is what the compliance test is for.
 (def %feature-guarantees (lit (
   ; Six sites hold raw pointers as integers across allocating expressions on
-  ; exactly this grounds: reflect.x:11-12 and :246, boot/string.x:38 and :53,
+  ; exactly this grounds: reflect.x:11-12 and :322, boot/string.x:38 and :53,
   ; protocol/str/str8.x:174, reader/lit-reader.x:76.  An engine with automatic,
   ; incremental or moving collection corrupts all six without a word.
   (gc/explicit-only -)      ; allocation NEVER collects; only an explicit call does

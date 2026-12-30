@@ -21,13 +21,13 @@ which registers what it owns into `"x"` whether or not there is a terminal.
 ---
     ("x" "x")
 
-### the vocabulary is the seven seams and the two banner names
+### the vocabulary is the seven seams, the input evaluator and the two banner names
 
 ```x
 (list (List length (Lang keys)) (first (Lang keys)))
 ```
 ---
-    (9 '%repl-prompt)
+    (10 '%repl-prompt)
 
 ### what boot registers for x: the prompts and the printer
 
@@ -152,6 +152,171 @@ which registers what it owns into `"x"` whether or not there is a terminal.
 ```output
 current: x  registered: x t1 t3
 ```
+
+## running a source
+
+`%repl-eval-input` is the seam for a caller that holds a source and no
+prompt: it reads the reader's input to its end and answers the last value.
+`(Lang run NAME FD)` and `(Lang run-file NAME PATH)` push a source on the
+reader's input stack and call a registered lang's without installing it.
+
+`rl-run` writes a text down a pipe and runs the reading end in a lang;
+`rl-file` writes one to a fresh file, calls a function with its path and
+removes it.
+
+### x's own runs every form and answers the last value
+
+```x
+(do (import x/reader/reader)
+    (def rl-pipe
+      (fn (_ text)
+        (let ((p (Sys pipe)))
+          (File write (rest p) text (Str8 length text))
+          (File close (rest p))
+          (first p))))
+    (def rl-run
+      (fn (_ name text)
+        (let ((fd (rl-pipe text)))
+          (let ((r (Lang run name fd)))
+            (File close fd)
+            r))))
+    (def rl-file
+      (fn (_ text f)
+        (let ((t (File temp "/tmp/x-spec-repl-lang-")))
+          (File close (first t))
+          (File write-all (rest t) text)
+          (let ((r (f (rest t))))
+            (File unlink (rest t))
+            r))))
+    (rl-run "x" "(def rl-n 20)\n(+ rl-n 1)\n"))
+```
+---
+    21
+
+### the value comes back as it is, not as its text
+
+```x
+(let ((s (rl-run "x" "(Str8 append \"a\" \"b\")\n"))
+      (l (rl-run "x" "(list 1 2)\n")))
+  (list s (Str8 length s) l (first l)))
+```
+---
+    ("ab" 2 (1 2) 1)
+
+### a source with no value answers nil
+
+```x
+(list (rl-run "x" "") (rl-run "x" "; a comment\n") (rl-run "x" "(do ())\n"))
+```
+---
+    (() () ())
+
+### a final atom and a final comment both end with the source
+
+```x
+(list (rl-run "x" "(def rl-m 7) rl-m") (rl-run "x" "8 ; eight"))
+```
+---
+    (7 8)
+
+### what the source prints goes to the current output
+
+```x
+(do (rl-run "x" "(display \"out \") 5\n") (newline))
+```
+---
+```output
+out 
+```
+
+### a source that ends inside a form raises
+
+```x
+(guard (e 'raised) (Lang run "x" (rl-pipe "(+ 1")))
+```
+---
+    'raised
+
+### an error in the source reaches the caller
+
+```x
+(guard (e (Err label e)) (Lang run "x" (rl-pipe "(Err raise 'rl-own \"no\" ())\n")))
+```
+---
+    'rl-own
+
+### the descriptor is the caller's, and is left open
+
+```x
+(let ((fd (rl-pipe "42\n")))
+  (list (Lang run "x" fd) (File close fd)))
+```
+---
+    (42 0)
+
+### a lang's own evaluator reads the input, and the current lang stays
+
+```x
+(do (Lang register! "t5" (list (pair '%repl-eval-input (fn (_) (list 't5 (Reader read))))))
+    (list (rl-run "t5" "abc\n") (rl-run 't5 "d\n") (Lang current)))
+```
+---
+    (('t5 'abc) ('t5 'd) "x")
+
+### a lang that registered none is refused, before the source is pushed
+
+```x
+(let ((fd (rl-pipe "(+ 1 2)\n")))
+  (list (guard (e (Err label e)) (Lang run "t1" fd)) (File close fd)))
+```
+---
+    ('lang 0)
+
+### a name nobody registered is refused
+
+```x
+(let ((fd (rl-pipe "1\n")))
+  (list (guard (e (Err label e)) (Lang run "nobody" fd)) (File close fd)))
+```
+---
+    ('lang 0)
+
+### run-file runs a file, and a form read from it knows its path and line
+
+```x
+(rl-file "(def rl-f 30)\n(+ rl-f 1)\n"
+  (fn (_ p)
+    (list (Lang run-file "x" p)
+          (let ((form (Lang run-file "t5" p)))
+            (list (Source line (first (rest form))) (str=? (Source file (first (rest form))) p))))))
+```
+---
+    (31 (1 #t))
+
+### run-file refuses a file that cannot be opened, and a lang with no evaluator
+
+```x
+(list (guard (e (Err label e)) (Lang run-file "x" "/nonexistent/x-spec-repl-lang"))
+      (guard (e (Err label e)) (Lang run-file "t1" "/nonexistent/x-spec-repl-lang")))
+```
+---
+    ('io 'lang)
+
+### installing a lang sets the seam, and x's comes back
+
+```x
+(do (lang t5)
+    (let ((fd (rl-pipe "z\n")))
+      (let ((during (Reader with-fd fd %repl-eval-input)))
+        (File close fd)
+        (lang x)
+        (let ((fd (rl-pipe "(+ 2 3)\n")))
+          (let ((after (Reader with-fd fd %repl-eval-input)))
+            (File close fd)
+            (list during after))))))
+```
+---
+    (('t5 'z) 5)
 
 ## with the editor loaded
 

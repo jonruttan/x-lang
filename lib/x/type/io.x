@@ -11,7 +11,9 @@
 ;                           whole-file profile (read-all/stat/walk/...).
 ;   Buf    (x/type/buf)     the READER's side: the tokenizer's non-owning
 ;                           buffer view and the Tok token stream -- input
-;                           machinery, not general I/O.
+;                           machinery, not general I/O.  Reader
+;                           (x/reader/reader) pushes a descriptor or a
+;                           file onto the input the reader reads.
 ; Rule of thumb: printing or reading values -> Io; sending output
 ; somewhere else -> Stream; touching the filesystem -> File; writing a
 ; reader -> Buf.
