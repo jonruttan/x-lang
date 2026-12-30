@@ -156,3 +156,162 @@ removes it.
 ```
 ---
     31
+
+## a fence
+
+`(Reader with-fence mark thunk)` ends the reader's input at a closing mark
+for the length of a thunk. `rs-pipe` writes a text down a pipe and answers
+the reading end.
+
+### the input ends at the mark, and goes on past it when the thunk is done
+
+```x
+(do (def rs-pipe
+      (fn (_ text)
+        (let ((p (Sys pipe)))
+          (File write (rest p) text (Str8 length text))
+          (File close (rest p))
+          (first p))))
+    (def rs-eval (fn (_) (Reader each (fn (_ form) (eval! form)))))
+    (let ((fd (rs-pipe "(def rs-f 5)\n(+ rs-f 1)\n~~~\nprose (after) it\n")))
+      (let ((r (Reader with-fd fd
+                 (fn (_)
+                   (let ((v (Reader with-fence "~~~" rs-eval)))
+                     (list v (Reader read) (Reader read)))))))
+        (File close fd)
+        r)))
+```
+---
+    (6 'prose ('after))
+
+### read answers the end marker at the mark, each time it is asked
+
+```x
+(let ((fd (rs-pipe "1 ~~~ 2\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (Reader with-fence "~~~"
+                 (fn (_)
+                   (let ((a (Reader read)) (b (Reader read)) (c (Reader read)))
+                     (list a (Reader eof? b) (Reader eof? c)))))))))
+    (File close fd)
+    r))
+```
+---
+    (1 #t #t)
+
+### the reader goes on from just past the mark, with no space between
+
+```x
+(let ((fd (rs-pipe "7\n~~~rest\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((v (Reader with-fence "~~~" rs-eval)))
+                 (list v (Reader read)))))))
+    (File close fd)
+    r))
+```
+---
+    (7 'rest)
+
+### two blocks of one source are read in turn
+
+```x
+(let ((fd (rs-pipe "1 2\n~~~\n10 20\n~~~\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((a (Reader with-fence "~~~" rs-eval)))
+                 (list a (Reader with-fence "~~~" rs-eval)))))))
+    (File close fd)
+    r))
+```
+---
+    (2 20)
+
+### a mark inside a string is the string's text
+
+```x
+(let ((fd (rs-pipe "\"a ~~~ b\"\n~~~\n")))
+  (let ((r (Reader with-fd fd (fn (_) (Reader with-fence "~~~" rs-eval)))))
+    (File close fd)
+    r))
+```
+---
+    "a ~~~ b"
+
+### a source that ends before the mark ends as it would without the fence
+
+```x
+(let ((fd (rs-pipe "3 4\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((v (Reader with-fence "~~~" rs-eval)))
+                 (list v (Reader eof? (Reader read))))))))
+    (File close fd)
+    r))
+```
+---
+    (4 #t)
+
+### a mark inside an unclosed form is an unterminated input
+
+```x
+(guard (e 'raised)
+  (Reader with-fd (rs-pipe "(+ 1\n~~~\n2)\n") (fn (_) (Reader with-fence "~~~" rs-eval))))
+```
+---
+    'raised
+
+### the fence is off when the thunk is done
+
+Three backticks are three quasiquotes to x-lang, and read as that again.
+
+```x
+(let ((fd (rs-pipe "1\n```\n```a\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((v (Reader with-fence "```" rs-eval)))
+                 (list v (Reader eof? (Reader read))))))))
+    (File close fd)
+    r))
+```
+---
+    (1 #f)
+
+### a raise in the thunk takes the fence off and reopens the input
+
+```x
+(let ((fd (rs-pipe "(Err raise 'rs-own \"no\" ())\n~~~\n8\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((label (guard (e (Err label e)) (Reader with-fence "~~~" rs-eval))))
+                 (list label (Reader read) (Reader read)))))))
+    (File close fd)
+    r))
+```
+---
+    ('rs-own '~~~ 8)
+
+### a fence inside a fence ends its own block first
+
+```x
+(let ((fd (rs-pipe "1\n===\n2\n~~~\n3\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (Reader with-fence "~~~"
+                 (fn (_)
+                   (let ((inner (Reader with-fence "===" rs-eval)))
+                     (list inner (rs-eval)))))))))
+    (File close fd)
+    r))
+```
+---
+    (1 2)
+
+### an empty mark is refused
+
+```x
+(guard (e (Err label e)) (Reader with-fence "" (fn (_) 1)))
+```
+---
+    'reader
