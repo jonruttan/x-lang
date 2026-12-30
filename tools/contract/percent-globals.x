@@ -150,7 +150,7 @@
 (file "lib/img.x" 36)
 (file "lib/x/boot/data.x" 17)   ; +3 %data-int+ %data-int* %data-off-1: the slot formula's integer doors and the rest slot's hoisted offset, off the tower's + and * on every slot access
 (file "lib/x/boot/engine.x" 2)
-(file "lib/x/boot/module.x" 70)   ; +18 for scoped modules (x-lang#719): env/owner registries, provide/import doors, the header, its reader and the amalgam markers; +3 for the program environment: %module-program-env, %module-top?, %module-program! -- boot code, no class to home them on
+(file "lib/x/boot/module.x" 71)   ; +1 for %module-read-from: the push of a descriptor onto the base's input stack, taken out of include's loader so Reader (x/reader/reader) pushes through the same function;+18 for scoped modules (x-lang#719): env/owner registries, provide/import doors, the header, its reader and the amalgam markers; +3 for the program environment: %module-program-env, %module-top?, %module-program! -- boot code, no class to home them on
 (file "lib/x/boot/operatives.x" 1)   ; %root-def!: a boot file that evaluates its body in an environment of its own binds with it the names other files read
 (file "lib/x/boot/printer.x" 8)    ; %apply, and seven the file binds in the root from inside its own environment: %print-sink for a lang's ports, six for the printer and state image specs
 (file "lib/x/boot/reflect.x" 17)   ; %apply, %ptr->obj, and fifteen the file binds in the root from inside its own environment: the names the boot files after it, the image tools, lib/x/type and the specs read
