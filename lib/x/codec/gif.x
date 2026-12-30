@@ -1,4 +1,5 @@
-; gif.x -- Gif: GIF images (GIF87a, GIF89a) decoded to RGBA in pure x-lang.
+; gif.x -- Gif: GIF images (GIF87a, GIF89a) decoded to RGBA, and written
+; from colour indexes, in pure x-lang.
 ;
 ; A GIF is a header, the logical screen (its width, height and an optional
 ; global colour table), then blocks: extensions led by 0x21, images led by
@@ -14,9 +15,18 @@
 ; alpha 0, as a browser shows them: the background colour index is not
 ; drawn.  An animation's later frames are passed over.  A malformed image
 ; raises a label 'value naming what was wrong.
+;
+; In go colour indexes and colour tables, and a file is written a piece
+; at a time: the header, with the screen, a global table and a loop
+; count; a frame, a rectangle of indexes with its place, its delay, a
+; table of its own and a transparent index; and the trailer.  Each frame
+; is left on the screen for the next, so an animation's frame holds only
+; what changed.  Nothing here chooses colours: the caller's indexes are
+; the picture.
 (module x/codec/gif)
 
 (import x/codec/bytes)
+(import x/sys/gc)
 (import x/core/doors int& int* int+ int- int->ptr int< int<< int= int>> int| ptr->int ptr-ref ptr-set! str->ptr str-byte-len str-make)
 
 (def %fail (fn (_ what) (Err raise (lit value) (Str8 append "Gif: " what) ())))
@@ -228,8 +238,169 @@
      after -1)
     (list w h out)))
 
+; --- Writing --------------------------------------------------------------
+
+(def %put16! (fn (_ w n) (Bytes put-u8 w (int& n 255)) (Bytes put-u8 w (int& (int>> n 8) 255))))
+
+; V when it is a whole number from LOW to HIGH, else the failure WHAT.
+(def %within
+  (fn (_ v low high what)
+    (if (match ((not (Num int? v)) #f) ((int< v low) #f) (#t (not (int< high v)))) v (%fail what))))
+
+; How many bits number COUNT things: 1 for 2 of them, 8 for 256.
+(def %depth (fn (_ count) ((fn (self d) (if (int< (int<< 1 d) count) (self (int+ d 1)) d)) 1)))
+
+; TABLE, a list of (R G B), written as 2^DEPTH colours: its own, then
+; black.
+(def %put-table!
+  (fn (_ w table depth)
+    (def n (int* 3 (int<< 1 depth)))
+    (def buf (first (Bytes zeros n)))
+    (def p (str->ptr buf))
+    (List fold
+      (fn (_ i c)
+        (ptr-set! p i (int& (first c) 255) 1)
+        (ptr-set! p (int+ i 1) (int& (List ref 1 c) 255) 1)
+        (ptr-set! p (int+ i 2) (int& (List ref 2 c) 255) 1)
+        (int+ i 3))
+      0 table)
+    (Bytes put w (list buf 0 n))))
+
+; TABLE's depth, or the failure when it is not 1 to 256 colours.
+(def %table-depth
+  (fn (_ table)
+    (def count (List length table))
+    (when (match ((int< count 1) #t) (#t (int< 256 count))) (%fail "a colour table of 1 to 256 colours"))
+    (%depth count)))
+
+; The largest of the N indexes at IX.
+(def %largest
+  (fn (_ ix n)
+    ((fn (self i m) (if (int= i n) m (self (int+ i 1) ((fn (_ v) (if (int< m v) v m)) (%u8 ix i))))) 0 0)))
+
+; The N indexes at IX as LZW codes, the first of MIN + 1 bits, packed
+; LSB first: (BUF BYTES).  The strings seen are kept in a table of 8192
+; places found by hashing, a string its code before with its last index
+; after: KEYS holds that pair plus one, 0 for an empty place, VALS its
+; code.  When the 4096 codes are used a clear code starts them again.
+; The caller holds IX's buffer: a collect runs every 4096 indexes.
+(def %pack
+  (fn (_ ix n min)
+    (def clear (int<< 1 min))
+    (def out (first (Bytes zeros (int+ (int* n 2) 16))))
+    (def o (str->ptr out))
+    (def vals (first (Bytes zeros 16384)))
+    (def vp (str->ptr vals))
+    ; The code C of WIDTH bits put at bit POS: the bit after it.
+    (def put!
+      (fn (_ c pos width)
+        (def i (int>> pos 3))
+        (def v (int<< c (int& pos 7)))
+        (ptr-set! o i (int| (%u8 o i) (int& v 255)) 1)
+        (ptr-set! o (int+ i 1) (int& (int>> v 8) 255) 1)
+        (ptr-set! o (int+ i 2) (int& (int>> v 16) 255) 1)
+        (int+ pos width)))
+    ; KEY's code, looked for from place H on; or, when it has none, -1
+    ; less the empty place it would take.
+    (def find
+      (fn (self kp key h)
+        ((fn (_ at)
+           (match ((int= at 0) (int- -1 h))
+                  ((int= at key) (%ref16 vp h))
+                  (#t (self kp key (int& (int+ h 1) 8191)))))
+         (ptr-ref kp (int<< h 2) 4))))
+    (def first-keys (first (Bytes zeros 32768)))
+    (def bits
+      ((fn (self i prefix pos width next keys kp)
+         (when (int= (int& i 4095) 4095) (Heap collect))
+         (if (int= i n)
+           ; The last string, then the end code, at the width a decoder
+           ; has come to once it has read that string.
+           ((fn (_ pos)
+              (put! (int+ clear 1) pos
+                (if (match ((int= next (int<< 1 width)) (int< width 12)) (#t #f)) (int+ width 1) width)))
+            (put! prefix pos width))
+           (do
+             (def k (%u8 ix i))
+             (def key (int+ (int| (int<< prefix 8) k) 1))
+             (def at (find kp key (int& (int+ prefix (int<< k 5)) 8191)))
+             (match
+               ((int< -1 at) (self (int+ i 1) at pos width next keys kp))
+               ((int< next 4096)
+                 (do (ptr-set! kp (int<< (int- -1 at) 2) key 4)
+                     (%set16! vp (int- -1 at) next)
+                     (self (int+ i 1) k (put! prefix pos width)
+                           (if (int= next (int<< 1 width)) (int+ width 1) width) (int+ next 1) keys kp)))
+               (#t
+                 ((fn (_ fresh)
+                    (self (int+ i 1) k (put! clear (put! prefix pos width) width)
+                          (int+ min 1) (int+ clear 2) fresh (str->ptr fresh)))
+                  (first (Bytes zeros 32768))))))))
+       1 (%u8 ix 0) (put! clear 0 (int+ min 1)) (int+ min 1) (int+ clear 2) first-keys (str->ptr first-keys)))
+    (list out (int>> (int+ bits 7) 3))))
+
+; The header: the signature, the screen W x H, TABLE as the global
+; colour table when it is not nil, and the loop count when LOOPS is not
+; nil.
+(def %header
+  (fn (_ w h table loops)
+    (def out (Bytes writer))
+    (def depth (if (null? table) 0 (%table-depth table)))
+    (Bytes put out "GIF89a")
+    (%put16! out (%within w 1 65535 "a width of 1 to 65535"))
+    (%put16! out (%within h 1 65535 "a height of 1 to 65535"))
+    (Bytes put-u8 out (if (null? table) 112 (int| 240 (int- depth 1))))
+    (Bytes put-u8 out 0)
+    (Bytes put-u8 out 0)
+    (unless (null? table) (%put-table! out table depth))
+    (unless (null? loops)
+      (do (Bytes put-u8 out 33) (Bytes put-u8 out 255) (Bytes put-u8 out 11)
+          (Bytes put out "NETSCAPE2.0")
+          (Bytes put-u8 out 3) (Bytes put-u8 out 1)
+          (%put16! out (%within loops 0 65535 "a loop count of 0 to 65535"))
+          (Bytes put-u8 out 0)))
+    (Bytes written out)))
+
+; One image: its graphic control extension, its descriptor, TABLE as
+; its own colour table when it is not nil, and its W x H indexes, the
+; region IX, as LZW data in sub-blocks.
+(def %frame
+  (fn (_ ix w h left top delay table trans)
+    (%within w 1 65535 "a width of 1 to 65535")
+    (%within h 1 65535 "a height of 1 to 65535")
+    (def n (int* w h))
+    (when (int< (List ref 2 ix) n) (%fail "fewer indexes than the image has pixels"))
+    (def p (%at (str->ptr (first ix)) (List ref 1 ix)))
+    (def depth (if (null? table) 0 (%table-depth table)))
+    (def out (Bytes writer))
+    (Bytes put-u8 out 33) (Bytes put-u8 out 249) (Bytes put-u8 out 4)
+    (Bytes put-u8 out (if (null? trans) 4 5))
+    (%put16! out (%within delay 0 65535 "a delay of 0 to 65535"))
+    (Bytes put-u8 out (if (null? trans) 0 (%within trans 0 255 "a transparent index of 0 to 255")))
+    (Bytes put-u8 out 0)
+    (Bytes put-u8 out 44)
+    (%put16! out (%within left 0 65535 "a left edge of 0 to 65535"))
+    (%put16! out (%within top 0 65535 "a top edge of 0 to 65535"))
+    (%put16! out w)
+    (%put16! out h)
+    (Bytes put-u8 out (if (null? table) 0 (int| 128 (int- depth 1))))
+    (unless (null? table) (%put-table! out table depth))
+    (def min ((fn (_ d) (if (int< d 2) 2 d)) (%depth (int+ (%largest p n) 1))))
+    (def data (%pack p n min))
+    (Bytes put-u8 out min)
+    ((fn (self at)
+       (when (int< at (List ref 1 data))
+         ((fn (_ len)
+            (Bytes put-u8 out len)
+            (Bytes put out (list (first data) at len))
+            (self (int+ at len)))
+          ((fn (_ left) (if (int< 255 left) 255 left)) (int- (List ref 1 data) at)))))
+     0)
+    (Bytes put-u8 out 0)
+    (Bytes written out)))
+
 (def-class Gif ()
-  (doc "GIF images decoded to RGBA in pure x-lang: the first image of the file, global and local colour tables, transparency, interlacing."
+  (doc "GIF images in pure x-lang. Decoded to RGBA: the first image of the file, global and local colour tables, transparency, interlacing. Written from colour indexes: a still image, or an animation a frame at a time."
     (example "(do (import x/codec/bytes) (def r (Bytes of-hex \"47494638396102000100f00100000000ffffff21f90400000000002c0000000002000100000202440a003b\")) (Gif size (first r) 0 (List ref 2 r)))" "(2 1)")
     (see decode))
   (static
@@ -248,8 +419,46 @@
         (returns LIST "(WIDTH HEIGHT RGBA): RGBA a buffer of WIDTH x HEIGHT x 4 bytes, rows top to bottom")
         (example "(do (import x/codec/bytes) (def r (Bytes of-hex \"47494638396102000100f00100000000ffffff21f90400000000002c0000000002000100000202440a003b\")) (def d (Gif decode (first r) 0 (List ref 2 r))) (Bytes hex (list (List ref 2 d) 0 8)))" "\"000000ffffffffff\""))
       (def sp (%span s span))
-      (%decode s (first sp) (first (rest sp))))))
+      (%decode s (first sp) (first (rest sp))))
+    (method header (self (param width INTEGER "The screen's width, 1 to 65535")
+                         (param height INTEGER "The screen's height, 1 to 65535")
+                         (param table LIST "The global colour table, 1 to 256 colours each (R G B), or nil for none")
+                         (param loops INTEGER|NIL "How many times an animation repeats, 0 for ever, or nil for no loop block"))
+      (doc "The bytes a GIF starts with: the GIF89a signature, the logical screen, the global colour table filled with black to a power of two, and the loop block players read when LOOPS is not nil. Frames from (Gif frame) follow it and (Gif trailer) ends the file, so a long animation is written a piece at a time. Raises a label 'value when a number is out of range."
+        (returns LIST "A region (BUF 0 LEN)")
+        (example "(do (import x/codec/bytes) (Bytes hex (Gif header 2 1 (list (list 0 0 0) (list 255 255 255)) ())))" "\"47494638396102000100f00000000000ffffff\"")
+        (see frame trailer encode))
+      (%header width height table loops))
+    (method frame (self (param indexes LIST "A region (BUF START LEN) of WIDTH x HEIGHT colour indexes, rows top to bottom")
+                        (param width INTEGER "The image's width")
+                        (param height INTEGER "The image's height")
+                        (param left INTEGER "Its left edge on the screen")
+                        (param top INTEGER "Its top edge on the screen")
+                        (param delay INTEGER "Hundredths of a second it is shown before the next")
+                        (param table LIST "Its own colour table, as for header, or nil for the global one")
+                        (param transparent INTEGER|NIL "The index that leaves the screen as it was, or nil"))
+      (doc "The bytes of one image: a graphic control extension, the image descriptor, its own colour table when TABLE is not nil, and its indexes LZW-compressed in sub-blocks. The image is left on the screen for the next to draw over, so a frame of an animation need hold only the rectangle that changed. The LZW code size is the least that holds the largest index, and at least 2. Raises a label 'value when a number is out of range or the indexes are too few."
+        (returns LIST "A region (BUF 0 LEN)")
+        (example "(do (import x/codec/bytes) (Bytes hex (Gif frame (Bytes of-list (list 0 1)) 2 1 0 0 0 () ())))" "\"21f90404000000002c0000000002000100000202440a00\"")
+        (see header trailer))
+      (%frame indexes width height left top delay table transparent))
+    (method trailer (self)
+      (doc "The byte a GIF ends with."
+        (returns LIST "A region (BUF 0 1)")
+        (example "(do (import x/codec/bytes) (Bytes hex (Gif trailer)))" "\"3b\""))
+      (Bytes of-list (list 59)))
+    (method encode (self (param width INTEGER "The image's width")
+                         (param height INTEGER "The image's height")
+                         (param table LIST "The colour table, 1 to 256 colours each (R G B)")
+                         (param indexes LIST "A region (BUF START LEN) of WIDTH x HEIGHT colour indexes, rows top to bottom"))
+      (doc "A still image as a whole GIF: a header with TABLE as the global colour table, one frame the size of the screen, and the trailer."
+        (returns LIST "A region (BUF 0 LEN)")
+        (example "(do (import x/codec/bytes) (def g (Gif encode 2 1 (list (list 0 0 0) (list 255 255 255)) (Bytes of-list (list 0 1)))) (Bytes hex (list (List ref 2 (Gif decode (first g) 0 (List ref 2 g))) 0 8)))" "\"000000ffffffffff\"")
+        (see header frame trailer decode))
+      (Bytes join (%header width height table ())
+                  (%frame indexes width height 0 0 0 () ())
+                  (Bytes of-list (list 59))))))
 
 (doc (provide x/codec/gif Gif)
   (example "(do (import x/codec/bytes) (let ((r (Bytes of-hex \"47494638396102000100f00100000000ffffff21f90400000000002c0000000002000100000202440a003b\"))) (Gif size (first r) 0 (List ref 2 r))))" "(2 1)")
-  "GIF images decoded to RGBA in pure x-lang: (Gif decode s) answers the first image as (WIDTH HEIGHT RGBA), (Gif size s) the size alone.")
+  "GIF images in pure x-lang: (Gif decode s) answers the first image as (WIDTH HEIGHT RGBA), (Gif size s) the size alone; (Gif encode w h table indexes) writes a still image, and (Gif header), (Gif frame) and (Gif trailer) an animation a piece at a time.")
