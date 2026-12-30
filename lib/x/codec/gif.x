@@ -27,7 +27,9 @@
 
 (import x/codec/bytes)
 (import x/sys/gc)
-(import x/core/doors int& int* int+ int- int->ptr int< int<< int= int>> int| ptr->int ptr-ref ptr-set! str->ptr str-byte-len str-make)
+(import x/tool/compiled)
+(import x/tool/word-form word-form-pure)
+(import x/core/doors int& int* int+ int- int->ptr int/ int< int<< int= int>> int| obj-same? ptr->int ptr-ref ptr-set! str->ptr str-byte-len str-make)
 
 (def %fail (fn (_ what) (Err raise (lit value) (Str8 append "Gif: " what) ())))
 
@@ -273,24 +275,126 @@
     (when (match ((int< count 1) #t) (#t (int< 256 count))) (%fail "a colour table of 1 to 256 colours"))
     (%depth count)))
 
-; The largest of the N indexes at IX.
-(def %largest
-  (fn (_ ix n)
-    ((fn (self i m) (if (int= i n) m (self (int+ i 1) ((fn (_ v) (if (int< m v) v m)) (%u8 ix i))))) 0 0)))
+; --- The loops over an image's indexes, as kernels -------------------------
+;
+; Each is one integer form (x/tool/word-form), run pure, or compiled
+; once it agrees: compiled, a turn of it makes no object.
+;
+; The first is the largest of the indexes at address IX from I to N, or
+; M when that is larger.
+(def %largest-form
+  (lit (fn (self ix i n m)
+    (if (= i n) m
+      (self ix (+ i 1) n (if (< m (%mem-byte-ref-at ix i)) (%mem-byte-ref-at ix i) m))))))
 
-; The N indexes at IX as LZW codes, the first of MIN + 1 bits, packed
-; LSB first: (BUF BYTES).  The strings seen are kept in a table of 8192
-; places found by hashing, a string its code before with its last index
-; after: KEYS holds that pair plus one, 0 for an empty place, VALS its
-; code.  When the 4096 codes are used a clear code starts them again.
-; The caller holds IX's buffer: a collect runs every 4096 indexes.
-(def %pack
-  (fn (_ ix n min)
+(def %largest-pure (word-form-pure %largest-form))
+(def %k-largest %largest-pure)
+
+; The second packs them.
+; The strings seen are kept in a table of 8192 places found by hashing, a
+; string its code before with its last index after: KEYS holds that pair
+; plus one, 0 for an empty place, VALS its code, each a table of machine
+; words.
+;
+; Addresses: S the state, five words; IX the indexes; OUT the packed
+; bytes, zero where nothing is written yet; KP and VP the two tables.
+; The indexes from I to STOP are read, at least one.  PREFIX is the code
+; of the string so far, POS the bit the next code goes at, WIDTH its
+; bits, NEXT the code the next string takes, and H the place being
+; looked at: the caller gives the first, (PREFIX + 32 K) mod 8192 for
+; the index K at I.  It answers 0 at STOP, and 1 after an index that
+; found every code used: the clear code is written, and the caller
+; empties KEYS.  Either way I, PREFIX, POS, WIDTH and NEXT are left in S.
+
+(def %K (lit (%mem-byte-ref-at ix i)))
+(def %KEY (list (lit +) (list (lit +) (lit (<< prefix 8)) %K) 1))
+
+; CODE put at bit POS, low bit first.  The byte POS is in holds only
+; bits below it, and CODE shifted there has none, so their sum is both;
+; the two bytes after are written as they are.
+(def %emit
+  (fn (_ code pos)
+    (def at (list (lit >>) pos 3))
+    (def v (list (lit <<) code (list (lit &) pos 7)))
+    (list (lit do)
+      (list (lit %mem-byte-set-at!) (lit out) at (list (lit +) (list (lit %mem-byte-ref-at) (lit out) at) v))
+      (list (lit %mem-byte-set-at!) (lit out) (list (lit +) at 1) (list (lit >>) v 8))
+      (list (lit %mem-byte-set-at!) (lit out) (list (lit +) at 2) (list (lit >>) v 16)))))
+
+(def %save
+  (fn (_ i prefix pos width next)
+    (list (lit do)
+      (list (lit %mem-set-at!) (lit s) 0 i) (list (lit %mem-set-at!) (lit s) 1 prefix)
+      (list (lit %mem-set-at!) (lit s) 2 pos) (list (lit %mem-set-at!) (lit s) 3 width)
+      (list (lit %mem-set-at!) (lit s) 4 next))))
+
+(def %again
+  (fn (_ i prefix pos width next h)
+    (list (lit self) (lit s) (lit ix) (lit out) (lit kp) (lit vp) (lit stop) (lit min) i prefix pos width next h)))
+
+; The index after I, with the string so far PREFIX: the state left at
+; STOP, else the loop again at that index's first place.
+(def %onward
+  (fn (_ prefix pos width next)
+    (list (lit if) (lit (= (+ i 1) stop))
+      (list (lit do) (%save (lit (+ i 1)) prefix pos width next) 0)
+      (%again (lit (+ i 1)) prefix pos width next
+        (list (lit &) (list (lit +) prefix (lit (<< (%mem-byte-ref-at ix (+ i 1)) 5))) 8191)))))
+
+(def %pack-form
+  (list (lit fn) (lit (self s ix out kp vp stop min i prefix pos width next h))
+    (list (lit if) (list (lit =) (lit (%mem-ref-at kp h)) %KEY)
+      (%onward (lit (%mem-ref-at vp h)) (lit pos) (lit width) (lit next))
+      (list (lit if) (lit (= (%mem-ref-at kp h) 0))
+        (list (lit if) (lit (< next 4096))
+          (list (lit do)
+            (list (lit %mem-set-at!) (lit kp) (lit h) %KEY)
+            (lit (%mem-set-at! vp h next))
+            (%emit (lit prefix) (lit pos))
+            (%onward %K (lit (+ pos width)) (lit (if (= next (<< 1 width)) (+ width 1) width)) (lit (+ next 1))))
+          (list (lit do)
+            (%emit (lit prefix) (lit pos))
+            (%emit (lit (<< 1 min)) (lit (+ pos width)))
+            (%save (lit (+ i 1)) %K (lit (+ (+ pos width) width)) (lit (+ min 1)) (lit (+ (<< 1 min) 2)))
+            1))
+        (%again (lit i) (lit prefix) (lit pos) (lit width) (lit next) (lit (& (+ h 1) 8191)))))))
+
+(def %pack-pure (word-form-pure %pack-form))
+(def %k-pack %pack-pure)
+
+; How many indexes one call of a kernel reads, at most.
+(def %PACK-STEP 4096)
+
+; A pure kernel makes objects each turn: a collect, when PURE? and the
+; indexes read, from FROM to TO, passed a multiple of the step.
+(def %tidy
+  (fn (_ pure? from to)
+    (when (if pure? (int< (int/ from %PACK-STEP) (int/ to %PACK-STEP)) #f) (Heap collect))))
+
+; The largest of the N indexes at IX, by KERNEL.
+(def %largest-by
+  (fn (_ kernel ix n)
+    ((fn (self i m)
+       (if (int= i n) m
+         ((fn (_ stop)
+            ((fn (_ m) (%tidy (obj-same? kernel %largest-pure) i stop) (self stop m))
+             (kernel (ptr->int ix) i stop m)))
+          ((fn (_ stop) (if (int< n stop) n stop)) (int+ i %PACK-STEP)))))
+     0 0)))
+
+(def %word (fn (_ p k) (ptr-ref p (int* k %word-size) %word-size)))
+(def %places (fn (_) (first (Bytes zeros (int* 8192 %word-size)))))
+
+; The N indexes at IX as LZW codes by KERNEL, the first of MIN + 1 bits,
+; packed LSB first: (BUF BYTES).  When the 4096 codes are used a clear
+; code starts them again.  The caller holds IX's buffer.
+(def %pack-by
+  (fn (_ kernel ix n min)
     (def clear (int<< 1 min))
     (def out (first (Bytes zeros (int+ (int* n 2) 16))))
     (def o (str->ptr out))
-    (def vals (first (Bytes zeros 16384)))
-    (def vp (str->ptr vals))
+    (def vals (%places))
+    (def state (first (Bytes zeros (int* 8 %word-size))))
     ; The code C of WIDTH bits put at bit POS: the bit after it.
     (def put!
       (fn (_ c pos width)
@@ -300,19 +404,8 @@
         (ptr-set! o (int+ i 1) (int& (int>> v 8) 255) 1)
         (ptr-set! o (int+ i 2) (int& (int>> v 16) 255) 1)
         (int+ pos width)))
-    ; KEY's code, looked for from place H on; or, when it has none, -1
-    ; less the empty place it would take.
-    (def find
-      (fn (self kp key h)
-        ((fn (_ at)
-           (match ((int= at 0) (int- -1 h))
-                  ((int= at key) (%ref16 vp h))
-                  (#t (self kp key (int& (int+ h 1) 8191)))))
-         (ptr-ref kp (int<< h 2) 4))))
-    (def first-keys (first (Bytes zeros 32768)))
     (def bits
-      ((fn (self i prefix pos width next keys kp)
-         (when (int= (int& i 4095) 4095) (Heap collect))
+      ((fn (self i prefix pos width next keys)
          (if (int= i n)
            ; The last string, then the end code, at the width a decoder
            ; has come to once it has read that string.
@@ -321,23 +414,75 @@
                 (if (match ((int= next (int<< 1 width)) (int< width 12)) (#t #f)) (int+ width 1) width)))
             (put! prefix pos width))
            (do
-             (def k (%u8 ix i))
-             (def key (int+ (int| (int<< prefix 8) k) 1))
-             (def at (find kp key (int& (int+ prefix (int<< k 5)) 8191)))
-             (match
-               ((int< -1 at) (self (int+ i 1) at pos width next keys kp))
-               ((int< next 4096)
-                 (do (ptr-set! kp (int<< (int- -1 at) 2) key 4)
-                     (%set16! vp (int- -1 at) next)
-                     (self (int+ i 1) k (put! prefix pos width)
-                           (if (int= next (int<< 1 width)) (int+ width 1) width) (int+ next 1) keys kp)))
-               (#t
-                 ((fn (_ fresh)
-                    (self (int+ i 1) k (put! clear (put! prefix pos width) width)
-                          (int+ min 1) (int+ clear 2) fresh (str->ptr fresh)))
-                  (first (Bytes zeros 32768))))))))
-       1 (%u8 ix 0) (put! clear 0 (int+ min 1)) (int+ min 1) (int+ clear 2) first-keys (str->ptr first-keys)))
+             (def full
+               (kernel (ptr->int (str->ptr state)) (ptr->int ix) (ptr->int o) (ptr->int (str->ptr keys))
+                 (ptr->int (str->ptr vals)) ((fn (_ stop) (if (int< n stop) n stop)) (int+ i %PACK-STEP)) min
+                 i prefix pos width next (int& (int+ prefix (int<< (%u8 ix i) 5)) 8191)))
+             (def s (str->ptr state))
+             (%tidy (obj-same? kernel %pack-pure) i (%word s 0))
+             (self (%word s 0) (%word s 1) (%word s 2) (%word s 3) (%word s 4)
+                   (if (int= full 1) (%places) keys)))))
+       1 (%u8 ix 0) (put! clear 0 (int+ min 1)) (int+ min 1) (int+ clear 2) (%places)))
     (list out (int>> (int+ bits 7) 3))))
+
+; The check's indexes, 6144: 5632 of noise among 256 colours, which use
+; every code and clear, then a run of one.
+(def %trial-indexes
+  (fn (_)
+    (def ix (first (Bytes zeros 6144)))
+    ((fn (self i x)
+       (when (int< i 5632)
+         (do (ptr-set! (str->ptr ix) i (int& x 255) 1)
+             (self (int+ i 1) (int- (int+ (int* x 75) 74) (int* 65537 (int/ (int+ (int* x 75) 74) 65537)))))))
+     0 1)
+    ix))
+
+; The compiled kernels, in ENGINE, answer what the pure ones answer: the
+; packed bytes of the check's indexes, and the largest of all of them
+; and of their first seven.
+(def %agrees?
+  (fn (_ engine)
+    (def ix (%trial-indexes))
+    (def packed
+      (fn (_ kernel)
+        ((fn (_ p) (list (first p) 0 (List ref 1 p))) (%pack-by kernel (str->ptr ix) 6144 8))))
+    (def largest (fn (_ kernel n) (%largest-by kernel (str->ptr ix) n)))
+    (match
+      ((not (Bytes same? (packed %pack-pure) (packed (first engine)))) #f)
+      ((not (int= (largest %largest-pure 6144) (largest (List ref 1 engine) 6144))) #f)
+      (#t (int= (largest %largest-pure 7) (largest (List ref 1 engine) 7))))))
+
+(def %entry ())
+
+; The compiled kernels, built and adopted the first time a large image
+; is written, where the toolchain has a backend and they agree.
+(def %jit-try!
+  (fn (_)
+    (when (null? %entry)
+      (set! %entry
+        (Compiled make-on-demand (lit gif) (list %pack-pure %largest-pure)
+          (fn (_)
+            (import x/tool/word-form-jit)
+            ((prim-ref (lit word-form) (lit jit-make)) (list %pack-form %largest-form) %agrees?))
+          (fn (_ ks) (set! %k-pack (first ks)) (set! %k-largest (List ref 1 ks))))))
+    ((fn (_ entry) (when (eq? (entry state) (lit interpreted)) (entry compile!))) %entry)))
+
+; The indexes written before compiled kernels are tried for.  A try,
+; the build and the check, was measured at 0.6 s on an Apple M-series
+; host, which is what the pure kernels take to write some 20,000 indexes
+; of noise there.
+(def %jit-threshold 20000)
+(def %written (pair 0 ()))
+
+; The kernels for an image of N indexes: compiled ones are tried for
+; once the images written have that many indexes between them.
+(def %ready!
+  (fn (_ n)
+    (when (null? %entry) (%set-first! %written (int+ (first %written) n)))
+    (unless (int< (first %written) %jit-threshold) (guard (_ ()) (%jit-try!)))))
+
+(def %largest (fn (_ ix n) (%largest-by %k-largest ix n)))
+(def %pack (fn (_ ix n min) (%pack-by %k-pack ix n min)))
 
 ; The header: the signature, the screen W x H, TABLE as the global
 ; colour table when it is not nil, and the loop count when LOOPS is not
@@ -385,6 +530,7 @@
     (%put16! out h)
     (Bytes put-u8 out (if (null? table) 0 (int| 128 (int- depth 1))))
     (unless (null? table) (%put-table! out table depth))
+    (%ready! n)
     (def min ((fn (_ d) (if (int< d 2) 2 d)) (%depth (int+ (%largest p n) 1))))
     (def data (%pack p n min))
     (Bytes put-u8 out min)
