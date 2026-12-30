@@ -392,20 +392,56 @@
 ; (NAME . LINE) pair (loaded by import-version[-once] -- a pinned line).
 ; Both spell "one version per name per session"; the pair records WHICH.
 ; Lookup takes the FIRST match, so a raw import-version re-record shadows.
+;
+; The list is the record: the boot files and the amalgam put names on its
+; head themselves, and the pin tool and the Module class read it.  A walk of
+; it for every import is a step for every module loaded, so the names are
+; also kept in an index: an environment with no parent that binds each
+; loaded name to its line, which the engine searches as it does any other.
+; The index is brought up to the list when the list's head is no longer the
+; one it covers, oldest entry first, so a later entry for a name replaces an
+; earlier one as the walk's first match did.  A list whose old head is gone
+; is indexed afresh.
+(def %module-index-cell (pair (pair () ()) ()))   ; (environment . the head it covers)
+(def %module-index!
+  (fn (_ head)
+    (def %old (rest %module-index-cell))
+    (def %kept?
+      (fn (self l)
+        (match
+          ((%module-same? l %old) #t)
+          ((eq? l ()) #f)
+          (#t (self (rest l))))))
+    (match
+      ((%kept? head) ())
+      (#t (do (%set-first! %module-index-cell (pair () ())) (set! %old ()))))
+    (def %env (first %module-index-cell))
+    ; def and lit are placed in the form as the operatives they are: the
+    ; environment has no parent to find their names in
+    (def %bind!
+      (fn (_ name line) (eval (list def name (list lit line)) %env)))
+    (def %go
+      (fn (self l)
+        (match
+          ((%module-same? l %old) ())
+          (#t
+            (do
+              (self (rest l))
+              (match
+                ((pair? (first l)) (%bind! (first (first l)) (rest (first l))))
+                (#t (%bind! (first l) (lit bare)))))))))
+    (%go head)
+    (%set-rest! %module-index-cell head)))
 (def %module-loaded-line
   ; () = not loaded; the symbol `bare` = loaded without a line; N = line N
   (fn (_ name)
-    (def %go
-      (fn (self lst)
-        (match
-          ((eq? lst ()) ())
-          ((eq? (first lst) name) (lit bare))
-          ((pair? (first lst))
-            (match
-              ((eq? (first (first lst)) name) (rest (first lst)))
-              (#t (self (rest lst)))))
-          (#t (self (rest lst))))))
-    (%go (first %module-loaded-cell))))
+    (def %head (first %module-loaded-cell))
+    (match
+      ((%module-same? %head (rest %module-index-cell)) ())
+      (#t (%module-index! %head)))
+    (match
+      ((symbol? name) (guard (_ ()) (eval name (first %module-index-cell))))
+      (#t ()))))
 (def %module-loaded?
   (fn (_ name)
     (match
