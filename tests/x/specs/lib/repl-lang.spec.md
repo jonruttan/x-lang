@@ -21,13 +21,13 @@ which registers what it owns into `"x"` whether or not there is a terminal.
 ---
     ("x" "x")
 
-### the vocabulary is the seven seams and the two banner names
+### the vocabulary is the seven seams, the text evaluator and the two banner names
 
 ```x
 (list (List length (Lang keys)) (first (Lang keys)))
 ```
 ---
-    (9 '%repl-prompt)
+    (10 '%repl-prompt)
 
 ### what boot registers for x: the prompts and the printer
 
@@ -152,6 +152,105 @@ which registers what it owns into `"x"` whether or not there is a terminal.
 ```output
 current: x  registered: x t1 t3
 ```
+
+## running a text
+
+`%repl-eval-text` is the seam for a caller that holds a text and no prompt,
+and `(Lang run NAME TEXT)` calls a registered lang's without installing it.
+
+### x's own runs every form and answers the last value's text
+
+```x
+(Lang run "x" "(def rl-n 20)\n(+ rl-n 1)")
+```
+---
+    "21"
+
+### the text is written, so a string answers with its quotes
+
+```x
+(Lang run "x" "(Str8 append \"a\" \"b\")")
+```
+---
+    "\"ab\""
+
+### a text with no value answers nil
+
+```x
+(list (Lang run "x" "") (Lang run "x" "; a comment") (Lang run "x" "(do ())"))
+```
+---
+    (() () ())
+
+### a final atom and a final comment both end with the text
+
+```x
+(list (Lang run "x" "(def rl-m 7) rl-m") (Lang run "x" "8 ; eight"))
+```
+---
+    ("7" "8")
+
+### what the text prints goes to the current output
+
+```x
+(do (Lang run "x" "(display \"out \") 5") (newline))
+```
+---
+```output
+out 
+```
+
+### a text that ends inside a form raises, and reads no further
+
+```x
+(guard (e 'raised) (Lang run "x" "(+ 1"))
+```
+---
+    'raised
+
+### an error in the text reaches the caller
+
+```x
+(guard (e (Err label e)) (Lang run "x" "(Err raise 'rl-own \"no\" ())"))
+```
+---
+    'rl-own
+
+### a lang's own evaluator is called, and the current lang stays
+
+```x
+(do (Lang register! "t5" (list (pair '%repl-eval-text (fn (_ s) (Str8 append "t5:" s)))))
+    (list (Lang run "t5" "abc") (Lang run 't5 "d") (Lang current)))
+```
+---
+    ("t5:abc" "t5:d" "x")
+
+### a lang that registered none is refused
+
+```x
+(guard (e (Err label e)) (Lang run "t1" "(+ 1 2)"))
+```
+---
+    'lang
+
+### a name nobody registered is refused
+
+```x
+(guard (e (Err label e)) (Lang run "nobody" "1"))
+```
+---
+    'lang
+
+### installing a lang sets the seam, and x's comes back
+
+```x
+(do (lang t5)
+    (let ((during (%repl-eval-text "z")))
+      (lang x)
+      (list during (%repl-eval-text "(+ 2 3)"))))
+```
+---
+    ("t5:z" "5")
 
 ## with the editor loaded
 
