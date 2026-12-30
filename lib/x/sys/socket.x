@@ -6,7 +6,8 @@
 ; syscall-number path would drag in Linux's socketcall indirection; libc
 ; socket()/bind()/... exist identically on both OSes.
 ;
-; IPv4 only, blocking, no DNS: `host` is a dotted quad ("127.0.0.1").
+; Blocking.  TCP is IPv4 or IPv6, `host` an address ("127.0.0.1", "::1"),
+; never a name: resolve and resolve-all are the DNS doors.  UDP is IPv4 only.
 ; Failures raise label 'io Errs via (Err from-errno (Err errno-of r) ...).
 (module x/sys/socket)
 
@@ -103,11 +104,107 @@
     (unless (null? addr) (ptr-call %c-free addr))
     (error (Err from-errno en op detail))))
 
+; --- IPv6 -------------------------------------------------------------------
+;
+; An address is IPv6 when it has a colon in it, which no dotted quad has.
+; libc reads and writes the text: getaddrinfo with AI_NUMERICHOST fills a
+; sockaddr_in6 from it, a zone ("fe80::1%en0") and all, and getnameinfo
+; with NI_NUMERICHOST says one back.
+(def %AF-INET6 (if os-darwin? 30 10))
+(def %NI-NUMERICHOST (if os-darwin? 2 1))
+
+(def %v6? (fn (_ host) (if (null? host) #f (not (null? (Str8 index-of ":" host))))))
+
+; A zeroed GC-owned region of n bytes, n a multiple of 4.
+(def %sk-zeroed
+  (fn (_ n)
+    (def s (str-make n))
+    (mem-set (str->ptr s) 0 n)
+    s))
+
+; getaddrinfo's nodes for name under a family (0 for any) and flags, for
+; stream sockets so each address comes once: f's answer for each node's
+; sockaddr, in the resolver's order, or getaddrinfo's code when it fails.
+; The struct's layout is resolve's note, below.
+(def %sk-addrinfo
+  (fn (_ name family flags f)
+    (def hints (%sk-zeroed (* 8 %word-size)))
+    (ptr-set! (str->ptr hints) 0 flags 4)
+    (ptr-set! (str->ptr hints) 4 family 4)
+    (ptr-set! (str->ptr hints) 8 %SOCK-STREAM 4)
+    (def rescell (%sk-zeroed %word-size))
+    (def r (%sk-fold (ptr-call (%sk "getaddrinfo") name 0 (str->ptr hints) (str->ptr rescell))))
+    (if (not (= r 0)) r
+      (do
+        (def head (ptr-ref-word (str->ptr rescell) 0))
+        (def answers
+          (let walk ((node head) (acc ()))
+            (if (= node 0) (List reverse acc)
+              (let ((sa (ptr-ref-word (int->ptr node) (+ 16 (* (if os-darwin? 2 1) %word-size)))))
+                (walk (ptr-ref-word (int->ptr node) (+ 16 (* 3 %word-size)))
+                      (if (= sa 0) acc (pair (f (int->ptr sa)) acc)))))))
+        (ptr-call (%sk "freeaddrinfo") (int->ptr head))
+        answers))))
+
+(def %sk-byte (fn (_ p i) (& (ptr-ref p i 1) 255)))
+
+; A sockaddr's family: its second byte on Darwin, its first on Linux.
+(def %sk-family (fn (_ p) (%sk-byte p (if os-darwin? 1 0))))
+
+; The address in a sockaddr, as text: IPv6 through getnameinfo, any other
+; family read as a sockaddr_in's quad.
+(def %sk-host
+  (fn (_ p)
+    (if (= (%sk-family p) %AF-INET6)
+      (do
+        (def buf (%sk-zeroed 128))
+        (def r (%sk-fold (ptr-call (%sk "getnameinfo") p 28 (str->ptr buf) 128 0 0 %NI-NUMERICHOST)))
+        (unless (= r 0) (Err raise 'io "Socket: getnameinfo failed" r))
+        (ptr->str (str->ptr buf)))
+      (Str8 append (%number->str (%sk-byte p 4)) "." (%number->str (%sk-byte p 5)) "."
+                   (%number->str (%sk-byte p 6)) "." (%number->str (%sk-byte p 7))))))
+
+; The socket address of a TCP host and port, (LENGTH . POINTER), malloc'd
+; -- caller frees: a sockaddr_in6, 28 bytes, for an IPv6 host, else
+; %make-sockaddr-in's.
+(def %make-sockaddr
+  (fn (_ port host)
+    (if (not (%v6? host)) (pair 16 (%make-sockaddr-in port host))
+      (do
+        (def copies
+          (%sk-addrinfo host %AF-INET6 4            ; AI_NUMERICHOST
+            (fn (_ sa)
+              (def addr (int->ptr (ptr-call %c-malloc 28)))
+              (let copy ((i 0))
+                (when (< i 28) (do (%sk-set1! addr i (%sk-byte sa i)) (copy (+ i 1)))))
+              addr)))
+        (unless (pair? copies)
+          (Err raise 'value (Str8 append "Socket: bad IPv6 address: " host) ()))
+        ; one numeric address, one node; any other is freed
+        (List for-each (fn (_ a) (ptr-call %c-free a)) (rest copies))
+        (def addr (first copies))
+        (%sk-set1! addr 2 (int/ port 256))
+        (%sk-set1! addr 3 (int% port 256))
+        (pair 28 addr)))))
+
+; One end of a connection through the libc call named, getsockname or
+; getpeername: (HOST . PORT), the port at bytes 2-3 in either family.
+(def %sk-end
+  (fn (_ call op fd)
+    (def addr (%sk-zeroed 128))
+    (def alen (%sk-zeroed 4))
+    (ptr-set! (str->ptr alen) 0 128 4)
+    (def p (str->ptr addr))
+    (def r (%sk-fold (ptr-call (%sk call) fd p (str->ptr alen))))
+    (when (< r 0) (%sk-fail r op fd ()))
+    (pair (%sk-host p) (+ (* 256 (%sk-byte p 2)) (%sk-byte p 3)))))
+
 ; Bind and listen on one port: socket + SO_REUSEADDR + bind + listen.
-; host is already checked.
+; An IPv6 host takes IPv6 alone (IPV6_V6ONLY), so "::" and an IPv4
+; listener share a port on either system.  host is already checked.
 (def %sk-listen-port
   (fn (_ host port backlog)
-    (def fd (%sk-fold (ptr-call %c-socket %AF-INET %SOCK-STREAM 0)))
+    (def fd (%sk-fold (ptr-call %c-socket (if (%v6? host) %AF-INET6 %AF-INET) %SOCK-STREAM 0)))
     (when (< fd 0) (%sk-fail fd 'socket port ()))
     ; SO_REUSEADDR: an int 1 (4 LE bytes) so quick restarts do not
     ; trip on TIME_WAIT.
@@ -115,11 +212,16 @@
     (mem-set optval 0 4)
     (%sk-set1! optval 0 1)
     (ptr-call %c-setsockopt fd %SOL-SOCKET %SO-REUSEADDR optval 4)
+    ; IPPROTO_IPV6 is 41 on both; IPV6_V6ONLY 27 on Darwin, 26 on Linux
+    (when (%v6? host) (ptr-call %c-setsockopt fd 41 (if os-darwin? 27 26) optval 4))
     (ptr-call %c-free optval)
-    (def addr (%make-sockaddr-in port host))
-    (def r (%sk-fold (ptr-call %c-bind fd addr 16)))
-    (when (< r 0) (do (ptr-call %c-close fd) (%sk-fail r 'bind port addr)))
-    (ptr-call %c-free addr)
+    (def addr (%make-sockaddr port host))
+    (def r (%sk-fold (ptr-call %c-bind fd (rest addr) (first addr))))
+    (when (< r 0)
+      (let ((en (Err errno-of r)))
+        (ptr-call %c-close fd) (ptr-call %c-free (rest addr))
+        (error (Err from-errno en 'bind port))))
+    (ptr-call %c-free (rest addr))
     (def lr (%sk-fold (ptr-call %c-listen fd backlog)))
     (when (< lr 0) (do (ptr-call %c-close fd) (%sk-fail lr 'listen port ())))
     fd))
@@ -146,8 +248,8 @@
           (self step (rest s) host backlog (pair port tried) r))))))
 
 (def-class Socket ()
-  (doc "Blocking IPv4 TCP over libc FFI: listen/accept on the server side, connect on the client side, send/recv/close on both."
-    (note "No DNS: hosts are dotted quads (\"127.0.0.1\"). Failures raise label 'io Errs with errno detail; recv answers nil at orderly EOF (absence, not a sentinel).")
+  (doc "Blocking TCP, IPv4 and IPv6, over libc FFI: listen/accept on the server side, connect on the client side, send/recv/close on both."
+    (note "Hosts are addresses, dotted quads (\"127.0.0.1\") or IPv6 (\"::1\"); resolve and resolve-all look a name up. UDP is IPv4 only. Failures raise label 'io Errs with errno detail; recv answers nil at orderly EOF (absence, not a sentinel).")
     (sample "(let ((fd (Socket tcp-connect \"127.0.0.1\" 8080))) (Socket send fd \"ping\") (Socket recv fd 4096))" "the reply string"))
   (static
     (method tcp-listen (self (param ports INTEGER|LIST|Gen "Port to bind, or the candidates to try in order")
@@ -159,17 +261,18 @@
         (sample "(Socket tcp-listen (list 8080 (Gen range 9000 9010) 0))" "a listening fd on the first free port"))
       (if (null? backlog) (Socket tcp-listen-on () ports) (Socket tcp-listen-on () ports (first backlog))))
 
-    (method tcp-listen-on (self (param host STRING "Dotted-quad IPv4 address of a local interface; nil for every interface")
+    (method tcp-listen-on (self (param host STRING "IPv4 or IPv6 address of a local interface, \"::\" for every IPv6 one; nil for every IPv4 one")
                                 (param ports INTEGER|LIST|Gen "Port to bind, or the candidates to try in order")
                                 . (param backlog INTEGER "Listen backlog; default 16"))
-      (doc "Create a TCP server socket bound to one local address: what tcp-listen does, with bind(host, port) in place of INADDR_ANY, so only connections to that address reach it."
+      (doc "Create a TCP server socket bound to one local address: what tcp-listen does, with bind(host, port) in place of INADDR_ANY, so only connections to that address reach it. An IPv6 address takes IPv6 connections alone, so \"::\" and tcp-listen can share a port."
         (returns INTEGER "The listening file descriptor")
         (note "An INTEGER is the one port to bind. A list or a Gen is walked by Gen flatten, lazily, and each port is tried in turn until one binds; a port in use (eaddrinuse) moves on to the next, any other failure raises at once. When every candidate is in use the eaddrinuse Err carries the ports tried, in order, as its detail. 0 lets the kernel choose, so a list ending in 0 always binds; local-port reads the port bound.")
-        (note "An address no interface holds is a label 'io Err from bind (eaddrnotavail); a host that is not a dotted quad, or a candidate that is not an INTEGER, raises 'value before any syscall for it.")
+        (note "An address no interface holds is a label 'io Err from bind (eaddrnotavail); a host that is not an address, or a candidate that is not an INTEGER, raises 'value before any syscall for it.")
         (sample "(Socket tcp-listen-on \"127.0.0.1\" 8080)" "a listening fd on the loopback only")
         (sample "(Socket tcp-listen-on \"127.0.0.1\" (list 8080 (Gen range 9000 9010) 0))" "a listening fd on the first free port"))
       (def bl (if (null? backlog) 16 (first backlog)))
-      (unless (null? host) (%parse-quad host))
+      ; the address checked before any syscall
+      (ptr-call %c-free (rest (%make-sockaddr 0 host)))
       (if (number? ports)
         (%sk-listen-port host ports bl)
         (let ((g (Gen flatten ports)))
@@ -183,17 +286,37 @@
       (when (< cfd 0) (%sk-fail cfd 'accept fd ()))
       cfd)
 
-    (method tcp-connect (self (param host STRING "Dotted-quad IPv4 address")
-                              (param port INTEGER "Port to connect to"))
-      (doc "Open a TCP connection to host:port (no DNS -- dotted quads only)."
+    (method tcp-connect (self (param host STRING "IPv4 dotted quad or IPv6 address, \"::1\" or \"fe80::1%en0\"")
+                              (param port INTEGER "Port to connect to")
+                              . (param from STRING "Local address to connect from, of host's family; default the system's choice"))
+      (doc "Open a TCP connection to host:port (no DNS -- addresses only; resolve and resolve-all find a name's)."
         (returns INTEGER "The connected file descriptor")
-        (sample "(Socket tcp-connect \"127.0.0.1\" 8080)" "a connected fd"))
-      (def fd (%sk-fold (ptr-call %c-socket %AF-INET %SOCK-STREAM 0)))
-      (when (< fd 0) (%sk-fail fd 'socket port ()))
-      (def addr (%make-sockaddr-in port host))
-      (def r (%sk-fold (ptr-call %c-connect fd addr 16)))
-      (when (< r 0) (do (ptr-call %c-close fd) (%sk-fail r 'connect (list host port) addr)))
-      (ptr-call %c-free addr)
+        (note "A from no interface holds is a label 'io Err whose op is 'bind; one of the other family raises 'value.")
+        (sample "(Socket tcp-connect \"127.0.0.1\" 8080)" "a connected fd")
+        (sample "(Socket tcp-connect \"::1\" 8080)" "a connected fd"))
+      (def src (if (null? from) () (first from)))
+      (unless (or (null? src) (eq? (%v6? src) (%v6? host)))
+        (Err raise 'value (Str8 append "Socket: " src " and " host " are of different families") ()))
+      (def addr (%make-sockaddr port host))
+      (def local (if (null? src) ()
+                   (guard (e (do (ptr-call %c-free (rest addr)) (error e))) (%make-sockaddr 0 src))))
+      (def free-all (fn (_)
+        (ptr-call %c-free (rest addr))
+        (unless (null? local) (ptr-call %c-free (rest local)))))
+      (def fd (%sk-fold (ptr-call %c-socket (if (%v6? host) %AF-INET6 %AF-INET) %SOCK-STREAM 0)))
+      ; errno first: close and free may change it
+      (def fail (fn (_ r op detail)
+        (def en (Err errno-of r))
+        (unless (< fd 0) (ptr-call %c-close fd))
+        (free-all)
+        (error (Err from-errno en op detail))))
+      (when (< fd 0) (fail fd 'socket port))
+      (unless (null? local)
+        (let ((b (%sk-fold (ptr-call %c-bind fd (rest local) (first local)))))
+          (when (< b 0) (fail b 'bind src))))
+      (def r (%sk-fold (ptr-call %c-connect fd (rest addr) (first addr))))
+      (when (< r 0) (fail r 'connect (list host port)))
+      (free-all)
       fd)
 
     (method send (self (param fd INTEGER "Connected file descriptor")
@@ -233,7 +356,7 @@
           s)))
 
     (method resolve (self (param name STRING "Hostname to resolve"))
-      (doc "The host's first IPv4 address as a dotted quad, via getaddrinfo (#412) -- the DNS door; every other Socket method still takes quads. Raises a label 'io with the gai code when resolution fails, label 'value when the name has no IPv4 address."
+      (doc "The host's first IPv4 address as a dotted quad, via getaddrinfo (#412) -- the DNS door; the other methods take addresses. resolve-all answers every address, IPv6 among them. Raises a label 'io with the gai code when resolution fails, label 'value when the name has no IPv4 address."
         (returns STRING "A dotted quad, e.g. \"140.82.114.3\"")
         (sample "(Socket resolve \"localhost\")" "\"127.0.0.1\""))
       ; struct addrinfo: five 4-byte fields (ai_flags, ai_family @4,
@@ -273,6 +396,22 @@
       (when (null? quad)
         (Err raise (lit value) (Str8 append "Socket resolve: no IPv4 address for " name) ()))
       quad)
+
+    (method resolve-all (self (param name STRING "Hostname to resolve, or an address, which answers itself")
+                              . (param family SYMBOL "inet for IPv4 alone, inet6 for IPv6 alone; default both"))
+      (doc "Every address of a host, IPv4 and IPv6, in the order the system's resolver prefers them -- the order to try them in. Raises a label 'io with the gai code when resolution fails, a host with no address of the family among them."
+        (returns LIST "Addresses as text, each one tcp-connect takes")
+        (note "An IPv4 address asked for as inet6 is the system's to answer: Darwin gives its mapped form, \"::ffff:127.0.0.1\", Linux fails.")
+        (example "(Socket resolve-all \"127.0.0.1\")" "(\"127.0.0.1\")")
+        (example "(Socket resolve-all \"::1\" 'inet6)" "(\"::1\")")
+        (sample "(Socket resolve-all \"localhost\")" "(\"::1\" \"127.0.0.1\")"))
+      (def fam (if (null? family) () (first family)))
+      (def af (match ((null? fam) 0) ((eq? fam 'inet) %AF-INET) ((eq? fam 'inet6) %AF-INET6)
+                     (#t (Err raise 'value "Socket resolve-all: inet or inet6" fam))))
+      (def r (%sk-addrinfo name af 0 %sk-host))
+      (when (number? r)
+        (Err raise 'io (Str8 append "Socket resolve-all: getaddrinfo failed for " name) r))
+      r)
 
     (method canonical-name (self (param name STRING "Hostname to look up"))
       (doc "The canonical name the resolver gives for a host, via getaddrinfo with AI_CANONNAME -- for a short name the resolver can qualify, its fully qualified form. Answers nil when the resolver knows no such host, or knows no canonical name for it; raises a label 'io with the gai code when resolution fails otherwise."
@@ -354,22 +493,13 @@
       (doc "The local port fd is bound to -- the one the kernel chose when the bind asked for port 0. TCP and UDP alike."
         (returns INTEGER "The bound port, host order")
         (sample "(Socket local-port (Socket tcp-listen 0))" "an ephemeral port, e.g. 52341"))
-      (def addr (int->ptr (ptr-call %c-malloc 16)))
-      (def alen (int->ptr (ptr-call %c-malloc 4)))
-      (mem-set addr 0 16)
-      (%sk-set1! alen 0 16)
-      (%sk-set1! alen 1 0) (%sk-set1! alen 2 0) (%sk-set1! alen 3 0)
-      (def %free-both (fn (_)
-        (ptr-call %c-free addr)
-        (ptr-call %c-free alen)))
-      (def r (%sk-fold (ptr-call (%sk "getsockname") fd addr alen)))
-      (when (< r 0)
-        (let ((en (Err errno-of r)))
-          (%free-both)
-          (error (Err from-errno en 'getsockname fd))))
-      (def port (+ (* 256 (& (ptr-ref addr 2 1) 255)) (& (ptr-ref addr 3 1) 255)))
-      (%free-both)
-      port)
+      (rest (%sk-end "getsockname" 'getsockname fd)))
+
+    (method local (self (param fd INTEGER "A connected or bound file descriptor"))
+      (doc "The address at this end of a connection, through getsockname(2): what peer answers at the other end."
+        (returns PAIR "(HOST . PORT)")
+        (sample "(Socket local (Socket tcp-connect \"127.0.0.1\" 8080))" "(\"127.0.0.1\" . 52341)"))
+      (%sk-end "getsockname" 'getsockname fd))
 
     (method shutdown (self (param fd INTEGER "Connected file descriptor")
                            . (param how SYMBOL "write (the default), read, or both"))
@@ -384,28 +514,10 @@
       ())
 
     (method peer (self (param fd INTEGER "A connected file descriptor"))
-      (doc "The address at the other end of a connection, through getpeername(2): its dotted quad and port. What a server that accepted the connection says it came from."
-        (returns PAIR "(QUAD . PORT)")
+      (doc "The address at the other end of a connection, through getpeername(2): its address, a dotted quad or IPv6 text, and its port. What a server that accepted the connection says it came from."
+        (returns PAIR "(HOST . PORT)")
         (sample "(Socket peer (Socket accept lfd))" "(\"127.0.0.1\" . 52341)"))
-      (def addr (int->ptr (ptr-call %c-malloc 16)))
-      (def alen (int->ptr (ptr-call %c-malloc 4)))
-      (mem-set addr 0 16)
-      (%sk-set1! alen 0 16)
-      (%sk-set1! alen 1 0) (%sk-set1! alen 2 0) (%sk-set1! alen 3 0)
-      (def %free-both (fn (_)
-        (ptr-call %c-free addr)
-        (ptr-call %c-free alen)))
-      (def r (%sk-fold (ptr-call (%sk "getpeername") fd addr alen)))
-      (when (< r 0)
-        (let ((en (Err errno-of r)))
-          (%free-both)
-          (error (Err from-errno en 'getpeername fd))))
-      (def b (fn (_ i) (& (ptr-ref addr i 1) 255)))
-      (def port (+ (* 256 (b 2)) (b 3)))
-      (def quad (Str8 append (%number->str (b 4)) "." (%number->str (b 5)) "."
-                             (%number->str (b 6)) "." (%number->str (b 7))))
-      (%free-both)
-      (pair quad port))
+      (%sk-end "getpeername" 'getpeername fd))
 
     ; --- UDP (#364). SOCK_DGRAM = 2 on both OSes. Cold paths resolve
     ; sendto/recvfrom per call ((%sk ...)), keeping the module's %-globals
@@ -600,4 +712,4 @@
   (note "First consumer: x/logo/serve.x (whose Darwin-only constants this replaces). Recv truncates at the first NUL byte (ptr->str) -- fine for text protocols; recv-bytes is the lossless byte-list door (#374).")
   (example "(null? (Socket close -1))" "#t")
   (sample "(Socket tcp-connect \"127.0.0.1\" 8080)" "a connected fd")
-  "Blocking IPv4 TCP on the Socket class, over libc FFI.")
+  "Blocking TCP, IPv4 and IPv6, on the Socket class, over libc FFI.")

@@ -1,4 +1,4 @@
-# Socket: blocking IPv4 TCP over libc FFI (#29)
+# Socket: blocking TCP over libc FFI (#29)
 # @weight 2
 
 Deterministic, non-blocking coverage only: listen/bind/connect failure
@@ -444,3 +444,119 @@ econnreset on Linux once the reset has arrived.
 ```
 ---
     (#t #t)
+
+## IPv6
+
+These connect over the loopback's `::1`, so they want a host with IPv6 on
+its loopback interface.
+
+### tcp-listen-on ::1 takes a connection to it, each end named
+
+```x
+(do (import x/sys/socket)
+  (def lfd (Socket tcp-listen-on "::1" 0))
+  (def port (Socket local-port lfd))
+  (def c (Socket tcp-connect "::1" port))
+  (def s (Socket accept lfd))
+  (Socket send c "hi")
+  (def got (Socket recv s 16))
+  (def r (list (> port 0) got (Socket peer c) (equal? (Socket peer s) (Socket local c)) (first (Socket local s))))
+  (Socket close c) (Socket close s) (Socket close lfd)
+  (list (first r) got (first (List ref 2 r)) (= (rest (List ref 2 r)) port) (List ref 3 r) (List ref 4 r)))
+```
+---
+    (#t "hi" "::1" #t #t "::1")
+
+### a listener on :: leaves the port to IPv4, and takes no IPv4 connection
+
+```x
+(do (import x/sys/socket)
+  (def six (Socket tcp-listen-on "::" 0))
+  (def port (Socket local-port six))
+  (def refused (guard (e (Assoc get 'sym (e data))) (Socket tcp-connect "127.0.0.1" port)))
+  (def four (Socket tcp-listen-on "127.0.0.1" port))
+  (def r (list refused (= (Socket local-port four) port) (first (Socket local six))))
+  (Socket close four) (Socket close six)
+  r)
+```
+---
+    ('econnrefused #t "::")
+
+### an IPv6 port in use is a structured eaddrinuse, and a list moves on
+
+```x
+(do (import x/sys/socket)
+  (def held (Socket tcp-listen-on "::1" 0))
+  (def port (Socket local-port held))
+  (def one (guard (e (list (Assoc get 'sym (e data)) (Assoc get 'op (e data)))) (Socket tcp-listen-on "::1" port)))
+  (def l (Socket tcp-listen-on "::1" (list port 0)))
+  (def moved (not (= (Socket local-port l) port)))
+  (Socket close l) (Socket close held)
+  (list one moved))
+```
+---
+    (('eaddrinuse 'bind) #t)
+
+### text that is not an IPv6 address raises 'value
+
+```x
+(do (import x/sys/socket)
+  (def label-of (fn (_ f) (guard (e (Err label e)) (f))))
+  (list (label-of (fn (_) (Socket tcp-connect "::zz" 1)))
+        (label-of (fn (_) (Socket tcp-connect "1:2:3" 1)))
+        (label-of (fn (_) (Socket tcp-listen-on "[::1]" 0)))))
+```
+---
+    ('value 'value 'value)
+
+## a local address to connect from
+
+### the connection comes from it, in either family
+
+```x
+(do (import x/sys/socket)
+  (def from
+    (fn (_ host)
+      (def lfd (Socket tcp-listen-on host 0))
+      (def c (Socket tcp-connect host (Socket local-port lfd) host))
+      (def s (Socket accept lfd))
+      (def r (first (Socket peer s)))
+      (Socket close c) (Socket close s) (Socket close lfd)
+      r))
+  (list (from "127.0.0.1") (from "::1")))
+```
+---
+    ("127.0.0.1" "::1")
+
+### one no interface holds fails at bind; one of the other family raises 'value
+
+```x
+(do (import x/sys/socket)
+  (list (guard (e (list (Assoc get 'sym (e data)) (Assoc get 'op (e data)))) (Socket tcp-connect "127.0.0.1" 1 "192.0.2.1"))
+        (guard (e (Err label e)) (Socket tcp-connect "127.0.0.1" 1 "::1"))))
+```
+---
+    (('eaddrnotavail 'bind) 'value)
+
+## resolve-all
+
+### an address answers itself, once, in its shortest form
+
+```x
+(do (import x/sys/socket)
+  (list (Socket resolve-all "127.0.0.1") (Socket resolve-all "::1") (Socket resolve-all "0:0::1" 'inet6)
+        (Socket resolve-all "127.0.0.1" 'inet)))
+```
+---
+    (("127.0.0.1") ("::1") ("::1") ("127.0.0.1"))
+
+### localhost's IPv4 address is among its addresses; an unknown host raises 'io
+
+```x
+(do (import x/sys/socket)
+  (list (List includes? "127.0.0.1" (Socket resolve-all "localhost"))
+        (guard (e (Err label e)) (Socket resolve-all "no-such-host.invalid"))
+        (guard (e (Err label e)) (Socket resolve-all "localhost" 'inet5))))
+```
+---
+    (#t 'io 'value)
