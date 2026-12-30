@@ -2,7 +2,7 @@
 # @weight 1
 
 The base's input is a stack, and the reader reads whatever is on top, a
-buffer at a time. `Reader` pushes a descriptor or a file for the length of a
+byte at a time. `Reader` pushes a descriptor or a file for the length of a
 thunk; inside it `(Reader read)` answers the next form and `(Reader each f)`
 hands every form to `f`. `include` reads a file through the same push.
 

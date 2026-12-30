@@ -312,7 +312,7 @@ than asking for more. `(Lang run "python" FD)` pushes a descriptor on the
 reader's input stack and calls a registered lang's, and `(Lang run-file
 "python" PATH)` does the same for a file; neither installs the lang, so the
 prompt stays where it was and sources in several languages run in turn in
-one session. The reader takes the source a buffer at a time, so it is never
+one session. The reader takes the source a byte at a time, so it is never
 held whole, and the value comes back as it is:
 
 ```x

@@ -26,7 +26,7 @@
 ; and `run-file` push a source on the reader's input stack (x/reader/reader)
 ; and call a named lang's without installing the lang, so a caller holding
 ; sources in several languages runs each in turn in the one session.  The
-; source is never gathered: the reader takes it a buffer at a time, and the
+; source is never gathered: the reader takes it a byte at a time, and the
 ; value comes back as it is, not as its text.  There the inheritance rule
 ; stops: x's evaluator reads x-lang, and a source in another language
 ; handed to it is a wrong answer rather than a default, so `run` refuses a
@@ -137,7 +137,7 @@
 
     (method run (self (param name ANY "A registered name, a string or a symbol")
                       (param fd INTEGER "A descriptor open for reading, holding a source in that lang: a file, a pipe, a socket"))
-      (doc "Run a source in a registered lang, in this session, without installing the lang: fd is pushed on the reader's input stack and the lang's %repl-eval-input reads it to its end. The reader takes the source a buffer at a time, so its length costs nothing. What the source prints goes to the current output. Raises when no lang has the name, when the lang registered no input evaluator, and whatever the source itself raises."
+      (doc "Run a source in a registered lang, in this session, without installing the lang: fd is pushed on the reader's input stack and the lang's %repl-eval-input reads it to its end. The reader takes the source a byte at a time, as each form needs it, so its length costs nothing. What the source prints goes to the current output. Raises when no lang has the name, when the lang registered no input evaluator, and whatever the source itself raises."
         (returns ANY "The last value, as it is, or nil when the source has none")
         (sample "(Lang run \"x\" fd)" "21, an integer, when fd holds the text (def n 20) (+ n 1)")
         (note "The current lang is left as it was: the prompt, the painter and the line evaluator are not touched.")
