@@ -12,6 +12,15 @@
 ; Fetch the string prims from the catalogue (ns `str` is de-registered, R5).
 (def %str-append (prim-ref (lit str) (lit append)))
 
+; --- the scope ---
+; The rest of the file is one form, evaluated in an environment of its own:
+; a child of the root, made with pair, so the engine keeps it as a tree and
+; searches it as it does the root.  A def below binds there, and the helpers
+; only this file reads stay there.  The names other files read are bound in
+; the root with %root-def!: most at the end of the file, and four where they
+; stand, for the reason given at each.
+(eval (lit (do
+
 ; THE COMMITTED ROUTES, not a hand-walked chain.  Both of these used to spell
 ; their steps out -- (rest (first (rest (first (%base))))) and two more rests --
 ; which silently assumed x-engine-c's base layout.  On an engine that arranges
@@ -254,8 +263,10 @@
       (prim-reg! (lit module) (lit include-wrapped) (pair () ()))
       ; The engine's include, kept under the name the ISA manifest records
       ; for it (isa.x, %isa-aliases): the image writer binds it into its
-      ; child and names its code.
-      (def %raw-include include)
+      ; child and names its code.  Bound in the root where it stands, like
+      ; %include-through below: this branch runs on the first load alone,
+      ; and a second load of the file, in a new environment, reads both.
+      (%root-def! (lit %raw-include) include)
       (def %include-into
         ((fn (_)
            (def %open (prim-ref (lit sys) (lit open)))
@@ -316,7 +327,7 @@
       ; %include-through clears it again when the call returns, for a
       ; wrapper that answered without calling through.
       (def %include-target-cell (pair () ()))
-      (def %include-through
+      (%root-def! (lit %include-through)
         (fn (_ env path expected)
           (%set-first! %include-target-cell (pair env expected))
           (def %result (include path))
@@ -790,8 +801,14 @@
 ; loaded by path (a path names no module), or nil.  `include` sets it for
 ; the one file it loads and clears it afterwards, since an unscoped file
 ; never reads it.
-(def %module-expected-cell (pair () ()))
-(def %module-any (pair () ()))
+;
+; Both are bound in the root where they stand, with no binding here.  The
+; `include` installed above is kept across a second load of this file, and
+; the header that second load defines must read the cell that `include`
+; writes and compare with the marker it passes; one binding in the root
+; serves both.
+(%root-def! (lit %module-expected-cell) (pair () ()))
+(%root-def! (lit %module-any) (pair () ()))
 ; In an amalgam a spliced file is not loaded by `import` or `include-once`
 ; but read in place from the stream, so the amalgamator writes these two
 ; forms around a spliced scoped file: the first names the module for its
@@ -1332,3 +1349,42 @@
           (match
             ((eq? %entry ()) ())
             (#t (%module-check-imports name syms (rest %entry)))))))))
+
+; --- the names bound in the root ---
+; What other files, the specs and the amalgamator read, in the order the file
+; defines them.
+(%root-def! (lit %include-list-cell) %include-list-cell)
+(%root-def! (lit %rewrite) %rewrite)
+(%root-def! (lit %expanded) %expanded)
+(%root-def! (lit %path-dir) %path-dir)
+(%root-def! (lit %path-join) %path-join)
+(%root-def! (lit %resolve-include-path) %resolve-include-path)
+(%root-def! (lit %include-dir-cell) %include-dir-cell)
+(%root-def! (lit %include-curdir) %include-curdir)
+(%root-def! (lit %include-dir-push!) %include-dir-push!)
+(%root-def! (lit %include-dir-pop!) %include-dir-pop!)
+(%root-def! (lit %module-read-from) %module-read-from)
+(%root-def! (lit include-once) include-once)
+(%root-def! (lit require-once) require-once)
+(%root-def! (lit %module-registry-cell) %module-registry-cell)
+(%root-def! (lit %doc-registry-cell) %doc-registry-cell)
+(%root-def! (lit %module-loaded-cell) %module-loaded-cell)
+(%root-def! (lit %module-loaded!) %module-loaded!)
+(%root-def! (lit %import-roots-cell) %import-roots-cell)
+(%root-def! (lit import-path!) import-path!)
+(%root-def! (lit %module-resolve-file) %module-resolve-file)
+(%root-def! (lit %module-resolve) %module-resolve)
+(%root-def! (lit %module-parse-spec) %module-parse-spec)
+(%root-def! (lit provide) provide)
+(%root-def! (lit %module-expecting!) %module-expecting!)
+(%root-def! (lit %module-end) %module-end)
+(%root-def! (lit module) module)
+(%root-def! (lit %module-program!) %module-program!)
+(%root-def! (lit %module-find) %module-find)
+(%root-def! (lit import) import)
+(%root-def! (lit %module-scan-dir) %module-scan-dir)
+(%root-def! (lit %module-resolve-version) %module-resolve-version)
+(%root-def! (lit import-version-once) import-version-once)
+(%root-def! (lit import-version) import-version)
+()))
+  (pair () ((op () e e))))
