@@ -116,7 +116,7 @@ jobs:
         id: native
         run: |
           lscpu | grep -E '^(Model name|Vendor ID|Architecture)' || true
-          if false && docker run --rm --platform linux/arm/v7 debian:bookworm true; then
+          if docker run --rm --platform linux/arm/v7 debian:bookworm true; then
             echo "able=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning title=Runner lacks 32-bit arm::this ubuntu-24.04-arm host cannot execute linux/arm/v7 binaries natively; the suite runs under qemu-arm."
