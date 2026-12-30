@@ -154,6 +154,14 @@
    (prim-ref (lit int) (lit *))
    (prim-ref (lit int) (lit /))))
 
+; --- the scope ---
+; The rest of the file is one form, evaluated in an environment of its own:
+; a child of the root, made with pair, which the engine keeps as a tree as
+; it does the root's.  A def here binds in that environment, so the digit
+; helpers below are reachable from each other and from nothing else.
+; %number->str and %str->number are bound in the root at the end.
+(eval (lit (do
+
 ; number->str: (number->str n [radix]) -> string
 (def %n2s/ /)
 (def %n2s% %)
@@ -347,3 +355,9 @@
    (prim-ref (lit int) (lit +)) (prim-ref (lit int) (lit *)) (prim-ref (lit int) (lit <))
    (%char->integer #\0) (%char->integer #\9)
    (%data-int+ (%data-int* 2 %word-size) -1)))
+
+; --- the names bound in the root ---
+(%root-def! (lit %number->str) %number->str)
+(%root-def! (lit %str->number) %str->number)
+()))
+  (pair () ((op () e e))))
