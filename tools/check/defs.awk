@@ -14,7 +14,7 @@
 # A file scope is a top-level (eval (lit (do ...)) ENV): the file evaluates
 # its body in an environment of its own (lib/x/boot/printer.x).  A def in
 # that body does not bind globally and is not emitted.  A direct child of
-# the body of the form (%NAME-publish! (lit N) VALUE) binds N in the root,
+# the body of the form (%root-def! (lit N) VALUE) binds N in the root,
 # and is emitted as N with VALUE for its body.  Strings, #\X char literals and ; comments are tracked
 # so their parens and semicolons cannot be miscounted.
 #
@@ -81,8 +81,8 @@ function handle_scope(f,    kids, nk, j, tmp, name, body) {
   nk = split_children(f, kids)
   for (j = 1; j <= nk; j++) {
     tmp = kids[j]
-    if (tmp !~ /^\(%[^ ()]*publish! \(lit [^ ()]+\)/) continue
-    sub(/^\(%[^ ()]*publish! \(lit /, "", tmp)
+    if (tmp !~ /^\(%root-def! \(lit [^ ()]+\)/) continue
+    sub(/^\(%root-def! \(lit /, "", tmp)
     name = tmp
     sub(/\).*$/, "", name)
     body = tmp
