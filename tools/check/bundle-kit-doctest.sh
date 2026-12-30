@@ -71,11 +71,24 @@ cat > "$B/lib/dt/run.x" <<'EOF'
 (def main (fn (_) ()))
 (provide dt/run main)
 EOF
+# A class the module keeps its own: the root does not bind it, and its
+# example runs after a selective import.
+cat > "$B/lib/dt/k.x" <<'EOF'
+(module dt/k)
+(import x/type/class)
+(def-class Kept ()
+  (static (method double (self n)
+    (doc "n added to itself."
+      (returns INTEGER "n added to itself")
+      (example "(Kept double 4)" "8"))
+    (+ n n))))
+(provide dt/k (own Kept))
+EOF
 
 run "$B"
 case "$st:$out" in
-	0:*"3 tests, 0 failed"*) printf '  examples that print what they say pass, each counted: ok\n' ;;
-	*) printf 'bundle-kit-doctest: three true examples did not pass as three:\n%s\n' "$out" >&2
+	0:*"4 tests, 0 failed"*) printf '  examples that print what they say pass, each counted: ok\n' ;;
+	*) printf 'bundle-kit-doctest: four true examples did not pass as four:\n%s\n' "$out" >&2
 	   fails=$((fails + 1)) ;;
 esac
 if [ -f "$B/tests/lib/doctest/doctests.spec.md" ]; then

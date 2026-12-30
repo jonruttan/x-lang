@@ -82,9 +82,11 @@
 ; (tools/check/annotation-check.x) are off for its case and on for every
 ; other.  A file's cases share one interpreter, so each case says which.
 ; Emit one example as a harness test. mod is the import path string, or
-; nil for boot-registered names.
+; nil for boot-registered names.  own names the classes the module provides
+; as (own NAME): the root does not bind them, so the case takes them with a
+; selective import after the module's own.
 (def %emit-example
-  (fn (_ name mod in out idx)
+  (fn (_ name mod own in out idx)
     (if (str=? out "")
       (%count! %n-blank)
       (do
@@ -95,6 +97,10 @@
         (%emit "```scheme")
         (when mod
           (do (display "(import " mod) (%emit ")")))
+        (unless (null? own)
+          (do (display "(import " mod)
+              (List for-each (fn (_ n) (display " " (symbol->str n))) own)
+              (%emit ")")))
         (%emit (if (%doc-str-contains? "(guard " in)
                  "(AnnotationCheck off!)" "(AnnotationCheck on!)"))
         (%emit in)
@@ -104,7 +110,7 @@
 
 ; Emit every example carried by the given registry entries.
 (def %emit-entries
-  (fn (_ entries mod)
+  (fn (_ entries mod own)
     (List for-each
       (fn (_ e)
         (%tally-entry! e mod)
@@ -113,7 +119,7 @@
             (fn (self exs idx)
               (unless (null? exs)
                 (do
-                  (%emit-example name mod (first (first exs)) (rest (first exs)) idx)
+                  (%emit-example name mod own (first (first exs)) (rest (first exs)) idx)
                   (self (rest exs) (+ idx 1))))))
           (%go (%doc-entry-examples e) 1)
           (def %count-samples
@@ -141,11 +147,12 @@
 ; documents a walked module, or a name a walked module exports (Dict/get is
 ; kept when a walked module exports Dict).  `make doctest` does not set the
 ; variable: the platform's walk lists every module, so it keeps everything.
-(unless (null? (Sys getenv "X_DOCTEST_OWN")) (eval! (list 'import 'x/type/module)))
+(unless (null? (Sys getenv "X_DOCTEST_OWN"))
+  (do (eval! (list 'import 'x/type/module)) (eval! (list 'import 'x/type/env))))
 (def %boot-head (first %doc-registry-cell))
 (%emit "")
 (%emit "## boot surface")
-(%emit-entries (%new-entries %boot-head ()) ())
+(%emit-entries (%new-entries %boot-head ()) () ())
 
 ; Each module from argv, one import at a time.
 (List for-each
@@ -166,6 +173,20 @@
                   (List any?
                     (fn (_ w) (List includes? head (Module exports w)))
                     walk-names))))))))
+    ; The classes the module provides as (own NAME): its exports that are
+    ; classes the root does not bind.  The platform's walk marks none.
+    (def own-classes
+      (fn (_)
+        (def same-obj? (prim-ref 'obj 'same?))
+        (def unbound (pair () ()))
+        (def env (Module env (%str->sym m)))
+        (List filter
+          (fn (_ n)
+            (def v (guard (_ unbound) (eval n env)))
+            (if (guard (_ #f) (class? v))
+              (not (same-obj? v (guard (_ unbound) (eval n (Env root)))))
+              #f))
+          (Module exports (%str->sym m)))))
     (def %before (first %doc-registry-cell))
     (def %ok (pair #t ()))
     (guard (err
@@ -182,7 +203,7 @@
             (do
               (%emit "")
               (display "## ") (%emit m)
-              (%emit-entries new m))))))
+              (%emit-entries new m (if own-only? (own-classes) ())))))))
     ; A sweep after each import: nothing collects on its own, and the
     ; garbage of every import kept to the end was most of the process.
     ((prim-ref 'heap 'collect)))
