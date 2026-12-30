@@ -155,7 +155,7 @@
 (file "lib/x/boot/printer.x" 8)    ; %apply, and seven the file binds in the root from inside its own environment: %print-sink for a lang's ports, six for the printer and state image specs
 (file "lib/x/boot/reflect.x" 17)   ; %apply, %ptr->obj, and fifteen the file binds in the root from inside its own environment: the names the boot files after it, the image tools, lib/x/type and the specs read
 (file "lib/x/boot/registry.x" 8)
-(file "lib/x/boot/string.x" 25)
+(file "lib/x/boot/string.x" 19)
 ; tower-compiled.x rose 18 to 20 for %tower-jit? and %tower-asm: the burst
 ; moved off the cc lane onto the engine's own JIT (compile-asm), and the
 ; probe + per-site helper are the whole seam.
@@ -229,9 +229,10 @@
 ; helpers, on the grounds %repl-paint's row states, and the last is what lets
 ; a lang keep the line editor instead of replacing the loop.  x/repl/lang
 ; bundles the seven as a named lang.
-; loop.x grew by one for %repl-eval-text: what a whole text means, for a
-; caller that holds a text and no prompt.  A seam on the same grounds, and
-; beside %repl-eval-line because a lang answers the two together.
+; loop.x grew by one for %repl-eval-input: what the reader's input means
+; read to its end, for a caller that holds a source and no prompt.  A seam
+; on the same grounds, and beside %repl-eval-line because a lang answers the
+; two together.
 (file "lib/x/repl/loop.x" 15)
 (file "lib/x/sys/pact.x" 12)
 ; asm-cache.x is a new file and 60 is nearly all DOORS: ~20 prim-refs and 10
