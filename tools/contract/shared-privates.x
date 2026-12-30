@@ -48,6 +48,9 @@
 (shared "lib/x/boot/engine.x" %engine-root "the engine's root, as a path")
 (shared "lib/x/boot/engine.x" %engine-contract-root "the engine's contract directory, as a path")
 
+; --- boot/operatives.x ------------------------------------------------------
+(shared "lib/x/boot/operatives.x" %root-def! "binds a name in the root, for a boot file that evaluates its body in an environment of its own")
+
 ; --- boot/compiler.x: the compile ladder -------------------------------------
 (shared "lib/x/boot/compiler.x" %tower-jit-global! "compiles a state and binds it under its name, or binds the interpreted twin")
 (shared "lib/x/boot/compiler.x" %tower-jit-push! "pushes an analyser on a type and compiles it in the cell it landed in")
