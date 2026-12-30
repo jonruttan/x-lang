@@ -303,20 +303,24 @@ beside it, so `sh x.sh -l xe -l python` opens at xenon's prompt with
 A seam a bundle does not name takes x-lang's value for it, so nil is said
 rather than left out: no painter, Tab off.
 
-A bundle has one more entry, for a caller that holds a text and no prompt:
-`%repl-eval-text`, a function from a whole text to the text of its last
-value, or nil when it has none. It reads everything the text holds,
-evaluates it in the session and raises on a text that ends inside a form
-rather than asking for more. `(Lang run "python" TEXT)` calls a registered
-lang's on a text without installing the lang, so the prompt stays where it
-was and texts in several languages run in turn in one session:
+A bundle has one more entry, for a caller that holds a source and no
+prompt: `%repl-eval-input`, a function of no arguments that reads the
+reader's input to its end and answers the last value, or nil when the input
+has none. It asks the reader for one form or statement at a time, evaluates
+each in the session and raises on an input that ends inside a form rather
+than asking for more. `(Lang run "python" FD)` pushes a descriptor on the
+reader's input stack and calls a registered lang's, and `(Lang run-file
+"python" PATH)` does the same for a file; neither installs the lang, so the
+prompt stays where it was and sources in several languages run in turn in
+one session. The reader takes the source a buffer at a time, so it is never
+held whole, and the value comes back as it is:
 
 ```x
-(Lang run "x" "(def n 20) (+ n 1)")   ; => "21"
+(Lang run-file "x" "defs.x")   ; => 21, when defs.x holds (def n 20) (+ n 1)
 ```
 
 A lang that registered none is refused there. The rule that a missing seam
-takes x-lang's value holds for installing a lang, and x-lang's text
+takes x-lang's value holds for installing a lang, and x-lang's input
 evaluator reads x-lang.
 
 x-lang's own bundle is `"x"`, assembled by the files that own its parts as

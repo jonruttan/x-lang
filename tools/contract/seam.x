@@ -58,10 +58,11 @@
 (seam always %repl-marks    "the bracket marks: nil, or (text cursor) -> (offset depth focused) per bracket")
 (seam always %repl-complete "Tab's candidate source: nil, or edit buffer -> (typed . names)")
 (seam always %repl-eval-line "what a finished line means: nil, or line text -> nothing, reading on itself for more")
-; The same question for a caller with no prompt: a whole text, run without
-; reading on.  (Lang run NAME TEXT) calls a named lang's.
-(seam always %repl-eval-text "what a whole text means: nil, or text -> the text of its last value or nil, raising on an unfinished text")
-(seam always Lang           "the registry of langs a session can switch between: register!, use!, run, get, names, current")
+; The same question for a caller with no prompt: a source on the reader's
+; input stack, read to its end.  (Lang run NAME FD) and (Lang run-file NAME
+; PATH) push the source and call a named lang's.
+(seam always %repl-eval-input "what the reader's input means read to its end: nil, or () -> the last value or nil, raising on an unfinished input")
+(seam always Lang           "the registry of langs a session can switch between: register!, use!, run, run-file, get, names, current")
 (seam always lang           "the switch: (lang NAME) installs a registered lang, (lang) lists them")
 (seam always %batch?        "whether -f/--batch was passed: no session to hand over")
 (seam always import-path!   "arm an import root at runtime -- how a lang finds its own modules")

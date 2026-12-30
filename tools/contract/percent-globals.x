@@ -229,9 +229,10 @@
 ; helpers, on the grounds %repl-paint's row states, and the last is what lets
 ; a lang keep the line editor instead of replacing the loop.  x/repl/lang
 ; bundles the seven as a named lang.
-; loop.x grew by one for %repl-eval-text: what a whole text means, for a
-; caller that holds a text and no prompt.  A seam on the same grounds, and
-; beside %repl-eval-line because a lang answers the two together.
+; loop.x grew by one for %repl-eval-input: what the reader's input means
+; read to its end, for a caller that holds a source and no prompt.  A seam
+; on the same grounds, and beside %repl-eval-line because a lang answers the
+; two together.
 (file "lib/x/repl/loop.x" 15)
 (file "lib/x/sys/pact.x" 12)
 ; asm-cache.x is a new file and 60 is nearly all DOORS: ~20 prim-refs and 10
