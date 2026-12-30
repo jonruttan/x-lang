@@ -189,7 +189,7 @@
 ; is a stack, three rows that move together: the descriptor being read, the
 ; buffer its bytes arrive through and the line it has reached.  This pushes
 ; a frame on each for FD, calls THUNK, and pops them; while THUNK runs the
-; reader reads FD, a buffer at a time, and at FD's end answers the EOF
+; reader reads FD, a byte at a time, and at FD's end answers the EOF
 ; sentinel.  PATH files the descriptor in the registry so a form read from
 ; it names its file; nil files nothing, and its forms carry file id 0.
 ; Answers what THUNK answers.  A raise inside THUNK needs nothing undone

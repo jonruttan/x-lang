@@ -1,34 +1,43 @@
 ; reader.x -- Reader: a source on the reader's input stack.
 ;
 ; The base's input is a stack.  The reader reads whatever is on top: bytes
-; arrive from a descriptor through a buffer, and each call for a form takes
-; as many as that form needs.  `include` reads a file by pushing it, reading
-; to its end and popping it, and the push is one function of the loader
-; (x/boot/module, %module-read-from).  This class is that function for any
-; descriptor: a file, a pipe, a socket.
+; are taken from a descriptor one at a time into the token buffer, and each
+; call for a form takes as many as that form needs.  `include` reads a file
+; by pushing it, reading to its end and popping it, and the push is one
+; function of the loader (x/boot/module, %module-read-from).  This class is
+; that function for any descriptor: a file, a pipe, a socket.
 ;
 ; Nothing here reads.  A source is pushed for the length of a thunk, and
 ; inside the thunk the reader is asked for forms as it is anywhere else, so
 ; a source of any length costs one buffer and the form in hand.
+;
+; A source ends where its descriptor does.  A block of a larger source --
+; the code between two fences of a Markdown file -- ends at a mark instead,
+; and the reader is told so the way it is told everything else: by a token
+; handler.  with-fence puts one on for the length of a thunk; meeting the
+; mark, it sets the end-of-input latch the engine sets at a descriptor's
+; end, and takes it off again when the thunk is done, so the source beneath
+; goes on from just past the mark.
 (module x/reader/reader)
 
 (import x/sys/file)
 (import x/type/class)
+(import x/type/base)
 
 (def-class Reader ()
-  (doc "A source on the reader's input stack: (Reader with-file path thunk) and (Reader with-fd fd thunk) push a descriptor as the reader's input for the length of a thunk, and inside it (Reader read) answers the next form and (Reader each f) hands every form to f. The reader takes bytes from the descriptor a buffer at a time, as each form needs them; the source is never held whole."
+  (doc "A source on the reader's input stack: (Reader with-file path thunk) and (Reader with-fd fd thunk) push a descriptor as the reader's input for the length of a thunk, and inside it (Reader read) answers the next form and (Reader each f) hands every form to f. The reader takes bytes from the descriptor one at a time, as each form needs them; the source is never held whole. (Reader with-fence mark thunk) ends the input at a closing mark for the length of a thunk, which is how one fenced block of a larger source is read."
     (note "The input is a stack, so a thunk may push another source; when a thunk ends its source is popped and the reader is back on the one beneath.")
     (note "A raise inside the thunk leaves nothing to undo: the guard that catches it restores the input stack and closes the descriptor.")
     (note "Forms are read by the types registered on the base, so a base that reads another syntax reads that syntax from the source.")
     (sample "(Reader with-file \"defs.x\" (fn (_) (Reader each (fn (_ form) (eval! form)))))" "every form of defs.x read and evaluated in turn; the last one's value")
-    (see with-file) (see with-fd) (see read) (see each) (see eof?))
+    (see with-file) (see with-fd) (see with-fence) (see read) (see each) (see eof?))
 
   (static
     (method with-fd (self (param fd INTEGER "A descriptor open for reading")
                           (param thunk CALLABLE "Zero-arg thunk to run with fd as the reader's input"))
-      (doc "Push fd onto the reader's input stack, run thunk, and pop it. The descriptor is the caller's: it is left open, at wherever the reader's last buffer ended."
+      (doc "Push fd onto the reader's input stack, run thunk, and pop it. The descriptor is the caller's: it is left open."
         (returns ANY "thunk's result")
-        (note "The reader reads ahead by a buffer, so what it took from fd and did not use is not given back: read a descriptor to its end, or do not read it again.")
+        (note "The reader takes a byte at a time and only as far as the token in hand needs, but finding where a token ends means looking past it: those bytes, as a rule the one that ended the last token, are in the token buffer and go with it when the source is popped. Go on reading through the reader, inside the thunk, and nothing is lost.")
         (sample "(Reader with-fd fd (fn (_) (Reader read)))" "the first form on fd"))
       (%module-read-from fd () thunk))
 
@@ -43,6 +52,63 @@
         (let ((result (%module-read-from fd path thunk)))
           (File close fd)
           result)))
+
+    (method with-fence (self (param mark STRING "The text that closes the block, such as \"```\"")
+                             (param thunk CALLABLE "Zero-arg thunk to run with the mark as the end of the reader's input"))
+      (doc "Run thunk with a closing fence on the reader's input: where a token would begin with mark, the input ends there instead, so read answers the end marker and each stops. When thunk ends the fence is taken off and the input goes on from just past the mark. The source is not pushed, copied or measured: the fence is a token handler, on the type the quote readers sit on, for the length of the thunk."
+        (returns ANY "thunk's result")
+        (note "The fence is seen where a token begins. A mark inside a string or a comment is that token's text, and does not end the input.")
+        (note "An input that ends before the mark ends as it would without the fence, and a mark met inside an unclosed form is an unterminated input, raised by the reader.")
+        (note "A raise inside the thunk takes the fence off and reopens the input before it goes on to the caller.")
+        (sample "(Reader with-fd fd (fn (_) (Reader with-fence \"```\" (fn (_) (Reader each (fn (_ form) (eval! form)))))))" "the value of the last form before the line ``` on fd, with the reader left just past the mark"))
+      (let ((n (%str-length mark)))
+        (when (= n 0)
+          (Err raise (lit reader) "Reader with-fence: the mark is empty" ()))
+        (let ((token (prim-ref (lit buf) (lit tok)))
+              (last-char (prim-ref (lit buf) (lit last-char)))
+              (ts ((prim-ref (lit type) (lit by-atom)) ((prim-ref (lit type) (lit of)) "x")))
+              (end (%str-ref mark (- n 1)))
+              ; The input cell the fence latched, or nil: the engine ends
+              ; an input by writing the descriptor's complement into its
+              ; cell, and the same write reopens it.
+              (latched (pair () ()))
+              (flip! (fn (_ cell) (%set-cell-int! cell (- (- 0 (%cell-int cell)) 1)))))
+          (let ((analyse-cell ((prim-ref (lit type) (lit analyse-cell)) ts))
+                (read-cell ((prim-ref (lit type) (lit read-cell)) ts))
+                ; One state per character of the mark matched so far.  A
+                ; reader callback: primitive `if` only.
+                (state (fn (self i)
+                         (fn (_ buffer score chr)
+                           (if (= chr (%str-ref mark i))
+                             (if (= (+ i 1) n)
+                               (%score-set score 1 buffer)
+                               (self (+ i 1)))
+                             ()))))
+                (read (fn (_ buffer . rest)
+                        (if (= (last-char buffer) end)
+                          (if (str=? (token buffer) mark)
+                            (let ((cell (first (Base cell (%base) (lit filein)))))
+                              (%set-first! latched cell)
+                              (flip! cell)
+                              %token-eof)
+                            ())
+                          ())))
+                (onto (fn (_ handler top)
+                        (if (pair? top) (pair handler top) (list handler top)))))
+            (let ((analysers (first analyse-cell)) (readers (first read-cell)))
+              (let ((undo (fn (_)
+                            (%set-first! analyse-cell analysers)
+                            (%set-first! read-cell readers)
+                            (unless (null? (first latched))
+                              (flip! (first latched))
+                              (%set-first! latched ())))))
+                (%set-first! analyse-cell
+                  (pair (onto (state 0) (first analysers)) (rest analysers)))
+                (%set-first! read-cell
+                  (pair (onto read (first readers)) (rest readers)))
+                (let ((value (guard (e (undo) (error e)) (thunk))))
+                  (undo)
+                  value)))))))
 
     (method read (self)
       (doc "The next form from the reader's input, or the end marker when the input is at its end. A () in the input is a form; test the answer with eof?."
