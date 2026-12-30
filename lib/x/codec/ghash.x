@@ -12,22 +12,16 @@
 ; coefficient of x^0.
 (module x/codec/ghash)
 
+(import x/core/doors char->int obj-ref obj-set! ptr-set! str->ptr str-byte-ref str-make)
 (import x/type/vector)
 (import x/codec/bytes)
 ; The compiled engine is on Compiled's list.
 (import x/tool/compiled)
 
-(def %byte-ref (prim-ref (lit str) (lit byte-ref)))
-(def %char->int (prim-ref (lit char) (lit ->int)))
-(def %make-str (prim-ref (lit str) (lit make)))
-(def %str->ptr (prim-ref (lit str) (lit ->ptr)))
-(def %pset1 (prim-ref (lit ptr) (lit set!)))
-(def %oref (prim-ref (lit obj) (lit ref)))
-(def %oset! (prim-ref (lit obj) (lit set!)))
 ; No int xor: a ^ b is (a | b) - (a & b).
 (def %xor (fn (_ a b) (- (| a b) (& a b))))
 
-(def %byte (fn (_ s i) (%char->int (%byte-ref s i))))
+(def %byte (fn (_ s i) (char->int (str-byte-ref s i))))
 
 ; Word k of the block at s[at..]: bytes 4k..4k+3, big-endian.
 (def %word
@@ -42,20 +36,20 @@
   (fn (_ x y)
     (def z (Vector make 4 0))
     (def v (Vector make 4 0))
-    ((fn (self k) (unless (= k 5) (do (%oset! v k (%oref y k)) (self (+ k 1))))) 1)
+    ((fn (self k) (unless (= k 5) (do (obj-set! v k (obj-ref y k)) (self (+ k 1))))) 1)
     ((fn (self i)
        (unless (= i 128)
-         (do (when (= (& (>> (%oref x (+ (>> i 5) 1)) (- 31 (& i 31))) 1) 1)
-               (%oset! z 1 (%xor (%oref z 1) (%oref v 1))) (%oset! z 2 (%xor (%oref z 2) (%oref v 2)))
-               (%oset! z 3 (%xor (%oref z 3) (%oref v 3))) (%oset! z 4 (%xor (%oref z 4) (%oref v 4))))
+         (do (when (= (& (>> (obj-ref x (+ (>> i 5) 1)) (- 31 (& i 31))) 1) 1)
+               (obj-set! z 1 (%xor (obj-ref z 1) (obj-ref v 1))) (obj-set! z 2 (%xor (obj-ref z 2) (obj-ref v 2)))
+               (obj-set! z 3 (%xor (obj-ref z 3) (obj-ref v 3))) (obj-set! z 4 (%xor (obj-ref z 4) (obj-ref v 4))))
              ; `>>` is arithmetic: the shift keeps its low 31 bits, a
              ; logical shift on a 4-byte word as on an 8-byte one
-             (def low (& (%oref v 4) 1))
-             (%oset! v 4 (| (& (>> (%oref v 4) 1) 0x7FFFFFFF) (<< (& (%oref v 3) 1) 31)))
-             (%oset! v 3 (| (& (>> (%oref v 3) 1) 0x7FFFFFFF) (<< (& (%oref v 2) 1) 31)))
-             (%oset! v 2 (| (& (>> (%oref v 2) 1) 0x7FFFFFFF) (<< (& (%oref v 1) 1) 31)))
-             (%oset! v 1 (& (>> (%oref v 1) 1) 0x7FFFFFFF))
-             (when (= low 1) (%oset! v 1 (%xor (%oref v 1) 0xE1000000)))
+             (def low (& (obj-ref v 4) 1))
+             (obj-set! v 4 (| (& (>> (obj-ref v 4) 1) 0x7FFFFFFF) (<< (& (obj-ref v 3) 1) 31)))
+             (obj-set! v 3 (| (& (>> (obj-ref v 3) 1) 0x7FFFFFFF) (<< (& (obj-ref v 2) 1) 31)))
+             (obj-set! v 2 (| (& (>> (obj-ref v 2) 1) 0x7FFFFFFF) (<< (& (obj-ref v 1) 1) 31)))
+             (obj-set! v 1 (& (>> (obj-ref v 1) 1) 0x7FFFFFFF))
+             (when (= low 1) (obj-set! v 1 (%xor (obj-ref v 1) 0xE1000000)))
              (self (+ i 1)))))
      0)
     z))
@@ -63,11 +57,11 @@
 ; The words as a fresh 16-byte string.
 (def %block-string
   (fn (_ w)
-    (def out (%make-str 16))
-    (def p (%str->ptr out))
+    (def out (str-make 16))
+    (def p (str->ptr out))
     ((fn (self i)
        (unless (= i 16)
-         (do (%pset1 p i (& (>> (%oref w (+ (>> i 2) 1)) (- 24 (* 8 (& i 3)))) 255) 1)
+         (do (ptr-set! p i (& (>> (obj-ref w (+ (>> i 2) 1)) (- 24 (* 8 (& i 3)))) 255) 1)
              (self (+ i 1)))))
      0)
     out))
@@ -77,11 +71,11 @@
 (def %hash-blocks
   (fn (_ h s len)
     (def hw (Vector make 4 0))
-    ((fn (self k) (unless (= k 4) (do (%oset! hw (+ k 1) (%word h 0 k)) (self (+ k 1))))) 0)
+    ((fn (self k) (unless (= k 4) (do (obj-set! hw (+ k 1) (%word h 0 k)) (self (+ k 1))))) 0)
     (def x (Vector make 4 0))
     ((fn (self at y)
        (if (>= at len) (%block-string y)
-         (do ((fn (self k) (unless (= k 4) (do (%oset! x (+ k 1) (%xor (%oref y (+ k 1)) (%word s at k))) (self (+ k 1))))) 0)
+         (do ((fn (self k) (unless (= k 4) (do (obj-set! x (+ k 1) (%xor (obj-ref y (+ k 1)) (%word s at k))) (self (+ k 1))))) 0)
              (self (+ at 16) (%mul x hw)))))
      0 (Vector make 4 0))))
 
@@ -123,15 +117,15 @@
 
 (def %input
   (fn (_ a a-start a-len c c-start c-len)
-    (def t (%make-str 32))
-    (def p (%str->ptr t))
+    (def t (str-make 32))
+    (def p (str->ptr t))
     ; a byte past the word is zero
     (def put64
       (fn (_ where bits)
         ((fn (self i)
            (unless (= i 8)
              (do (def sh (* 8 (- 7 i)))
-                 (%pset1 p (+ where i) (if (< sh (* 8 %word-size)) (& (>> bits sh) 255) 0) 1)
+                 (ptr-set! p (+ where i) (if (< sh (* 8 %word-size)) (& (>> bits sh) 255) 0) 1)
                  (self (+ i 1)))))
          0)))
     (put64 0 0)

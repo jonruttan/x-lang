@@ -68,10 +68,7 @@
 (import x/tool/compiled)
 (import x/tool/asm-cache asm-compile-cached asm-compile-kept asm-fn-values)
 (import x/type/base)
-(import x/core/doors int+ int- int* int/ int% int< int= int& int| int^ int<< int>>
-  char->int image-transient! obj-ref obj-set! obj-same? obj->ptr ptr->int ptr-ref-word ptr-set-word! io-display-to-str
-  str->sym str-byte-len str-byte-ref str-byte-sub
-  type-of)
+(import x/core/doors char->int image-transient! int% int& int* int+ int- int/ int< int<< int= int>> int^ int| io-display-to-str obj->ptr obj-ref obj-same? obj-set! ptr->int ptr-ref-word ptr-set-word! str->sym str-byte-len str-byte-ref str-byte-sub type-of)
 
 ; --- What a head means --------------------------------------------------------
 
@@ -96,13 +93,12 @@
 
 ; The type-name handle each type test asks for, as type-of answers it for
 ; a value of the type.
-(def %fc-type-of (prim-ref (lit type) (lit of)))
 (def %fc-type-names
-  (list (pair (lit pair?) (%fc-type-of (pair 1 2)))
-        (pair (lit symbol?) (%fc-type-of (lit a)))
-        (pair (lit integer?) (%fc-type-of 0))
-        (pair (lit closure) (%fc-type-of (fn (_) ())))
-        (pair (lit primitive) (%fc-type-of eq?))))
+  (list (pair (lit pair?) (type-of (pair 1 2)))
+        (pair (lit symbol?) (type-of (lit a)))
+        (pair (lit integer?) (type-of 0))
+        (pair (lit closure) (type-of (fn (_) ())))
+        (pair (lit primitive) (type-of eq?))))
 
 ; The primitives a compiled body may call with values: every one the engine's
 ; ISA manifest files under a label other than spine.  A spine primitive is
@@ -112,9 +108,9 @@
 ; primitive (the library's wrappers of the raw bitwise operators) adds
 ; nothing, and a primitive the manifest does not list is not called.
 (include (Str append %engine-root "/tools/contract/isa.x"))
-(def %fc-prim-type (%fc-type-of eq?))
+(def %fc-prim-type (type-of eq?))
 (def %fc-isa-value
-  (fn (_ v acc) (if (eq? (%fc-type-of v) %fc-prim-type) (pair v acc) acc)))
+  (fn (_ v acc) (if (eq? (type-of v) %fc-prim-type) (pair v acc) acc)))
 (def %fc-isa-bare
   (fn (self rows acc)
     (match
