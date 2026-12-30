@@ -439,6 +439,10 @@
 
 (def %lint-def (fn (_ form)
   (def name-part (first (rest form)))
+  (def def-name (%cvt (if (pair? name-part) (first name-part) name-part) %lint-string-type))
+  (Lint %inlined-scan def-name (rest (rest form)))
+  ; a definition inside one marked hot is hot too
+  (def hot-was (Lint %hot-enter! def-name))
   (if (pair? name-part)
     (let ((saved (first %lint-scope)))                 ; (def (name params) body)
         (%scope-add! (%cvt (first name-part) %lint-string-type))
@@ -455,7 +459,8 @@
         (let ((v (first (rest (rest form)))))
           (when (if (pair? v) (if (symbol? (first v)) (str=? (%cvt (first v) %lint-string-type) "fn") #f) #f)
             (%set-first! (Lint %lint-self-name) (%cvt name-part %lint-string-type))))
-        (%lint-form (first (rest (rest form))))))))
+        (%lint-form (first (rest (rest form))))))
+  (%set-first! (Lint %lint-in-hot) hot-was)))
 
 ; (set! NAME (fn ...)) is the second half of a self-referential definition:
 ; a forward (def NAME ()) declares the name so the body can call itself, and
@@ -1343,6 +1348,132 @@
                 ((str=? h "newline") #t)
                 ((str=? h "%stderr") #t)
                 (#t #f))))))
+    ; --- Inlined or and and (docs/code-quality.md 3.1) ---
+    ; (if A #t B) is (or A B) spelled out, and (if A B #f) is (and A B).  In
+    ; a definition that runs once a byte or once a token the inlined form is
+    ; the right one, and its author says so with a hot mark.  Anywhere else
+    ; it is a finding, reported once a definition as NAME/COUNT under the
+    ; label "inlined".  A definition inside another is counted on its own,
+    ; as the ladder walk counts it, and quoted data is not counted.
+    ;
+    ; The mark is a comment, `; lint: hot -- REASON`, on the line above a
+    ; definition, a class or a method, or in a file's header comment.  The
+    ; reader drops comments, so tools/dev/lint.sh writes each mark that
+    ; carries a reason as a form in its place: (%lint-hot) above a form,
+    ; (%lint-hot-file) in the header.  %hot-strip takes the forms out again
+    ; before any walk sees them, and records what they mark.  A mark is kept
+    ; by name, so in one file it covers every definition and method of that
+    ; name.
+    (%lint-hot (list ()) "Names of the definitions, classes and methods marked hot in the file being linted, or #t for the whole file")
+    (%lint-in-hot (list #f) "True while the walk is inside a definition, class or method marked hot")
+    (method %hot-marker (self form)
+      ; 'form for (%lint-hot), 'file for (%lint-hot-file), nil for any other
+      (match
+        ((not (pair? form)) ())
+        ((not (symbol? (first form))) ())
+        ((str=? (%cvt (first form) %lint-string-type) "%lint-hot") 'form)
+        ((str=? (%cvt (first form) %lint-string-type) "%lint-hot-file") 'file)
+        (#t ())))
+    (method %hot-name (self form)
+      ; the name FORM defines: its second element, or that element's first
+      (let ((part (%ladder-at (%lint-unwrap-doc form) 1)))
+        (match
+          ((symbol? part) (%cvt part %lint-string-type))
+          ((not (pair? part)) ())
+          ((symbol? (first part)) (%cvt (first part) %lint-string-type))
+          (#t ()))))
+    (method %hot-add! (self name)
+      (let ((hot (first (Lint %lint-hot))))
+        (match
+          ((null? name) ())
+          ((eq? hot #t) ())
+          (#t (%set-first! (Lint %lint-hot) (pair name hot))))))
+    (method %hot-inside (self form)
+      ; FORM with the markers taken out of a class's or a record's body and
+      ; of a static clause
+      (match
+        ((not (pair? form)) form)
+        ((not (symbol? (first form))) form)
+        ((not (pair? (rest form))) form)
+        (#t
+          (let ((h (%cvt (first form) %lint-string-type)))
+            (match
+              ((str=? h "static") (pair (first form) (Lint %hot-strip (rest form))))
+              ((str=? h "doc")
+                (pair (first form)
+                  (pair (Lint %hot-inside (first (rest form))) (rest (rest form)))))
+              ; a record's fields and methods follow its name, a class's
+              ; follow its parents
+              ((str=? h "def-record")
+                (pair (first form)
+                  (pair (first (rest form)) (Lint %hot-strip (rest (rest form))))))
+              ((not (str=? h "def-class")) form)
+              ((not (pair? (rest (rest form)))) form)
+              (#t
+                (pair (first form)
+                  (pair (first (rest form))
+                    (pair (first (rest (rest form)))
+                      (Lint %hot-strip (rest (rest (rest form)))))))))))))
+    (method %hot-strip (self forms)
+      ; FORMS, a run of sibling forms, without its markers; the form after
+      ; a (%lint-hot) is recorded by name
+      ((fn (self forms marked acc)
+         (match
+           ((not (pair? forms)) (List reverse acc))
+           (#t
+             (let ((kind (Lint %hot-marker (first forms))))
+               (match
+                 ((eq? kind 'file)
+                   (do (%set-first! (Lint %lint-hot) #t)
+                       (self (rest forms) #f acc)))
+                 ((eq? kind 'form) (self (rest forms) #t acc))
+                 (#t
+                   (do (when marked (Lint %hot-add! (Lint %hot-name (first forms))))
+                       (self (rest forms) #f
+                             (pair (Lint %hot-inside (first forms)) acc)))))))))
+       forms #f ()))
+    (method %hot? (self name)
+      (let ((hot (first (Lint %lint-hot))))
+        (match
+          ((first (Lint %lint-in-hot)) #t)
+          ((eq? hot #t) #t)
+          (#t (%member-str? name hot)))))
+    (method %hot-enter! (self name)
+      ; marks the walk as inside a hot form when NAME is one; answers the
+      ; mark as it was, for the caller to put back
+      (let ((was (first (Lint %lint-in-hot))))
+        (when (Lint %hot? name) (%set-first! (Lint %lint-in-hot) #t))
+        was))
+    (method %inlined? (self form)
+      ; FORM is an `if`.  Three operands, and a literal #t as its then or a
+      ; literal #f as its else; (if A #t #f) is neither operative.
+      (let ((tail (rest form)))
+        (match
+          ((not (pair? tail)) #f)
+          ((not (pair? (rest tail))) #f)
+          ((not (pair? (rest (rest tail)))) #f)
+          ((eq? (first (rest tail)) #t) (not (eq? (first (rest (rest tail))) #f)))
+          (#t (eq? (first (rest (rest tail))) #f)))))
+    (method %inlined-count (self body)
+      ((fn (self form)
+         (match
+           ((not (pair? form)) 0)
+           ((%ladder-skip? form) 0)
+           (#t
+             (+ (match
+                  ((not (symbol? (first form))) 0)
+                  ((not (str=? (%cvt (first form) %lint-string-type) "if")) 0)
+                  ((Lint %inlined? form) 1)
+                  (#t 0))
+                (+ (self (first form)) (self (rest form)))))))
+       body))
+    (method %inlined-scan (self name body)
+      (unless (Lint %hot? name)
+        (let ((n (Lint %inlined-count body)))
+          (when (> n 0)
+            (%warn! "inlined"
+              (Str8 append (Str8 append name "/") (%cvt n %lint-string-type)))))))
+
     ; The chain counted only while every test compares ONE variable against
     ; a literal. That is what decides the Dict advice: a table can only
     ; replace arms that are keys.
@@ -1389,6 +1520,9 @@
     (#t (%lint-form (first (rest c))))))
     (method %lint-method (self form)
   (def saved (first %lint-scope))
+  (def method-name (%cvt (first (rest form)) %lint-string-type))
+  (Lint %inlined-scan method-name (rest (rest (rest form))))
+  (def hot-was (Lint %hot-enter! method-name))
   ; The calling convention binds recur (the method's own self-reference),
   ; the field/set-field! instance accessors, and the class's sibling
   ; method names (instance methods call each other bare).
@@ -1410,6 +1544,7 @@
   (%lint-leak-scan (%last (rest (rest (rest form)))))
   (%set-first! %lint-scope saved)
   (%set-first! %lint-sibling-set saved-siblings)
+  (%set-first! (Lint %lint-in-hot) hot-was)
   ; a class is ONE top-level form -- a lib file is one def-class -- so its
   ; methods are where the walk can sweep
   (Lint %lint-sweep!))
@@ -1431,14 +1566,16 @@
             (#t (%for-each (fn (_ p) (%lint-form p)) parents))))
         (rest (rest (rest form))))))
   (let ((saved-sibs (first (Lint %lint-class-siblings)))
-        (saved-set (first (Lint %lint-class-sibling-set))))
+        (saved-set (first (Lint %lint-class-sibling-set)))
+        (hot-was (Lint %hot-enter! name-str)))
     (%set-first! (Lint %lint-class-siblings)
       (Lint %lint-class-methods body ()))
     (%set-first! (Lint %lint-class-sibling-set)
       (if (null? (first (Lint %lint-class-siblings))) () (Lint %name-set-of (first (Lint %lint-class-siblings)))))
     (%for-each (fn (_ c) (Lint %lint-class-clause c)) body)
     (%set-first! (Lint %lint-class-siblings) saved-sibs)
-    (%set-first! (Lint %lint-class-sibling-set) saved-set)))
+    (%set-first! (Lint %lint-class-sibling-set) saved-set)
+    (%set-first! (Lint %lint-in-hot) hot-was)))
     (method %lint-class-prepass (self forms)
   (unless (null? forms)
     (do (let ((f (%lint-unwrap-doc (first forms))))
@@ -1616,6 +1753,9 @@
   (%set-first! (Lint %lint-carried) ())
   (%set-first! (Lint %lint-no-shadow) ())
   (%set-first! (Lint %lint-annot-kept) ())
+  (%set-first! (Lint %lint-hot) ())
+  (%set-first! (Lint %lint-in-hot) #f)
+  (set! forms (Lint %hot-strip forms))               ; the hot marks, out of the forms
   (%set-rest! %lint-scope (Lint %lint-module-of forms))   ; where the file's heads resolve
   (%arity-collect forms)                             ; pre-pass: file-local fn arities
   (Lint %lint-class-prepass forms)                        ; pre-pass: class names (order independence)
@@ -1627,7 +1767,7 @@
   (param forms LIST "List of top-level forms to analyze")
   (param defs LIST "Accumulator for defined symbol NAMES")
   (param uses LIST "Accumulator for used symbol NAMES")
-  (returns LIST "(defs uses issues leaks warnings) -- defs/uses/issues/leaks are NAME STRINGS; warnings are (label . name) pairs for annotation / arity / call-nonfn / display-chain / dup-def / ladder / dispatch / malformed / match-multi / shadow / unused; ladder names carry the arm count as NAME/ARMS, annotation names the parameter as CALLEE/PARAMETER")
+  (returns LIST "(defs uses issues leaks warnings) -- defs/uses/issues/leaks are NAME STRINGS; warnings are (label . name) pairs for annotation / arity / call-nonfn / display-chain / dup-def / inlined / ladder / dispatch / malformed / match-multi / shadow / unused; ladder names carry the arm count as NAME/ARMS, inlined names the count of inlined or and and forms as NAME/COUNT, annotation names the parameter as CALLEE/PARAMETER")
   (example "(import x/tool/lint lint-forms) (lint-forms '((def a 1) (def b (+ a c))) () ())" "((\"b\" \"a\") (\"c\" \"a\" \"+\") () () ())")
   "Walk top-level forms via the write stacks, collecting def/use names, first/rest issues, tail-position def leaks, and pedantic warnings (arity, literal arguments against annotations, non-callable calls, duplicate defs, malformed forms, lexical shadows, and unused locals).  A first form (module NAME) names a loaded module whose environment resolves the file's heads.")
 

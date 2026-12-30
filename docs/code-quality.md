@@ -141,7 +141,9 @@ rules, this one has a real tradeoff: `or` and `and` are interpreted and cost
 per arm, so in an eval loop or a per-character tokenizer the inlined form is
 correct. In option parsing, error formatting or setup code it is noise.
 
-Mark the deliberate cases; unmarked occurrences are findings.
+Mark the deliberate cases; unmarked occurrences are findings. The linter
+reports them under the label `inlined`, once a definition or method, as
+`NAME/COUNT`. `(if a #t #f)` is neither operative and is not counted.
 
 ## The `hot` marker
 
@@ -154,9 +156,11 @@ in a form the linter reads, so there is no list elsewhere to go stale:
   (fn (self s i n) …))
 ```
 
-`; lint: hot` on the line above a `def` exempts that definition from
-criterion 3. It must carry a reason on the same line: the marker is a claim,
-and if you cannot say what runs per what, the code is not hot.
+`; lint: hot` on the line above a `def`, a `method` or a `def-class` exempts
+that definition, that method or that class's methods from criterion 3, and
+the definitions inside it with it. It must carry a reason on the same line:
+the marker is a claim, and if you cannot say what runs per what, the code is
+not hot. A marker with no reason exempts nothing.
 
 Prefer the per-definition form. A file-level marker in the header comment is
 allowed but blunt, and excuses a whole file to protect a few lines.
