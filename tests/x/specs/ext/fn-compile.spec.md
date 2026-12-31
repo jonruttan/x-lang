@@ -941,6 +941,66 @@ theirs.
 ---
     ('compiled 'compiled 'compiled)((4 7) ((5 10) (5 20)) (2 3))
 
+### eval with an environment, %base and bytes->str are called with values
+
+The form and the environment are operands: each is evaluated once, in order,
+and the form's value then in that environment, so a symbol or a call it
+answers is not evaluated in the function.
+
+```x
+(import x/core/doors obj-same?)
+(def %fc-ev-x 7)
+(def %fc-ev (fn (_ form e) (eval form e)))
+(def %fc-ev-deep (fn (self n e) (if (int< n 1) (eval (list (lit list) n (lit %fc-ev-x)) e) (pair n (self (int- n 1) e)))))
+(def %fc-ev-order (fn (_ log) (eval (do (log 1) (lit %fc-ev-x)) (do (log 2) (Env root)))))
+(def %fc-bs (fn (_ ) (%base)))
+(def %fc-by (fn (_ b) (bytes->str (list b (int+ b 1)))))
+(def %fc-seen (pair () ()))
+(def %fc-log (fn (_ n) (%set-first! %fc-seen (pair n (first %fc-seen)))))
+(write (List map (fn (_ f) ((compile-fn! (lit f) f) state)) (list %fc-ev %fc-ev-deep %fc-ev-order %fc-bs %fc-by)))
+(write (list (%fc-ev (lit (int+ %fc-ev-x 1)) (Env root)) (%fc-ev (lit (lit a)) (Env root))
+             (%fc-ev-deep 2 (Env root)) (%fc-ev-order %fc-log) (first %fc-seen)
+             (obj-same? (%fc-bs) (%base)) (%fc-by 65)))
+```
+---
+    ('compiled 'compiled 'compiled 'compiled 'compiled)(8 'a (2 1 0 7) 7 (2 1) #t "AB")
+
+### a lexer whose read handlers are made by compiled methods reads as before
+
+A read handler runs in the tokenizer's own base and makes its token in the
+base that made the lexer, through (%base).  The first lexer is made before the
+compile, the second after it, and the third while the reader and the closures
+outlined from it wait for their first call, as they do after a state image is
+loaded: the reader is called here and compiles, and the handler, called from
+the tokenizer's base, runs interpreted and waits on.
+
+```x
+(import x/reader/lexer)
+(import x/tool/compiled Compiled)
+(def %fc-lexer
+  (fn (_)
+    (Lexer make (list (Lexer skip " ") (Lexer run (lit word) (list (pair 97 122)) (list (pair 97 122)))))))
+(def %fc-lex-old (%fc-lexer))
+(def %fc-lex-before (%fc-lex-old read-str "ab cd"))
+(def %fc-lex-same (fn (_ l) (equal? %fc-lex-before (l read-str "ab cd"))))
+(def %fc-reader (method-of Lexer (lit %reader)))
+(def %fc-reader-e (compile-fn! (lit %reader) %fc-reader))
+(def %fc-lex-new (%fc-lexer))
+(def %fc-lex-after
+  (list (%fc-reader-e state) (Fn label %fc-reader) (%fc-lex-same %fc-lex-old) (%fc-lex-same %fc-lex-new)))
+; the entries made since, newest first, end at the reader's own
+((fn (self l)
+   ((first l) arm!)
+   (if (obj-same? (first l) %fc-reader-e) () (self (rest l))))
+ (Compiled all))
+(def %fc-lex-armed (%fc-lexer))
+(write (list %fc-lex-before %fc-lex-after
+             (%fc-lex-same %fc-lex-armed) (%fc-lex-same %fc-lex-armed)
+             (%fc-reader-e state) ((first (Compiled all)) state)))
+```
+---
+    ((('word "ab") ('word "cd")) ('compiled 'prim #t #t) #t #t 'compiled 'pending)
+
 ### a loop that hands itself on is a closure
 
 ```x
@@ -969,10 +1029,10 @@ theirs.
 ### a body the rewrite cannot carry stays interpreted, with the reason
 
 ```x
-(def %fc-evals (fn (_ x e) (eval x e)))
+(def %fc-evals (fn (_ x) (eval x)))
 (def %fc-e (compile-fn! (lit %fc-evals) %fc-evals))
-(write (list (%fc-e state) (Fn label %fc-evals) (%fc-evals 2 (Env root))
-             (not (null? (Str index-of "the head eval" (%fc-e reason))))))
+(write (list (%fc-e state) (Fn label %fc-evals) (%fc-evals 2)
+             (not (null? (Str index-of "an eval without an environment" (%fc-e reason))))))
 ```
 ---
     ('failed 'fn 2 #t)
