@@ -408,3 +408,38 @@ is read without being read as forms.
 ```
 ---
     ("A title" "" (21) "" "More, then:" (40) "End.")
+
+## the fence, asked for
+
+`(Reader fence)` answers the mark the input is under, so a lang that reads
+the input through a tokenizer of its own can end at it too.
+
+### no fence is nil, and a fence is its mark for the length of the thunk
+
+```x
+(list (Reader fence)
+      (Reader with-fence "~~~" (fn (_) (Reader fence)))
+      (Reader fence))
+```
+---
+    (() "~~~" ())
+
+### the innermost fence is the one answered
+
+```x
+(Reader with-fence "~~~"
+  (fn (_)
+    (let ((inner (Reader with-fence "===" (fn (_) (Reader fence)))))
+      (list inner (Reader fence)))))
+```
+---
+    ("===" "~~~")
+
+### a raise inside the thunk takes the mark off
+
+```x
+(list (guard (e 'raised) (Reader with-fence "~~~" (fn (_) (Err raise 'rs-own "no" ()))))
+      (Reader fence))
+```
+---
+    ('raised ())

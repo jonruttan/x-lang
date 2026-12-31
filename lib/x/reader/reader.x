@@ -30,9 +30,21 @@
     (note "A raise inside the thunk leaves nothing to undo: the guard that catches it restores the input stack and closes the descriptor.")
     (note "Forms are read by the types registered on the base, so a base that reads another syntax reads that syntax from the source.")
     (sample "(Reader with-file \"defs.x\" (fn (_) (Reader each (fn (_ form) (eval! form)))))" "every form of defs.x read and evaluated in turn; the last one's value")
-    (see with-file) (see with-fd) (see with-fence) (see read) (see each) (see eof?))
+    (see with-file) (see with-fd) (see with-fence) (see fence) (see line) (see read) (see each) (see eof?))
 
   (static
+    ; The marks of the fences on, innermost first.
+    (%reader-fences (pair () ()))
+
+    (method fence (self)
+      (doc "The mark of the closing fence the reader's input is under, or nil when there is none. The fence is a token handler on this base's reader; a lang that reads the input through a tokenizer of its own asks here, and ends its input at the mark as well."
+        (returns ANY "The innermost mark, a string, or nil")
+        (example "(Reader fence)" "()")
+        (sample "(Reader with-fence \"~~~\" (fn (_) (Reader fence)))" "\"~~~\"")
+        (see with-fence))
+      (let ((marks (first (Reader %reader-fences))))
+        (if (null? marks) () (first marks))))
+
     (method with-fd (self (param fd INTEGER "A descriptor open for reading")
                           (param thunk CALLABLE "Zero-arg thunk to run with fd as the reader's input"))
       (doc "Push fd onto the reader's input stack, run thunk, and pop it. The descriptor is the caller's: it is left open."
@@ -96,12 +108,15 @@
                 (onto (fn (_ handler top)
                         (if (pair? top) (pair handler top) (list handler top)))))
             (let ((analysers (first analyse-cell)) (readers (first read-cell)))
-              (let ((undo (fn (_)
+              (let ((fences (Reader %reader-fences))
+                    (undo (fn (_)
+                            (%set-first! (Reader %reader-fences) (rest (first (Reader %reader-fences))))
                             (%set-first! analyse-cell analysers)
                             (%set-first! read-cell readers)
                             (unless (null? (first latched))
                               (flip! (first latched))
                               (%set-first! latched ())))))
+                (%set-first! fences (pair mark (first fences)))
                 (%set-first! analyse-cell
                   (pair (onto (state 0) (first analysers)) (rest analysers)))
                 (%set-first! read-cell
