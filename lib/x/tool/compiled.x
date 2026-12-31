@@ -52,6 +52,10 @@
 ; The doors to the image writer's transients and the loader's recache hooks
 ; (boot/reflect.x).
 
+; The base a call runs in.  Taken as this file loads: a program may bind the
+; name %base to a base of its own.
+(def %compiled-base %base)
+
 ; A function object, closure or primitive, is a type word and two data
 ; words: the routine a call runs, and the state it runs on (a closure's
 ; parameters, body and environment; nil for a primitive).  The collector
@@ -128,17 +132,24 @@
     (self %install! (self interpreted) (lit interpreted) ""))
 
   (method arm! (self)
-    (doc "Install a version that compiles the function at its first call, as compile! does, and makes that call with the version compile! left installed. The entry is pending until then. A call made while that compile runs, as when the compiler calls the function itself, runs the interpreted version."
+    (doc "Install a version that compiles the function at its first call, as compile! does, and makes that call with the version compile! left installed. The entry is pending until then. A call made while that compile runs, as when the compiler calls the function itself, runs the interpreted version. So does a call from another base, such as a token handler's from a tokenizer base, and the entry stays pending: only a call from the base arm! was sent in compiles."
       (returns SYMBOL "pending")
       (example "(do (def cell (pair first ())) (def c (new Compiled name 'f interpreted first compile (fn (_) rest) install (Compiled into-cell cell))) (def armed (c arm!)) (list armed ((first cell) '(1 2)) (c state)))" "('pending (2) 'compiled)")
       (example "(do (def cell (pair first ())) (def c (new Compiled name 'f interpreted first compile (fn (_) ((first cell) '(7 8)) rest) install (Compiled into-cell cell))) (c arm!) (list ((first cell) '(1 2)) (c state)))" "((2) 'compiled)"))
     ; STEP is armed, compiling or done, and is read with no send: a call
     ; during the compile may come from the dispatch of a send the compile
     ; makes, so a send there would reach this version again.
-    ((fn (_ interpreted step)
+    ; The compiler does not run in another base: a tokenizer base has none of
+    ; the types it uses, and a collect it makes frees what only that base
+    ; holds, such as the tokens of the read that made the call.
+    ((fn (_ interpreted step home)
        (self %install!
              (fn (_ . args)
-               (if (eq? (first step) (lit compiling))
+               (if (match
+                     ((eq? (first step) (lit compiling)) #t)
+                     ((eq? (first step) (lit done)) #f)
+                     ((obj-same? (%compiled-base) home) #f)
+                     (#t #t))
                  (apply interpreted args)
                  ((fn (_)
                     (if (eq? (first step) (lit armed))
@@ -149,7 +160,7 @@
                       ())
                     (apply (if (null? (self compiled)) interpreted (self compiled)) args)))))
              (lit pending) ""))
-     (self interpreted) (pair (lit armed) ())))
+     (self interpreted) (pair (lit armed) ()) (%compiled-base)))
 
   (static
     ; A failed compile is quiet by default: on a host with no assembler

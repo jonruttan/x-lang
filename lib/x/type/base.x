@@ -86,7 +86,7 @@
     ; handed values, not expressions (x/tool/fn-compile); a fresh base has the
     ; engine's own, which does not say so.
     (method lend-apply! (self (param target ANY "The base to give it to (instance or raw)"))
-      (doc "Put the caller's apply routine, as it is now, in target. (Base make) does this; the routine changes when the caller compiles its first function (x/tool/fn-compile), and a base made before then has the old one."
+      (doc "Put the caller's apply routine, as it is now, in target. (Base make) and (Base make-tok) do this; the routine changes when the caller compiles its first function (x/tool/fn-compile), and a base made before then has the old one."
         (returns ANY "target")
         (example "(let ((b (Base make))) (Base lend-apply! b) (= (Base slot b 'callable-apply) (Base slot (%base) 'callable-apply)))" "#t"))
       (def i (int+ (Base %slot-position (lit callable-apply)) 1))
@@ -94,9 +94,13 @@
       target)
     (method make-tok (self)
       (doc "Create a minimal tokenizer base, wrapped as a Base instance: no types, no prims -- only the boolean singletons are inherited. For custom tokenizer type registration on an isolated base."
+        (note "A token handler that is a compiled function runs there as it does here: the base is given the caller's tail-call cell and apply routine, as (Base make) gives them.")
         (returns OBJECT "A Base instance")
         (example "(Base base? (Base make-tok))" "#t"))
-      (let ((raw ((prim-ref (lit base) (lit make-tok))))) (new Base raw raw)))
+      (let ((raw ((prim-ref (lit base) (lit make-tok)))))
+        (Base %share-tail-calls! raw)
+        (Base lend-apply! raw)
+        (new Base raw raw)))
     (method wrap (self (param r ANY "A raw base object (from the C prims or plumbing)"))
       (doc "Clothe a raw base object as a Base instance." (returns OBJECT "The instance")
         (example "((Base wrap ((Base make) raw)) eval '(+ 1 2))" "3"))
