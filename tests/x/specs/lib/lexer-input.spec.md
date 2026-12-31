@@ -162,3 +162,153 @@ just past it.
 ```
 ---
     ("Title" (('word "ab") ('op "=") ('num "3" 1)) "Between." (3) (('word "cd")) "End.")
+
+## a token at a time
+
+`(l with-input thunk)` lends the input for the length of a thunk, and inside
+it `(l read-token)` answers the next token. Between two tokens the bytes read
+ahead are the session reader's, so another reader may take the next read.
+
+### the reader's own reads come between two tokens
+
+```x
+(let ((fd (li-pipe "ab cd\nrest of line\nxy\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (li-l with-input
+                 (fn (_)
+                   (let ((a (li-l read-token)) (b (li-l read-token)))
+                     (let ((c (Reader line)) (d (Reader line)))
+                       (let ((e (li-l read-token)))
+                         (list a b c d e (Reader eof? (li-l read-token))))))))))))
+    (File close fd)
+    r))
+```
+---
+    (('word "ab") ('word "cd") "" "rest of line" ('word "xy") #t)
+
+### another lexer reads a token of the same input
+
+```x
+(let ((fd (li-pipe "ab ;; cd\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (li-l with-input
+                 (fn (_)
+                   (let ((a (li-l read-token)))
+                     (let ((b (li-m with-input (fn (_) (li-m read-token)))))
+                       (list a b (li-l read-token))))))))))
+    (File close fd)
+    r))
+```
+---
+    (('word "ab") ('op ";;") ('word "cd"))
+
+### text put back on the reader is the next token
+
+```x
+(let ((fd (li-pipe "ab cd\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (li-l with-input
+                 (fn (_)
+                   (let ((a (li-l read-token)))
+                     (Reader unread! "xy")
+                     (let ((b (li-l read-token)))
+                       (list a b (li-l read-token))))))))))
+    (File close fd)
+    r))
+```
+---
+    (('word "ab") ('word "xy") ('word "cd"))
+
+### a token asked for with no input lent is refused
+
+```x
+(guard (e (Err label e)) (li-l read-token))
+```
+---
+    'lexer
+
+### text put back after the reads ran to the fence meets the fence again
+
+```x
+(let ((fd (li-pipe "ab cd\n~~~\nafter\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((toks (Reader with-fence "~~~"
+                             (fn (_)
+                               (li-l with-input
+                                 (fn (_)
+                                   (let ((a (li-l read-token)) (b (li-l read-token)))
+                                     (let ((c (Reader eof? (li-l read-token))))
+                                       (li-l unread! "cd\n")
+                                       (let ((d (li-l read-token)))
+                                         (list a b c d (Reader eof? (li-l read-token))))))))))))
+                 (list toks (Reader line) (Reader line)))))))
+    (File close fd)
+    r))
+```
+---
+    ((('word "ab") ('word "cd") #t ('word "cd") #t) "" "after")
+
+## the end of a descriptor
+
+A token is taken when a byte that is no part of it is seen, and a descriptor
+ends with no such byte: the end stands for one.
+
+### a token that touches the end is taken
+
+```x
+(list (li-read "ab cd") (li-read "x = 12") (li-read "ab ;"))
+```
+---
+    ((('word "ab") ('word "cd")) (('word "x") ('op "=") ('num "12" 1)) (('word "ab") ('op ";")))
+
+### the longest rule reads the last token, not a shorter one that needs no byte after
+
+```x
+(do (def li-e (Lexer make (list
+      (Lexer run 'nl (list 10) (list 10))
+      (Lexer run 'word (list (pair 97 122)) (list (pair 97 122)))
+      (Lexer any 'bad))))
+    (let ((fd (li-pipe "ab\n")))
+      (let ((r (Reader with-fd fd (fn (_) (li-e read-input)))))
+        (File close fd)
+        r)))
+```
+---
+    (('word "ab") ('nl "\n"))
+
+### text put back past the end is read to the end again
+
+```x
+(let ((fd (li-pipe "ab cd")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (li-l with-input
+                 (fn (_)
+                   (let ((a (li-l read-token)) (b (li-l read-token)))
+                     (let ((c (Reader eof? (li-l read-token))))
+                       (li-l unread! "xy")
+                       (let ((d (li-l read-token)))
+                         (list a b c d (Reader eof? (li-l read-token))))))))))))
+    (File close fd)
+    r))
+```
+---
+    (('word "ab") ('word "cd") #t ('word "xy") #t)
+
+### an input read to its end leaves nothing for the reader
+
+```x
+(let ((fd (li-pipe "ab cd")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((toks (li-l read-input)))
+                 (list toks (Reader eof? (Reader line)) (Reader eof? (Reader read))))))))
+    (File close fd)
+    r))
+```
+---
+    ((('word "ab") ('word "cd")) #t #t)

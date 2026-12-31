@@ -30,7 +30,7 @@
     (note "A raise inside the thunk leaves nothing to undo: the guard that catches it restores the input stack and closes the descriptor.")
     (note "Forms are read by the types registered on the base, so a base that reads another syntax reads that syntax from the source.")
     (sample "(Reader with-file \"defs.x\" (fn (_) (Reader each (fn (_ form) (eval! form)))))" "every form of defs.x read and evaluated in turn; the last one's value")
-    (see with-file) (see with-fd) (see with-fence) (see fence) (see line) (see read) (see each) (see eof?))
+    (see with-file) (see with-fd) (see with-fence) (see fence) (see line) (see unread!) (see read) (see each) (see eof?))
 
   (static
     ; The marks of the fences on, innermost first.
@@ -124,6 +124,39 @@
                 (let ((value (guard (e (undo) (error e)) (thunk))))
                   (undo)
                   value)))))))
+
+    (method unread! (self (param text STRING "Bytes to put back, the next the reader will read"))
+      (doc "Put text back on the reader's input, ahead of what it has not yet read: the next read begins at text's first byte and runs on into the input as if the bytes had never been taken. A reader that looked ahead as one kind of token and finds it should have read another puts the text back and reads again."
+        (returns ANY "Nil")
+        (note "The bytes go into the reader's buffer, which holds one token and what was read past it: put back what was taken, not a source.")
+        (sample "(Reader with-fd fd (fn (_) (let ((l (Reader line))) (Reader unread! \"(+ 1 2)\\n\") (Reader read))))" "(+ 1 2), with the reader left where the first line ended")
+        (see line) (see read))
+      (let ((buffer (first (Base cell (%base) (lit buffer))))
+            (append (prim-ref (lit buf) (lit append)))
+            (last-char (prim-ref (lit buf) (lit last-char)))
+            (obj-ref (prim-ref (lit obj) (lit ref)))
+            (obj->ptr (prim-ref (lit obj) (lit ->ptr)))
+            (ptr->int (prim-ref (lit ptr) (lit ->int)))
+            ; cursors are addresses: the word's own arithmetic, in any dialect
+            (int+ (prim-ref (lit int) (lit +)))
+            (int< (prim-ref (lit int) (lit <)))
+            (n (%str-length text)))
+        (let ((cur (rest buffer)))
+          ; A buffer is its start, then a cell of its read and write cursors.
+          ; The unread bytes are stepped over and read back as the last one
+          ; read, the buffer emptied, and text written ahead of them.
+          (let ((end (ptr->int (obj->ptr (obj-ref cur 1)))))
+            (let ((held ((fn (self p acc)
+                           (if (int< p end)
+                             (do (%set-cell-int! cur (int+ p 1))
+                                 (self (int+ p 1) (pair (last-char buffer) acc)))
+                             acc))
+                         (%cell-int cur) ())))
+              ((prim-ref (lit buf) (lit reset)) buffer)
+              ((fn (self i) (if (< i n) (do (append buffer (%str-ref text i)) (self (+ i 1))) ())) 0)
+              ((fn (self l) (if (null? l) () (do (append buffer (first l)) (self (rest l)))))
+               (%reverse held))
+              ())))))
 
     (method line (self)
       (doc "The next line of the reader's input as a string, without its newline, or the end marker when the input is at its end. The line is read as one token, whatever it holds: prose is not read as forms, and a blank line is an empty string."
