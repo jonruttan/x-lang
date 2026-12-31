@@ -396,16 +396,26 @@
 ; The list is the record: the boot files and the amalgam put names on its
 ; head themselves, and the pin tool and the Module class read it.  A walk of
 ; it for every import is a step for every module loaded, so the names are
-; also kept in an index: an environment with no parent that binds each
-; loaded name to its line, which the engine searches as it does any other.
-; The index is brought up to the list when the list's head is no longer the
-; one it covers, oldest entry first, so a later entry for a name replaces an
-; earlier one as the walk's first match did.  A list whose old head is gone
-; is indexed afresh.
-(def %module-index-cell (pair (pair () ()) ()))   ; (environment . the head it covers)
+; also kept in an index, as the registry's, the module environments' and the
+; export owners' are below.
+;
+; An index of one of these lists is an environment with no parent that binds
+; each entry's key to a value, which the engine searches as it does any
+; other.  It is brought up to its list when the list's head is no longer the
+; one it covers, oldest entry first, so a later entry for a key replaces an
+; earlier one as a walk's first match did.  A list whose old head is gone is
+; indexed afresh.  So the list stays the record, and whoever puts an entry
+; on its head has no index to tell.
+;
+; An index is ((ENV . HEAD) . BIND): the environment, the head it covers,
+; and the function that binds one entry, called with the entry and a
+; function of a key and a value.
+(def %module-index-make
+  (fn (_ bind) (pair (pair (pair () ()) ()) bind)))
 (def %module-index!
-  (fn (_ head)
-    (def %old (rest %module-index-cell))
+  (fn (_ index head)
+    (def %state (first index))
+    (def %old (rest %state))
     (def %kept?
       (fn (self l)
         (match
@@ -414,34 +424,41 @@
           (#t (self (rest l))))))
     (match
       ((%kept? head) ())
-      (#t (do (%set-first! %module-index-cell (pair () ())) (set! %old ()))))
-    (def %env (first %module-index-cell))
+      (#t (do (%set-first! %state (pair () ())) (set! %old ()))))
+    (def %env (first %state))
     ; def and lit are placed in the form as the operatives they are: the
     ; environment has no parent to find their names in
     (def %bind!
-      (fn (_ name line) (eval (list def name (list lit line)) %env)))
+      (fn (_ key value) (eval (list def key (list lit value)) %env)))
     (def %go
       (fn (self l)
         (match
           ((%module-same? l %old) ())
-          (#t
-            (do
-              (self (rest l))
-              (match
-                ((pair? (first l)) (%bind! (first (first l)) (rest (first l))))
-                (#t (%bind! (first l) (lit bare)))))))))
+          (#t (do (self (rest l)) ((rest index) (first l) %bind!))))))
     (%go head)
-    (%set-rest! %module-index-cell head)))
+    (%set-rest! %state head)))
+(def %module-index-ref
+  ; What INDEX binds KEY to, or nil; CELL holds the list it indexes.
+  (fn (_ index cell key)
+    (match
+      ((%module-same? (first cell) (rest (first index))) ())
+      (#t (%module-index! index (first cell))))
+    (match
+      ((symbol? key) (guard (_ ()) (eval key (first (first index)))))
+      (#t ()))))
+; An alist's index binds each key to its entry, as an assoc answers it.
+(def %module-index-entry
+  (fn (_ entry bind!) (bind! (first entry) entry)))
+
+(def %module-loaded-index
+  (%module-index-make
+    (fn (_ entry bind!)
+      (match
+        ((pair? entry) (bind! (first entry) (rest entry)))
+        (#t (bind! entry (lit bare)))))))
 (def %module-loaded-line
   ; () = not loaded; the symbol `bare` = loaded without a line; N = line N
-  (fn (_ name)
-    (def %head (first %module-loaded-cell))
-    (match
-      ((%module-same? %head (rest %module-index-cell)) ())
-      (#t (%module-index! %head)))
-    (match
-      ((symbol? name) (guard (_ ()) (eval name (first %module-index-cell))))
-      (#t ()))))
+  (fn (_ name) (%module-index-ref %module-loaded-index %module-loaded-cell name)))
 (def %module-loaded?
   (fn (_ name)
     (match
@@ -521,19 +538,25 @@
       ((eq? l ()) ())
       ((eq? (first (first l)) k) (first l))
       (#t (self k (rest l))))))
+; The module environments' and the export owners' indexes, and a module's
+; (NAME . ENV) entry, or nil for one with no environment of its own.
+(def %module-env-index (%module-index-make %module-index-entry))
+(def %module-owner-index (%module-index-make %module-index-entry))
+(def %module-env-entry
+  (fn (_ name) (%module-index-ref %module-env-index %module-env-cell name)))
 (def %module-env-of
   ; The environment a module's names live in: its own when scoped, the
   ; top level when it was loaded by include.  The program environment
   ; reads both tops: an unscoped file `import` loads binds in the
   ; platform's, one the program includes in its own.
   (fn (_ name)
-    (def %e (%module-assoc name (first %module-env-cell)))
+    (def %e (%module-env-entry name))
     (match
       ((eq? %e ()) (%module-program-env))
       (#t (rest %e)))))
 (def %module-owner-of
   (fn (_ sym)
-    (def %o (%module-assoc sym (first %module-owner-cell)))
+    (def %o (%module-index-ref %module-owner-index %module-owner-cell sym))
     (match
       ((eq? %o ()) ())
       (#t (rest %o)))))
@@ -898,7 +921,7 @@
 (def module
   (op (name) e
     (def %expected (first %module-expected-cell))
-    (def %entry (%module-assoc name (first %module-env-cell)))
+    (def %entry (%module-env-entry name))
     (match
       ((eq? %expected ())
         (match
@@ -959,36 +982,27 @@
     (%module-load-into (%module-program-env))))
 
 ; Look up a module entry in the registry by name
+(def %module-registry-index (%module-index-make %module-index-entry))
 (def %module-find
-  (fn (self name)
-    (def %go
-      (fn (self lst)
-        (match
-          ((eq? lst ()) ())
-          ((eq? (first (first lst)) name) (first lst))
-          (#t (self (rest lst))))))
-    (%go (first %module-registry-cell))))
+  (fn (_ name) (%module-index-ref %module-registry-index %module-registry-cell name)))
 
 ; Check that every symbol in syms appears in the module's export list
 (def %module-check-imports
   (fn (_ name syms exports)
+    (def %found?
+      (fn (self sym lst)
+        (match
+          ((eq? lst ()) #f)
+          ((eq? (first lst) sym) #t)
+          (#t (self sym (rest lst))))))
     (def %check
       (fn (self remaining)
         (match
           ((eq? remaining ()) ())
-          (#t
-            (let ((%sym (first remaining)))
-              (let ((%found
-                     (fn (self lst)
-                       (match
-                         ((eq? lst ()) #f)
-                         ((eq? (first lst) %sym) #t)
-                         (#t (self (rest lst)))))))
-                (match
-                  ((%found exports) (self (rest remaining)))
-                  (#t (error (%str-append "import: symbol not exported by "
-                        (%str-append (symbol->str name)
-                          (%str-append ": " (symbol->str %sym)))))))))))))
+          ((%found? (first remaining) exports) (self (rest remaining)))
+          (#t (error (%str-append "import: symbol not exported by "
+                (%str-append (symbol->str name)
+                  (%str-append ": " (symbol->str (first remaining))))))))))
     (%check syms)))
 
 ; A selective import copies an export into the importer's environment `e`,
@@ -1009,11 +1023,12 @@
 ; any two closures) is a repeat and does nothing; bound to anything else,
 ; refused.
 (def %module-import-one!
-  (fn (_ name spec e)
+  ; MENV is the module's environment and ROOT? whether `e` is the root:
+  ; the same for every name of one import, so the caller reads them once.
+  (fn (_ name spec e %menv %root?)
     (def %sym (match ((pair? spec) (first spec)) (#t spec)))
     (def %alias (match ((pair? spec) (first (rest spec))) (#t spec)))
-    (def %value (eval %sym (%module-env-of name)))
-    (def %root? (%module-same? e (%module-root-env)))
+    (def %value (eval %sym %menv))
     (def %tree? (pair? e))
     (def %own (match (%root? ()) (%tree? ()) (#t (%module-assoc %alias (first e)))))
     (def %have
@@ -1045,15 +1060,17 @@
            ((pair? (first l)) (pair (first (first l)) (self (rest l))))
            (#t (pair (first l) (self (rest l))))))
        syms))
-    (let ((%entry (%module-find name)))
-      (match
-        ((eq? %entry ()) ())
-        (#t (%module-check-imports name %names (rest %entry)))))
+    (def %entry (%module-find name))
+    (match
+      ((eq? %entry ()) ())
+      (#t (%module-check-imports name %names (rest %entry))))
+    (def %menv (%module-env-of name))
+    (def %root? (%module-same? e (%module-root-env)))
     (def %go
       (fn (self l)
         (match
           ((eq? l ()) ())
-          (#t (do (%module-import-one! name (first l) e) (self (rest l)))))))
+          (#t (do (%module-import-one! name (first l) e %menv %root?) (self (rest l)))))))
     (%go syms)))
 
 (def import
