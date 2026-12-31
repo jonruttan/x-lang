@@ -148,6 +148,13 @@
       (let ((f (Lang %lang-evaluator name)))
         (Reader with-fd fd (fn (_) (f)))))
 
+    (method run-input (self (param name ANY "A registered name, a string or a symbol"))
+      (doc "Run the source the reader is on in a registered lang: the lang's %repl-eval-input reads from where the reader is to the end of its input. Nothing is pushed, so the caller says where the source ends: a descriptor's end, or a closing fence put on with Reader with-fence."
+        (returns ANY "The last value, as it is, or nil when the source has none")
+        (sample "(Reader with-fence \"```\" (fn (_) (Lang run-input \"x\")))" "the value of the last form before the closing fence")
+        (see run) (see run-file))
+      ((Lang %lang-evaluator name)))
+
     (method run-file (self (param name ANY "A registered name, a string or a symbol")
                            (param path STRING "A file holding a source in that lang"))
       (doc "Run a file in a registered lang, as run does a descriptor: the file is opened, pushed on the reader's input stack, read to its end by the lang's %repl-eval-input, popped and closed. A form read from it knows its path and line. Raises as run does, and when path cannot be opened."

@@ -263,6 +263,28 @@ out
 ---
     (('t5 'abc) ('t5 'd) "x")
 
+### run-input runs the source the reader is on, to where it ends
+
+```x
+(let ((fd (rl-pipe "(def rl-k 4)\n(* rl-k 2)\n~~~\n(+ rl-k 1)\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((cell (Reader with-fence "~~~" (fn (_) (Lang run-input "x")))))
+                 (list cell (Lang run-input 'x)))))))
+    (File close fd)
+    r))
+```
+---
+    (8 5)
+
+### run-input refuses a name nobody registered
+
+```x
+(guard (e (Err label e)) (Lang run-input "no-such-lang"))
+```
+---
+    'lang
+
 ### a lang that registered none is refused, before the source is pushed
 
 ```x

@@ -30,9 +30,21 @@
     (note "A raise inside the thunk leaves nothing to undo: the guard that catches it restores the input stack and closes the descriptor.")
     (note "Forms are read by the types registered on the base, so a base that reads another syntax reads that syntax from the source.")
     (sample "(Reader with-file \"defs.x\" (fn (_) (Reader each (fn (_ form) (eval! form)))))" "every form of defs.x read and evaluated in turn; the last one's value")
-    (see with-file) (see with-fd) (see with-fence) (see read) (see each) (see eof?))
+    (see with-file) (see with-fd) (see with-fence) (see fence) (see line) (see read) (see each) (see eof?))
 
   (static
+    ; The marks of the fences on, innermost first.
+    (%reader-fences (pair () ()))
+
+    (method fence (self)
+      (doc "The mark of the closing fence the reader's input is under, or nil when there is none. The fence is a token handler on this base's reader; a lang that reads the input through a tokenizer of its own asks here, and ends its input at the mark as well."
+        (returns ANY "The innermost mark, a string, or nil")
+        (example "(null? (Reader fence))" "#t")
+        (sample "(Reader with-fence \"~~~\" (fn (_) (Reader fence)))" "\"~~~\"")
+        (see with-fence))
+      (let ((marks (first (Reader %reader-fences))))
+        (if (null? marks) () (first marks))))
+
     (method with-fd (self (param fd INTEGER "A descriptor open for reading")
                           (param thunk CALLABLE "Zero-arg thunk to run with fd as the reader's input"))
       (doc "Push fd onto the reader's input stack, run thunk, and pop it. The descriptor is the caller's: it is left open."
@@ -96,12 +108,15 @@
                 (onto (fn (_ handler top)
                         (if (pair? top) (pair handler top) (list handler top)))))
             (let ((analysers (first analyse-cell)) (readers (first read-cell)))
-              (let ((undo (fn (_)
+              (let ((fences (Reader %reader-fences))
+                    (undo (fn (_)
+                            (%set-first! (Reader %reader-fences) (rest (first (Reader %reader-fences))))
                             (%set-first! analyse-cell analysers)
                             (%set-first! read-cell readers)
                             (unless (null? (first latched))
                               (flip! (first latched))
                               (%set-first! latched ())))))
+                (%set-first! fences (pair mark (first fences)))
                 (%set-first! analyse-cell
                   (pair (onto (state 0) (first analysers)) (rest analysers)))
                 (%set-first! read-cell
@@ -109,6 +124,50 @@
                 (let ((value (guard (e (undo) (error e)) (thunk))))
                   (undo)
                   value)))))))
+
+    (method line (self)
+      (doc "The next line of the reader's input as a string, without its newline, or the end marker when the input is at its end. The line is read as one token, whatever it holds: prose is not read as forms, and a blank line is an empty string."
+        (returns ANY "A string, or the end marker")
+        (note "The line is taken from where the reader is, so a line read after a form begins just past that form.")
+        (note "A line ends at its newline. Text the input ends in with no newline is not a line: the answer there is the end marker.")
+        (sample "(Reader with-fd fd (fn (_) (Reader line)))" "\"it's prose (so far\", when that is the first line on fd"))
+      (let ((token (prim-ref (lit buf) (lit tok)))
+            (cell-of (prim-ref (lit type) (lit analyse-cell)))
+            (ts ((prim-ref (lit type) (lit by-atom)) ((prim-ref (lit type) (lit of)) "x"))))
+        (let ((read-cell ((prim-ref (lit type) (lit read-cell)) ts))
+              ; A reader callback: primitive `if` only.
+              (state (fn (me buffer score chr)
+                       (if (= chr #\newline) (%score-set score 1 buffer) me)))
+              (read (fn (_ buffer . rest)
+                      (let ((t (token buffer)))
+                        (let ((n (%str-length t)))
+                          (if (= n 0) t
+                            (if (= (%str-ref t (- n 1)) #\newline) (%substring t 0 (- n 1)) t))))))
+              ; Every type's analysers come off for the read, this one's
+              ; put in their place: the longest token wins, and the run of
+              ; whitespace a blank line begins is longer than the line.
+              (quiet (fn (self l acc)
+                       (if (null? l) acc
+                         (let ((cell (cell-of (rest (first l)))))
+                           (let ((was (first cell)))
+                             (if (null? was) (self (rest l) acc)
+                               (%seq (%set-first! cell (pair () (rest was)))
+                                 (self (rest l) (pair (pair cell was) acc))))))))))
+          (let ((readers (first read-cell))
+                (saved (quiet (first (Base cell (%base) (lit type-alist))) ()))
+                (analyse-cell (cell-of ts)))
+            (let ((undo (fn (_)
+                          ((fn (self l)
+                             (if (null? l) ()
+                               (%seq (%set-first! (first (first l)) (rest (first l)))
+                                 (self (rest l)))))
+                           saved)
+                          (%set-first! read-cell readers))))
+              (%set-first! analyse-cell (pair (list state) (rest (first analyse-cell))))
+              (%set-first! read-cell (pair (list read) (rest readers)))
+              (let ((value (guard (e (undo) (error e)) ((prim-ref (lit io) (lit read))))))
+                (undo)
+                value))))))
 
     (method read (self)
       (doc "The next form from the reader's input, or the end marker when the input is at its end. A () in the input is a form; test the answer with eof?."

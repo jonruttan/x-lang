@@ -315,3 +315,131 @@ Three backticks are three quasiquotes to x-lang, and read as that again.
 ```
 ---
     'reader
+
+## a line
+
+`(Reader line)` answers the next line of the reader's input as a string: a
+line is one token, whatever it holds, so the prose around a block of code
+is read without being read as forms.
+
+### a line is read as it is, not as forms
+
+```x
+(let ((fd (rs-pipe "it's prose (so far\nnext\n")))
+  (let ((r (Reader with-fd fd (fn (_) (Reader line)))))
+    (File close fd)
+    r))
+```
+---
+    "it's prose (so far"
+
+### a blank line is an empty string, and an indent is kept
+
+```x
+(let ((fd (rs-pipe "a\n\n  b\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((a (Reader line)) (b (Reader line)) (c (Reader line)))
+                 (list a b c))))))
+    (File close fd)
+    r))
+```
+---
+    ("a" "" "  b")
+
+### a line read after a form begins just past the form
+
+```x
+(let ((fd (rs-pipe "(+ 1 2) tail\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((form (Reader read)))
+                 (list form (Reader line)))))))
+    (File close fd)
+    r))
+```
+---
+    (('+ 1 2) " tail")
+
+### forms are read again once the line is
+
+```x
+(let ((fd (rs-pipe "prose (here\n(+ 1 2)\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((l (Reader line)))
+                 (list l (eval! (Reader read))))))))
+    (File close fd)
+    r))
+```
+---
+    ("prose (here" 3)
+
+### the input's end is the end marker, and text with no newline is not a line
+
+```x
+(let ((fd (rs-pipe "a\nlast")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((a (Reader line)))
+                 (list a (Reader eof? (Reader line))))))))
+    (File close fd)
+    r))
+```
+---
+    ("a" #t)
+
+### lines and fenced blocks of one source are read in turn
+
+```x
+(do (def rs-doc
+      (fn (self acc)
+        (let ((l (Reader line)))
+          (if (Reader eof? l) (%reverse acc)
+            (if (str=? l "~~~x")
+              (let ((v (Reader with-fence "~~~" rs-eval)))
+                (Reader line)
+                (self (pair (list v) acc)))
+              (self (pair l acc)))))))
+    (let ((fd (rs-pipe "A title\n\n~~~x\n(def rs-n 20)\n(+ rs-n 1)\n~~~\n\nMore, then:\n~~~x\n(* rs-n 2)\n~~~\nEnd.\n")))
+      (let ((r (Reader with-fd fd (fn (_) (rs-doc ())))))
+        (File close fd)
+        r)))
+```
+---
+    ("A title" "" (21) "" "More, then:" (40) "End.")
+
+## the fence, asked for
+
+`(Reader fence)` answers the mark the input is under, so a lang that reads
+the input through a tokenizer of its own can end at it too.
+
+### no fence is nil, and a fence is its mark for the length of the thunk
+
+```x
+(list (Reader fence)
+      (Reader with-fence "~~~" (fn (_) (Reader fence)))
+      (Reader fence))
+```
+---
+    (() "~~~" ())
+
+### the innermost fence is the one answered
+
+```x
+(Reader with-fence "~~~"
+  (fn (_)
+    (let ((inner (Reader with-fence "===" (fn (_) (Reader fence)))))
+      (list inner (Reader fence)))))
+```
+---
+    ("===" "~~~")
+
+### a raise inside the thunk takes the mark off
+
+```x
+(list (guard (e 'raised) (Reader with-fence "~~~" (fn (_) (Err raise 'rs-own "no" ()))))
+      (Reader fence))
+```
+---
+    ('raised ())
