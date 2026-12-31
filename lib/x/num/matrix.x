@@ -52,8 +52,15 @@
   ptr-ref-word ptr-set-word! str->ptr str-make type?)
 
 (def-class Matrix (extends Tensor)
-  (doc "A Tensor of rank 2, rows then columns, with the linear algebra: the matrix product, solve, inverse, determinant, trace, diagonal and norm, and the covariance and correlation of its columns. It is every other thing a Tensor is, and an operation on it answers a Matrix while the result keeps two axes."
-    (note "Make one as a Tensor is made, (Matrix from '((1 2) (3 4))); a making method refuses an extent that is not two axes. The results of the linear algebra are f64.")
+  (doc "A Tensor of rank 2, rows then columns, with the linear algebra: the
+        matrix product, solve, inverse, determinant, trace, diagonal and norm,
+        and the covariance and correlation of its columns.
+
+        It is every other thing a Tensor is, and an operation on it answers a
+        Matrix while the result keeps two axes."
+    (note "Make one as a Tensor is made, `(Matrix from '((1 2) (3 4)))`; a making
+           method refuses an extent that is not two axes. The results of the
+           linear algebra are f64.")
     (example "(((Matrix from '((1 2) (3 4))) product (Matrix from '((0 1) (1 0)))) ->list)" "((2.0 1.0) (4.0 3.0))")
     (example "((Matrix from '((4 1) (2 3))) determinant)" "10.0")
     (see product) (see solve) (see inverse) (see identity))
@@ -70,7 +77,12 @@
           (self %make st))))
 
     (method jit! (self)
-      (doc "Build the compiled version of every Matrix kernel now (JIT; ARM64 and x86-64), adopting each one that writes what its pure version does on the check problem. Answers the names of the Matrix kernels running compiled; the results are the same either way."
+      (doc "Build the compiled version of every Matrix kernel now (JIT; ARM64 and
+            x86-64), adopting each one that writes what its pure version does on
+            the check problem.
+
+            Answers the names of the Matrix kernels running compiled; the results
+            are the same either way."
         (returns LIST "Kernel names, () where none can be built")
         (sample "(Matrix jit!)" "every Matrix kernel's name where a JIT backend is, () elsewhere"))
       (List map (fn (_ k) (Tensor %jit (first k))) (self %kernels))
@@ -1129,9 +1141,14 @@
               (list (List ref 4 a) (List ref 4 b) (List ref 4 o) s)))))))
 
   ; --- the linear algebra -------------------------------------------------------
-  (method product (self (param other Tensor "A Matrix, or a rank-1 Tensor, whose rows match self's columns"))
-    (doc "The matrix product: element (i j) is the sum over k of self's (i k) times other's (k j). A rank-1 other is a column, and the product is then a rank-1 Tensor."
-      (returns Tensor "A fresh f64 Matrix of self's rows and other's columns, or a rank-1 Tensor for a rank-1 other")
+  (method product (self (param other Tensor "A Matrix, or a rank-1 Tensor, whose
+                                             rows match self's columns"))
+    (doc "The matrix product: element (i j) is the sum over k of self's (i k)
+          times other's (k j).
+
+          A rank-1 other is a column, and the product is then a rank-1 Tensor."
+      (returns Tensor "A fresh f64 Matrix of self's rows and other's columns,
+                       or a rank-1 Tensor for a rank-1 other")
       (example "(((Matrix from '((1 2) (3 4))) product (Matrix identity 2)) ->list)" "((1.0 2.0) (3.0 4.0))")
       (example "(((Matrix from '((1 2) (3 4))) product (Tensor from '(1 1))) ->list)" "(3.0 7.0)"))
     (let ((f (Tensor %fast)) (a (self %st)) (b (other %st)))
@@ -1153,23 +1170,38 @@
             (self %wrap o))))))
 
   (method factor-lower-upper (self)
-    (doc "The lower-upper factorization with partial pivoting: a lower matrix L with 1 on its diagonal, an upper matrix U and a permutation P, with P times self equal to L times U. A singular matrix factors too, and its U has a 0 on the diagonal."
-      (returns LowerUpper "The factorization, which solves and answers the determinant without factoring again")
+    (doc "The lower-upper factorization with partial pivoting: a lower matrix L
+          with 1 on its diagonal, an upper matrix U and a permutation P, with P
+          times self equal to L times U.
+
+          A singular matrix factors too, and its U has a 0 on the diagonal."
+      (returns LowerUpper "The factorization, which solves and answers the
+                           determinant without factoring again")
       (example "((((Matrix from '((2 1) (4 3))) factor-lower-upper) lower) ->list)" "((1.0 0.0) (0.5 1.0))"))
     (Matrix %square (self %st) "factor-lower-upper")
     (LowerUpper %of (self %st) #t))
 
   (method factor-lower-transpose (self)
-    (doc "The lower-transpose factorization: a lower matrix L with a positive diagonal whose product with its transpose is self. Self must be symmetric and positive definite; any other matrix is refused."
+    (doc "The lower-transpose factorization: a lower matrix L with a positive
+          diagonal whose product with its transpose is self.
+
+          Self must be symmetric and positive definite; any other matrix is
+          refused."
       (known-as "Cholesky")
-      (returns LowerTranspose "The factorization, which solves and answers the determinant without factoring again")
+      (returns LowerTranspose "The factorization, which solves and answers the
+                               determinant without factoring again")
       (example "((((Matrix from '((4 2) (2 5))) factor-lower-transpose) lower) ->list)" "((2.0 0.0) (1.0 2.0))"))
     (Matrix %square (self %st) "factor-lower-transpose")
     (Matrix %symmetric self "factor-lower-transpose")
     (LowerTranspose %of (self %st)))
 
   (method factor-symmetric-eigen (self)
-    (doc "The eigenvalues and eigenvectors of a symmetric matrix, by cyclic Jacobi rotations: values, real and from least to greatest, and vectors, whose columns are orthonormal and whose column i is value i's eigenvector. Self must be symmetric; any other matrix is refused."
+    (doc "The eigenvalues and eigenvectors of a symmetric matrix, by cyclic
+          Jacobi rotations: values, real and from least to greatest, and
+          vectors, whose columns are orthonormal and whose column i is value i's
+          eigenvector.
+
+          Self must be symmetric; any other matrix is refused."
       (returns SymmetricEigen "The values and vectors")
       (example "((((Matrix from '((2 1) (1 2))) factor-symmetric-eigen) values) ->list)" "(1.0 3.0)")
       (see factor-eigen))
@@ -1178,7 +1210,14 @@
     (SymmetricEigen %of (self %st)))
 
   (method factor-eigen (self)
-    (doc "The eigenvalues and eigenvectors of any square matrix: values, complex, in the order the QR steps leave them on the diagonal of the Schur form, a conjugate pair with the positive imaginary part first; and vectors, a complex Matrix whose column i is value i's eigenvector, of unit length with its first greatest element real and positive. For a symmetric matrix, factor-symmetric-eigen answers real values and vectors."
+    (doc "The eigenvalues and eigenvectors of any square matrix: values, complex,
+          in the order the QR steps leave them on the diagonal of the Schur
+          form, a conjugate pair with the positive imaginary part first; and
+          vectors, a complex Matrix whose column i is value i's eigenvector, of
+          unit length with its first greatest element real and positive.
+
+          For a symmetric matrix, `factor-symmetric-eigen` answers real values
+          and vectors."
       (returns Eigen "The values and vectors")
       (example "((((Matrix from '((0 -1) (1 0))) factor-eigen) values) ->list)" "(0.0+1.0i 0.0-1.0i)")
       (see factor-symmetric-eigen))
@@ -1186,26 +1225,46 @@
     (Eigen %of (self %st)))
 
   (method factor-singular (self)
-    (doc "The singular value decomposition by one-sided Jacobi rotations: values, the singular values from greatest to least, and left and right, whose columns are orthonormal, with self equal to left times the diagonal of values times right's transpose. With k the lesser of self's rows and columns, there are k values, left has self's rows and k columns, and right has self's columns and k columns. Any matrix factors."
+    (doc "The singular value decomposition by one-sided Jacobi rotations: values,
+          the singular values from greatest to least, and left and right, whose
+          columns are orthonormal, with self equal to left times the diagonal of
+          values times right's transpose.
+
+          With k the lesser of self's rows and columns, there are k values, left
+          has self's rows and k columns, and right has self's columns and k
+          columns. Any matrix factors."
       (returns Singular "The values and vectors, which answer the rank")
       (example "((((Matrix from '((3 0) (0 -4))) factor-singular) values) ->list)" "(4.0 3.0)"))
     (Singular %of (self %st)))
 
   (method factor-orthogonal (self)
-    (doc "The orthogonal-upper (QR) factorization by Householder reflections: Q, whose columns are orthonormal, and an upper R, with Q times R equal to self. With k the lesser of self's rows and columns, Q has self's rows and k columns and R has k rows and self's columns. Any matrix factors."
-      (returns Orthogonal "The factorization, which solves least squares without factoring again")
+    (doc "The orthogonal-upper (QR) factorization by Householder reflections: Q,
+          whose columns are orthonormal, and an upper R, with Q times R equal to
+          self.
+
+          With k the lesser of self's rows and columns, Q has self's rows and k
+          columns and R has k rows and self's columns. Any matrix factors."
+      (returns Orthogonal "The factorization, which solves least squares without
+                           factoring again")
       (example "((((Matrix from '((0 1) (1 1))) factor-orthogonal) upper) ->list)" "((-1.0 -1.0) (0.0 -1.0))"))
     (Orthogonal %of (self %st)))
 
-  (method solve (self (param b Tensor "The right side: a rank-1 Tensor of self's rows, or a Matrix of them"))
-    (doc "The x for which self times x is b, through the lower-upper factorization. A singular matrix is refused. To solve many right sides against one matrix, factor it once with factor-lower-upper and solve with that."
-      (returns Tensor "A fresh f64 Tensor of b's extent: rank 1 for a rank-1 b, a Matrix for a Matrix")
+  (method solve (self (param b Tensor "The right side: a rank-1 Tensor of self's
+                                       rows, or a Matrix of them"))
+    (doc "The x for which self times x is b, through the lower-upper
+          factorization. A singular matrix is refused.
+
+          To solve many right sides against one matrix, factor it once with
+          `factor-lower-upper` and solve with that."
+      (returns Tensor "A fresh f64 Tensor of b's extent: rank 1 for a rank-1 b,
+                       a Matrix for a Matrix")
       (example "(((Matrix from '((2 1) (1 3))) solve (Tensor from '(3 5))) ->list)" "(0.8 1.4)")
       (see factor-lower-upper))
     ((self factor-lower-upper) solve b))
 
   (method inverse (self)
-    (doc "The matrix whose product with self is the identity. A singular matrix is refused."
+    (doc "The matrix whose product with self is the identity. A singular matrix
+          is refused."
       (returns Matrix "A fresh f64 Matrix")
       (example "(((Matrix from '((2 0) (0 4))) inverse) ->list)" "((0.5 0.0) (0.0 0.25))"))
     (self solve (Matrix identity (Matrix %square (self %st) "inverse"))))
@@ -1218,7 +1277,8 @@
     ((self factor-lower-upper) determinant))
 
   (method diagonal (self)
-    (doc "The view of the elements whose row and column are the same, as a rank-1 Tensor sharing self's bytes."
+    (doc "The view of the elements whose row and column are the same, as a rank-1
+          Tensor sharing self's bytes."
       (returns Tensor "A rank-1 view of the shorter axis's length")
       (example "(((Matrix from '((1 2) (3 4)) 'f64) diagonal) ->list)" "(1.0 4.0)"))
     (let ((st (self %st)))
@@ -1242,8 +1302,16 @@
     (let ((ss ((self mul self) sum)))
       ((Matrix %sqrt) (if (type? ss float) ss (float-of ss)))))
 
-  (method covariance (self . (param correction INTEGER "Optional, taken from the rows before dividing: 1 by default, 0 for the population covariance"))
-    (doc "The covariance of the columns, each a variable whose observations are the rows: element (i j) is the sum over the rows of the products of column i's and column j's differences from their means, over the rows less the correction. Its diagonal is each column's variance."
+  (method covariance (self . (param correction INTEGER "Optional, taken from the
+                                                        rows before dividing: 1 by
+                                                        default, 0 for the population
+                                                        covariance"))
+    (doc "The covariance of the columns, each a variable whose observations are
+          the rows: element (i j) is the sum over the rows of the products of
+          column i's and column j's differences from their means, over the rows
+          less the correction.
+
+          Its diagonal is each column's variance."
       (returns Matrix "A fresh f64 Matrix of self's columns by self's columns")
       (example "(((Matrix from '((1 2) (2 4) (3 6))) covariance) ->list)" "((1.0 2.0) (2.0 4.0))")
       (see correlation))
@@ -1257,7 +1325,12 @@
             (((d transpose) product d) div (float-of (int- n c))))))))
 
   (method correlation (self)
-    (doc "The Pearson correlation of the columns, each a variable whose observations are the rows: the covariance with element (i j) divided by the deviations of columns i and j. Its diagonal is 1; a column whose elements are all equal has no deviation, and its row and column are not numbers."
+    (doc "The Pearson correlation of the columns, each a variable whose
+          observations are the rows: the covariance with element (i j) divided
+          by the deviations of columns i and j.
+
+          Its diagonal is 1; a column whose elements are all equal has no
+          deviation, and its row and column are not numbers."
       (returns Matrix "A fresh f64 Matrix of self's columns by self's columns")
       (example "(((Matrix from '((1 2) (2 4) (3 6))) correlation) ->list)" "((1.0 1.0) (1.0 1.0))")
       (see covariance))
@@ -1270,7 +1343,13 @@
 ; diagonal of 1s implied) and U on and above it, with the row swapped into
 ; each row in turn.  Its parts are made from that state when asked.
 (def-class LowerUpper ()
-  (doc "The lower-upper factorization of a square Matrix with partial pivoting, from (m factor-lower-upper): a lower matrix L with 1 on its diagonal, an upper matrix U and a permutation P, with P times the matrix equal to L times U. It solves and answers the determinant from the factors, so a matrix factored once solves many right sides."
+  (doc "The lower-upper factorization of a square Matrix with partial pivoting,
+        from `(m factor-lower-upper)`: a lower matrix L with 1 on its diagonal,
+        an upper matrix U and a permutation P, with P times the matrix equal to
+        L times U.
+
+        It solves and answers the determinant from the factors, so a matrix
+        factored once solves many right sides."
     (known-as "LU")
     (example "(let ((f ((Matrix from '((2 1) (4 3))) factor-lower-upper))) (list ((f lower) ->list) ((f upper) ->list) ((f permutation) ->list)))" "(((1.0 0.0) (0.5 1.0)) ((4.0 3.0) (0.0 -0.5)) ((0.0 1.0) (1.0 0.0)))")
     (example "(((Matrix from '((2 1) (4 3))) factor-lower-upper) determinant)" "2.0")
@@ -1309,7 +1388,8 @@
     (Matrix %make (self %triangle (fn (_ i) i) (fn (_ i) 0) 0)))
 
   (method permutation (self)
-    (doc "P: the identity with its rows swapped as the factorization swapped the matrix's, so P times the matrix is L times U."
+    (doc "P: the identity with its rows swapped as the factorization swapped the
+          matrix's, so P times the matrix is L times U."
       (returns Matrix "A fresh f64 Matrix of 0s and 1s")
       (example "((((Matrix from '((2 1) (4 3))) factor-lower-upper) permutation) ->list)" "((0.0 1.0) (1.0 0.0))"))
     (let ((n (field (lit n))) (p (Matrix identity (field (lit n)))) (s (str-make 256)))
@@ -1325,14 +1405,20 @@
         (go 0 (field (lit pivots))))))
 
   (method singular? (self)
-    (doc "Whether the matrix is singular: a column had no nonzero pivot, and U has a 0 on its diagonal."
+    (doc "Whether the matrix is singular: a column had no nonzero pivot, and U
+          has a 0 on its diagonal."
       (returns BOOL "#t for a singular matrix")
       (example "(((Matrix from '((1 2) (2 4))) factor-lower-upper) singular?)" "#t"))
     (field (lit singular)))
 
-  (method solve (self (param b Tensor "The right side: a rank-1 Tensor of the matrix's rows, or a Matrix of them"))
-    (doc "The x for which the factored matrix times x is b: b's rows put in P's order, then forward substitution with L and back substitution with U. A singular matrix is refused."
-      (returns Tensor "A fresh f64 Tensor of b's extent: rank 1 for a rank-1 b, a Matrix for a Matrix")
+  (method solve (self (param b Tensor "The right side: a rank-1 Tensor of the
+                                       matrix's rows, or a Matrix of them"))
+    (doc "The x for which the factored matrix times x is b: b's rows put in P's
+          order, then forward substitution with L and back substitution with U.
+
+          A singular matrix is refused."
+      (returns Tensor "A fresh f64 Tensor of b's extent: rank 1 for a rank-1 b,
+                       a Matrix for a Matrix")
       (example "((((Matrix from '((2 1) (1 3))) factor-lower-upper) solve (Tensor from '(3 5))) ->list)" "(0.8 1.4)"))
     (let ((n (field (lit n))) (bs (b %st)))
       (if (int= (first (List ref 1 bs)) n) ()
@@ -1344,7 +1430,8 @@
         ((Matrix %result-class x) %make x))))
 
   (method determinant (self)
-    (doc "The determinant: the product of U's diagonal, negated for each row swap. 0.0 for a singular matrix."
+    (doc "The determinant: the product of U's diagonal, negated for each row
+          swap. 0.0 for a singular matrix."
       (returns FLOAT "The determinant")
       (example "(((Matrix from '((4 1) (2 3))) factor-lower-upper) determinant)" "10.0"))
     (if (field (lit singular)) (float-of 0)
@@ -1364,7 +1451,12 @@
 ; L' D L'^T for the LowerUpper's unit lower L', so its L is L' with each
 ; column scaled by the square root of D's: the roots.
 (def-class LowerTranspose ()
-  (doc "The lower-transpose factorization of a symmetric positive-definite Matrix, from (m factor-lower-transpose): a lower matrix L with a positive diagonal whose product with its transpose is the matrix. It solves and answers the determinant from the factors, so a matrix factored once solves many right sides."
+  (doc "The lower-transpose factorization of a symmetric positive-definite
+        Matrix, from `(m factor-lower-transpose)`: a lower matrix L with a
+        positive diagonal whose product with its transpose is the matrix.
+
+        It solves and answers the determinant from the factors, so a matrix
+        factored once solves many right sides."
     (known-as "Cholesky")
     (example "(let ((f ((Matrix from '((4 2) (2 5))) factor-lower-transpose))) (list ((f lower) ->list) ((f upper) ->list)))" "(((2.0 0.0) (1.0 2.0)) ((2.0 1.0) (0.0 2.0)))")
     (example "(((Matrix from '((4 2) (2 5))) factor-lower-transpose) determinant)" "16.0")
@@ -1384,7 +1476,8 @@
                 (lit roots) (Tensor from (List map (Matrix %sqrt) (((lu upper) diagonal) ->list)) (lit f64)))))))
 
   (method lower (self)
-    (doc "L: lower, with a positive diagonal and 0 above it, whose product with its transpose is the matrix."
+    (doc "L: lower, with a positive diagonal and 0 above it, whose product with
+          its transpose is the matrix."
       (returns Matrix "A fresh f64 Matrix")
       (example "((((Matrix from '((4 2) (2 5))) factor-lower-transpose) lower) ->list)" "((2.0 0.0) (1.0 2.0))"))
     (((field (lit factors)) lower) mul (field (lit roots))))
@@ -1395,9 +1488,11 @@
       (example "((((Matrix from '((4 2) (2 5))) factor-lower-transpose) upper) ->list)" "((2.0 1.0) (0.0 2.0))"))
     (((self lower) transpose) copy))
 
-  (method solve (self (param b Tensor "The right side: a rank-1 Tensor of the matrix's rows, or a Matrix of them"))
+  (method solve (self (param b Tensor "The right side: a rank-1 Tensor of the
+                                       matrix's rows, or a Matrix of them"))
     (doc "The x for which the factored matrix times x is b."
-      (returns Tensor "A fresh f64 Tensor of b's extent: rank 1 for a rank-1 b, a Matrix for a Matrix")
+      (returns Tensor "A fresh f64 Tensor of b's extent: rank 1 for a rank-1 b,
+                       a Matrix for a Matrix")
       (example "((((Matrix from '((4 2) (2 5))) factor-lower-transpose) solve (Tensor from '(6 7))) ->list)" "(1.0 1.0)"))
     ((field (lit factors)) solve b))
 
@@ -1413,7 +1508,12 @@
 ; reflection's tau.  Q is never kept: it is the reflections applied to the
 ; identity's first k columns, and a solve applies them to b instead.
 (def-class Orthogonal ()
-  (doc "The orthogonal-upper (QR) factorization of a Matrix by Householder reflections, from (m factor-orthogonal): Q, whose columns are orthonormal, and an upper R, with Q times R equal to the matrix. It solves least squares, so a matrix factored once fits many right sides."
+  (doc "The orthogonal-upper (QR) factorization of a Matrix by Householder
+        reflections, from `(m factor-orthogonal)`: Q, whose columns are
+        orthonormal, and an upper R, with Q times R equal to the matrix.
+
+        It solves least squares, so a matrix factored once fits many right
+        sides."
     (known-as "QR")
     (example "(let ((f ((Matrix from '((0 1) (1 1))) factor-orthogonal))) (list ((f orthogonal) ->list) ((f upper) ->list)))" "(((0.0 -1.0) (-1.0 0.0)) ((-1.0 -1.0) (0.0 -1.0)))")
     (see orthogonal) (see upper) (see solve))
@@ -1454,7 +1554,8 @@
           t))))
 
   (method orthogonal (self)
-    (doc "Q: the matrix's rows by k columns, k the lesser of its rows and columns, orthonormal, so Q's transpose times Q is the identity."
+    (doc "Q: the matrix's rows by k columns, k the lesser of its rows and
+          columns, orthonormal, so Q's transpose times Q is the identity."
       (returns Matrix "A fresh f64 Matrix")
       (example "((((Matrix from '((0 1) (1 1))) factor-orthogonal) orthogonal) ->list)" "((0.0 -1.0) (-1.0 0.0))"))
     (let ((f (Tensor %fast)) (k (self %k)))
@@ -1464,7 +1565,8 @@
         (Matrix %make (self %reflect t (List reverse (List range 0 (List length (field (lit taus))))))))))
 
   (method upper (self)
-    (doc "R: k rows by the matrix's columns, k the lesser of its rows and columns, 0 below the diagonal."
+    (doc "R: k rows by the matrix's columns, k the lesser of its rows and
+          columns, 0 below the diagonal."
       (returns Matrix "A fresh f64 Matrix")
       (example "((((Matrix from '((0 1) (1 1))) factor-orthogonal) upper) ->list)" "((-1.0 -1.0) (0.0 -1.0))"))
     (let ((f (Tensor %fast)) (n (field (lit n))) (k (self %k)))
@@ -1473,9 +1575,15 @@
           ((obj-ref f 10) ((obj-ref f 11) (field (lit packed)) (list k n) (list n 1) 0) (lit f64))
           (fn (_ i) (if (int< i n) i n)) (fn (_ i) 0) 0))))
 
-  (method solve (self (param b Tensor "The right side: a rank-1 Tensor of the matrix's rows, or a Matrix of them"))
-    (doc "The least-squares x: the one for which the matrix times x is nearest b, the exact solution for a square matrix. The matrix must have at least as many rows as columns, and independent columns; any other is refused."
-      (returns Tensor "A fresh f64 Tensor of the matrix's columns: rank 1 for a rank-1 b, a Matrix of b's columns for a Matrix")
+  (method solve (self (param b Tensor "The right side: a rank-1 Tensor of the
+                                       matrix's rows, or a Matrix of them"))
+    (doc "The least-squares x: the one for which the matrix times x is nearest b,
+          the exact solution for a square matrix.
+
+          The matrix must have at least as many rows as columns, and independent
+          columns; any other is refused."
+      (returns Tensor "A fresh f64 Tensor of the matrix's columns: rank 1 for a
+                       rank-1 b, a Matrix of b's columns for a Matrix")
       (example "((((Matrix from '((0 1) (1 1))) factor-orthogonal) solve (Tensor from '(1 2))) ->list)" "(1.0 1.0)"))
     (let ((f (Tensor %fast)) (m (field (lit m))) (n (field (lit n))) (bs (b %st)))
       (if (int< m n) (Err raise (lit value) "Orthogonal solve: the matrix has fewer rows than columns" (list m n)) ())
@@ -1501,7 +1609,11 @@
 ; SymmetricEigen keeps the values as a rank-1 Tensor and the vectors as a
 ; Matrix, both made by the Jacobi iteration.
 (def-class SymmetricEigen ()
-  (doc "The eigenvalues and eigenvectors of a symmetric Matrix, from (m factor-symmetric-eigen): values, real and from least to greatest, and vectors, an orthonormal Matrix whose column i is value i's eigenvector, so the matrix is vectors times the diagonal of values times vectors' transpose."
+  (doc "The eigenvalues and eigenvectors of a symmetric Matrix, from
+        `(m factor-symmetric-eigen)`: values, real and from least to greatest,
+        and vectors, an orthonormal Matrix whose column i is value i's
+        eigenvector, so the matrix is vectors times the diagonal of values
+        times vectors' transpose."
     (example "(let ((f ((Matrix from '((2 0) (0 1))) factor-symmetric-eigen))) (list ((f values) ->list) ((f vectors) ->list)))" "((1.0 2.0) ((0.0 1.0) (1.0 0.0)))")
     (see values) (see vectors))
 
@@ -1522,7 +1634,10 @@
     (field (lit values)))
 
   (method vectors (self)
-    (doc "The eigenvectors: an orthonormal Matrix whose column i is value i's eigenvector. An eigenvector's sign is not fixed: its negation is one too."
+    (doc "The eigenvectors: an orthonormal Matrix whose column i is value i's
+          eigenvector.
+
+          An eigenvector's sign is not fixed: its negation is one too."
       (returns Matrix "An f64 Matrix")
       (example "((((Matrix from '((2 0) (0 1))) factor-symmetric-eigen) vectors) ->list)" "((0.0 1.0) (1.0 0.0))"))
     (field (lit vectors))))
@@ -1532,7 +1647,12 @@
 ; Matrix, made by the Hessenberg reduction, the QR steps and the complex
 ; triangle.
 (def-class Eigen ()
-  (doc "The eigenvalues and eigenvectors of a square Matrix, from (m factor-eigen): values, complex, in the order the QR steps leave them on the diagonal, a conjugate pair with the positive imaginary part first; and vectors, a complex Matrix whose column i is value i's eigenvector, so the matrix times vectors is vectors times the diagonal of values."
+  (doc "The eigenvalues and eigenvectors of a square Matrix, from
+        `(m factor-eigen)`: values, complex, in the order the QR steps leave
+        them on the diagonal, a conjugate pair with the positive imaginary part
+        first; and vectors, a complex Matrix whose column i is value i's
+        eigenvector, so the matrix times vectors is vectors times the diagonal
+        of values."
     (example "(let ((e ((Matrix from '((2 0) (0 3))) factor-eigen))) (list ((e values) ->list) ((e vectors) ->list)))" "((2.0+0.0i 3.0+0.0i) ((1.0+0.0i 0.0+0.0i) (0.0+0.0i 1.0+0.0i)))")
     (see values) (see vectors))
 
@@ -1545,13 +1665,17 @@
         (new-from self (list (lit values) (first r) (lit vectors) (List ref 1 r))))))
 
   (method values (self)
-    (doc "The eigenvalues, complex, a conjugate pair with the positive imaginary part first. A real eigenvalue has imaginary part 0.0."
+    (doc "The eigenvalues, complex, a conjugate pair with the positive imaginary
+          part first. A real eigenvalue has imaginary part 0.0."
       (returns Tensor "A rank-1 c128 Tensor")
       (example "((((Matrix from '((2 1) (0 3))) factor-eigen) values) ->list)" "(2.0+0.0i 3.0+0.0i)"))
     (field (lit values)))
 
   (method vectors (self)
-    (doc "The eigenvectors: a complex Matrix whose column i is value i's eigenvector, of unit length with its first greatest element real and positive; a real eigenvalue's is real, and a conjugate pair's are conjugates."
+    (doc "The eigenvectors: a complex Matrix whose column i is value i's
+          eigenvector, of unit length with its first greatest element real and
+          positive; a real eigenvalue's is real, and a conjugate pair's are
+          conjugates."
       (returns Matrix "A c128 Matrix")
       (example "((((Matrix from '((2 0) (0 3))) factor-eigen) vectors) ->list)" "((1.0+0.0i 0.0+0.0i) (0.0+0.0i 1.0+0.0i))"))
     (field (lit vectors))))
@@ -1561,7 +1685,12 @@
 ; vectors as f64 Matrices, made by one-sided Jacobi rotations of the
 ; columns of the matrix or of its transpose.
 (def-class Singular ()
-  (doc "The singular value decomposition of a Matrix, from (m factor-singular): values, from greatest to least, and left and right, whose columns are orthonormal, so the matrix is left times the diagonal of values times right's transpose. The rank is the number of values above a tolerance."
+  (doc "The singular value decomposition of a Matrix, from
+        `(m factor-singular)`: values, from greatest to least, and left and
+        right, whose columns are orthonormal, so the matrix is left times the
+        diagonal of values times right's transpose.
+
+        The rank is the number of values above a tolerance."
     (known-as "SVD")
     (example "(let ((d ((Matrix from '((0 2) (1 0))) factor-singular))) (list ((d values) ->list) ((d left) ->list) ((d right) ->list)))" "((2.0 1.0) ((1.0 0.0) (0.0 1.0)) ((0.0 1.0) (1.0 0.0)))")
     (see values) (see left) (see right) (see rank))
@@ -1585,19 +1714,34 @@
     (field (lit values)))
 
   (method left (self)
-    (doc "The left vectors: a Matrix of the matrix's rows whose columns are orthonormal, column i value i's. A vector's sign is not fixed, but left column i and right column i change sign together."
+    (doc "The left vectors: a Matrix of the matrix's rows whose columns are
+          orthonormal, column i value i's.
+
+          A vector's sign is not fixed, but left column i and right column i
+          change sign together."
       (returns Matrix "An f64 Matrix")
       (example "((((Matrix from '((0 2) (1 0))) factor-singular) left) ->list)" "((1.0 0.0) (0.0 1.0))"))
     (field (lit left)))
 
   (method right (self)
-    (doc "The right vectors: a Matrix of the matrix's columns whose columns are orthonormal, column i value i's. The matrix times right column i is value i times left column i."
+    (doc "The right vectors: a Matrix of the matrix's columns whose columns are
+          orthonormal, column i value i's.
+
+          The matrix times right column i is value i times left column i."
       (returns Matrix "An f64 Matrix")
       (example "((((Matrix from '((0 2) (1 0))) factor-singular) right) ->list)" "((0.0 1.0) (1.0 0.0))"))
     (field (lit right)))
 
-  (method rank (self . (param tolerance NUMBER "Optional; the default is the greatest value times the greater of the matrix's rows and columns times 2^-52"))
-    (doc "The matrix's rank: how many singular values are greater than the tolerance. The default tolerance scales with the matrix, so a value left by rounding in place of 0 is not counted. This is the matrix's rank in linear algebra, not a Tensor's rank, its number of axes."
+  (method rank (self . (param tolerance NUMBER "Optional; the default is the
+                                                greatest value times the greater of
+                                                the matrix's rows and columns times
+                                                2^-52"))
+    (doc "The matrix's rank: how many singular values are greater than the
+          tolerance.
+
+          The default tolerance scales with the matrix, so a value left by
+          rounding in place of 0 is not counted. This is the matrix's rank in
+          linear algebra, not a Tensor's rank, its number of axes."
       (returns INTEGER "The number of values above the tolerance")
       (example "(((Matrix from '((1 2) (2 4))) factor-singular) rank)" "1")
       (example "(((Matrix from '((1 0) (0 0.001))) factor-singular) rank 0.01)" "1"))
@@ -1613,5 +1757,9 @@
 (Matrix %register-all!)
 
 (doc (provide x/num/matrix Matrix LowerUpper LowerTranspose Orthogonal SymmetricEigen Eigen Singular)
-  "Matrix: a Tensor of rank 2 with the linear algebra -- the matrix product, solve, inverse, determinant, trace, diagonal, norm, covariance and correlation -- run in kernels that compile once they have run long enough; and its factorizations, LowerUpper, LowerTranspose, Orthogonal, SymmetricEigen, Eigen and Singular."
+  "Matrix: a Tensor of rank 2 with the linear algebra -- the matrix product,
+   solve, inverse, determinant, trace, diagonal, norm, covariance and
+   correlation -- run in kernels that compile once they have run long enough;
+   and its factorizations, LowerUpper, LowerTranspose, Orthogonal,
+   SymmetricEigen, Eigen and Singular."
   (example "((Matrix from '((2 1) (1 3))) determinant)" "5.0"))

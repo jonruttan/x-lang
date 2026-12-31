@@ -827,42 +827,68 @@ table { text-indent: initial; }")
            (#t (pair (%cz-computed-of st "color") (obj-ref st 5))))))
 
 (def-class Css ()
-  (doc "CSS: (Css parse text) reads a style sheet; (Css style! tree sheets) works out every element's style; (Css computed node) and (Css value name node) read one; (Css page text fetch) lays a page out with its styles."
+  (doc "CSS: `(Css parse text)` reads a style sheet; `(Css style! tree sheets)`
+        works out every element's style; `(Css computed node)` and
+        `(Css value name node)` read one; `(Css page text fetch)` lays a page
+        out with its styles."
     (example "(do (import x/codec/html) (def t (Html tree \"<p class=x>a</p>\")) (Css style! t (list (Css parse \".x { color: red }\"))) (Css value \"color\" (first (Dom children t))))" "(255 0 0 255)")
     (see parse) (see style!) (see page))
   (static
     (method parse (self (param text STRING "A style sheet"))
-      (doc "Read a style sheet: its style rules, an @media rule's for a screen, an @layer block's, in order.  A rule whose selectors are not all read here is dropped, as is a declaration of a property computed here whose value is not one it takes."
+      (doc "Read a style sheet: its style rules, an `@media` rule's for a screen,
+            an `@layer` block's, in order.
+
+            A rule whose selectors are not all read here is dropped, as is a
+            declaration of a property computed here whose value is not one it
+            takes."
         (returns LIST "The sheet")
         (example "(List length (rest (Css parse \"p { color: red } @media print { p { color: blue } } @media screen { a { color: green } }\")))" "2"))
       (%cz-parse text))
     (method colour (self (param text STRING "A CSS colour"))
-      (doc "A colour as (R G B A), each 0-255: a name, transparent, #hex, rgb() or rgba(), hsl() or hsla(); nil for anything else."
-        (returns ANY "(R G B A), or nil")
+      (doc "A colour as `(R G B A)`, each 0-255: a name, `transparent`, `#hex`,
+            `rgb()` or `rgba()`, `hsl()` or `hsla()`; nil for anything else."
+        (returns ANY "`(R G B A)`, or nil")
         (example "(list (Css colour \"rebeccapurple\") (Css colour \"#f008\") (Css colour \"rgb(255 0 0 / 50%)\") (Css colour \"hsl(120deg 100% 25%)\"))" "((102 51 153 255) (255 0 0 136) (255 0 0 128) (0 128 0 255))"))
       ((fn (_ c) (match ((eq? c (lit currentcolor)) ()) (#t c))) (css-colour (css-tokens text))))
     (method media? (self (param text STRING "A media query list"))
-      (doc "Whether a media query list holds on a terminal's screen: a type of all or screen, or not of another, asked for with no feature."
+      (doc "Whether a media query list holds on a terminal's screen: a type of
+            `all` or `screen`, or `not` of another, asked for with no feature."
         (returns BOOL "Whether it holds")
         (example "(list (Css media? \"screen\") (Css media? \"print\") (Css media? \"not print\") (Css media? \"screen and (min-width: 40em)\"))" "(#t #f #t #f)"))
       (%cz-media? (css-tokens text)))
-    (method sheets (self (param tree ANY "An (Html tree)") (param fetch ANY "(fetch href) -> a linked sheet's text, or nil; nil to follow no link"))
-      (doc "A page's own sheets in the order they are in it: each <style> element's text, and each sheet a <link rel=stylesheet> names that FETCH answers, a media attribute that does not hold on a screen leaving one out, as does an alternate rel."
+    (method sheets (self (param tree ANY "An `(Html tree)`")
+                         (param fetch ANY "`(fetch href)` -> a linked sheet's text, or
+                                           nil; nil to follow no link"))
+      (doc "A page's own sheets in the order they are in it: each `<style>`
+            element's text, and each sheet a `<link rel=stylesheet>` names that
+            FETCH answers, a `media` attribute that does not hold on a screen
+            leaving one out, as does an `alternate` rel."
         (returns LIST "The sheets")
         (example "(do (import x/codec/html) (List length (Css sheets (Html tree \"<style>p{}</style><style media=print>a{}</style><link rel=stylesheet href=s.css>\") (fn (_ h) \"b{}\"))))" "2"))
       (%cz-page-sheets tree fetch))
-    (method style! (self (param tree ANY "An (Html tree)") (param sheets LIST "Sheets, as (Css parse) reads them, in order"))
-      (doc "Work out the style of every element of TREE, from the browser's own sheet, SHEETS and each element's style attribute, and keep it with the element.  Answers TREE."
+    (method style! (self (param tree ANY "An `(Html tree)`")
+                         (param sheets LIST "Sheets, as `(Css parse)` reads them, in order"))
+      (doc "Work out the style of every element of TREE, from the browser's own
+            sheet, SHEETS and each element's `style` attribute, and keep it with
+            the element.  Answers TREE."
         (returns ANY "TREE")
         (example "(do (import x/codec/html) (def t (Html tree \"<div style='color: blue'><b>x</b></div>\")) (Css style! t ()) (Css computed (first (Dom by-tag \"b\" t))))" "((\"display\" . \"inline\") (\"visibility\" . \"visible\") (\"color\" 0 0 255 255) (\"background-color\" 0 0 0 0) (\"font-weight\" . 700) (\"font-style\" . \"normal\") (\"text-decoration-line\") (\"white-space\" . \"normal\") (\"text-transform\" . \"none\"))"))
       (%cz-style-tree! tree (%cz-sheets-of sheets)))
     (method computed (self (param node ANY "An element styled by (Css style!)"))
-      (doc "An element's computed properties: display, visibility, color, background-color, font-weight, font-style, text-decoration-line, white-space and text-transform, each (NAME . VALUE); a colour (R G B A), a weight a number, decorations a list.  nil for a node not styled."
+      (doc "An element's computed properties: `display`, `visibility`, `color`,
+            `background-color`, `font-weight`, `font-style`,
+            `text-decoration-line`, `white-space` and `text-transform`, each
+            `(NAME . VALUE)`; a colour `(R G B A)`, a weight a number,
+            decorations a list.  nil for a node not styled."
         (returns LIST "The properties")
         (example "(do (import x/codec/html) (def t (Html tree \"<h1>x</h1>\")) (Css style! t ()) (rest (List ref 4 (Css computed (first (Dom by-tag \"h1\" t))))))" "700"))
       ((fn (_ st) (match ((null? st) ()) (#t (%cz-map (fn (_ p) (pair (first p) (%cz-computed-of st (first p)))) %cz-props)))) (dom-style node)))
-    (method value (self (param name STRING "A property name") (param node ANY "An element styled by (Css style!)"))
-      (doc "An element's value of the property NAME: computed for a property computed here, a custom property's tokens' text as written, its var()s substituted, and any other property's winning value as written; nil for one not set."
+    (method value (self (param name STRING "A property name")
+                        (param node ANY "An element styled by `(Css style!)`"))
+      (doc "An element's value of the property NAME: computed for a property
+            computed here, a custom property's tokens' text as written, its
+            `var()`s substituted, and any other property's winning value as
+            written; nil for one not set."
         (returns ANY "The value, or nil")
         (example "(do (import x/codec/html) (def t (Html tree \"<p>x</p>\")) (Css style! t (list (Css parse \":root { --gap: 2em } p { margin: var(--gap) 0 }\"))) (list (Css value \"margin\" (first (Dom by-tag \"p\" t))) (Css value \"--gap\" (first (Dom by-tag \"p\" t)))))" "(\"var(--gap) 0\" \"2em\")"))
       ((fn (_ st)
@@ -872,14 +898,30 @@ table { text-indent: initial; }")
                   ((fn (_ e) (match ((null? e) ()) ((eq? (rest e) (lit invalid)) ()) (#t (%cz-spell (rest e))))) (%cz-assoc name (obj-ref st 2))))
                 (#t ((fn (_ e) (match ((null? e) ()) (#t (rest e)))) (%cz-assoc name (obj-ref st 3))))))
        (dom-style node)))
-    (method page (self (param text STRING "HTML text") (param fetch ANY "(fetch href) -> a linked sheet's text, or nil; nil to follow no link"))
-      (doc "A page laid out with its styles: (TREE . BLOCKS), TREE its (Html tree) styled and BLOCKS what (Html parse) answers, but that an element whose display is none or that is not visible is left out, and inlines whose colour, background, weight, style or decoration differ from the page's own are in a (styled STYLE INLINES), STYLE a terminal cell's (x/tui/style).  The page's own colours, the body's, are the terminal's."
-        (returns PAIR "(TREE . BLOCKS)")
+    (method page (self (param text STRING "HTML text")
+                       (param fetch ANY "`(fetch href)` -> a linked sheet's text, or nil;
+                                         nil to follow no link"))
+      (doc "A page laid out with its styles: `(TREE . BLOCKS)`, TREE its
+            `(Html tree)` styled and BLOCKS what `(Html parse)` answers, but that
+            an element whose `display` is `none` or that is not visible is left
+            out, and inlines whose colour, background, weight, style or decoration
+            differ from the page's own are in a `(styled STYLE INLINES)`, STYLE a
+            terminal cell's (`x/tui/style`).
+
+            The page's own colours, the body's, are the terminal's."
+        (returns PAIR "`(TREE . BLOCKS)`")
         (example "(rest (Css page \"<style>.n { display: none } em { color: red }</style><p>a <span class=n>b</span><em>c</em></p>\" ()))" "(('paragraph (\"a \" ('styled 50436 (('emph (\"c\")))))))"))
       (import x/codec/html html-styled)
       (html-styled text (fn (_ tree) (%cz-page-style tree fetch))))
-    (method blocks (self (param tree ANY "An (Html tree)") (param fetch ANY "(fetch href) -> a linked sheet's text, or nil; nil to follow no link"))
-      (doc "A tree's blocks laid out with its styles, as (Css page) answers them for a page: TREE styled again from its own <style> elements and the sheets it links, as it stands.  A tree changed after the parse, as a page's script changes it, is drawn this way."
+    (method blocks (self (param tree ANY "An `(Html tree)`")
+                         (param fetch ANY "`(fetch href)` -> a linked sheet's text, or
+                                           nil; nil to follow no link"))
+      (doc "A tree's blocks laid out with its styles, as `(Css page)` answers them
+            for a page: TREE styled again from its own `<style>` elements and the
+            sheets it links, as it stands.
+
+            A tree changed after the parse, as a page's script changes it, is
+            drawn this way."
         (returns LIST "The blocks")
         (example "(do (import x/codec/html) (def t (Html tree \"<style>.n { display: none }</style><p>a <span id=s>b</span></p>\")) (Dom attr! \"class\" \"n\" (Dom by-id \"s\" t)) (Css blocks t ()))" "(('paragraph (\"a\")))"))
       (import x/codec/html html-styled-tree)
@@ -920,4 +962,6 @@ table { text-indent: initial; }")
 
 (doc (provide x/codec/css Css css-colour css-terminal-colour)
   (example "(Css colour \"teal\")" "(0 128 128 255)")
-  "Css: style sheets read, every element's style worked out, and a page laid out with its styles; css-colour reads a colour's tokens, css-terminal-colour gives an sRGB colour's nearest terminal colour.")
+  "Css: style sheets read, every element's style worked out, and a page laid
+   out with its styles; `css-colour` reads a colour's tokens,
+   `css-terminal-colour` gives an sRGB colour's nearest terminal colour.")
