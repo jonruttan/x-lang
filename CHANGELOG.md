@@ -52,6 +52,13 @@ with its own tokenizer can end at it. A Markdown source is read in
 place with these: lines to an opening fence, the block in its lang, and
 on from the line after.
 
+**`(Reader line)` reads a source to its end, and to its closing
+fence.** ([#1696]) Text the input ends in with no newline is the last
+line; it was the end marker before, and the line was lost. Under
+`Reader with-fence` a line that begins with the mark ends the lines, as
+the mark ends the forms for `read`; `line` read on past it before. A
+lang whose unit is the line reads its block of a larger source with it.
+
 **`Socket` speaks TCP over IPv6.** ([#1684])
 `(Socket tcp-connect "::1" 8080)` and `(Socket tcp-listen-on "::" 8080)`
 take an IPv6 address, a zone among them (`"fe80::1%en0"`), and `peer`
@@ -112,6 +119,7 @@ run.
 [#1690]: https://github.com/jonruttan/x-lang/pull/1690
 [#1693]: https://github.com/jonruttan/x-lang/pull/1693
 [#1694]: https://github.com/jonruttan/x-lang/pull/1694
+[#1696]: https://github.com/jonruttan/x-lang/pull/1696
 
 ## [0.73.0] - 2026-12-30
 
