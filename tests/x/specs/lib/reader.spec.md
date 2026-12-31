@@ -443,3 +443,40 @@ the input through a tokenizer of its own can end at it too.
 ```
 ---
     ('raised ())
+
+## text put back
+
+`(Reader unread! text)` puts bytes back ahead of what the reader has not
+read.
+
+### the text is read next, and the input goes on after it
+
+```x
+(let ((fd (rs-pipe "(1)\nrest\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((a (Reader read)))
+                 (Reader unread! "(2 3)")
+                 (let ((b (Reader read)))
+                   (list a b (Reader line) (Reader line))))))))
+    (File close fd)
+    r))
+```
+---
+    ((1) (2 3) "" "rest")
+
+### the text goes ahead of a byte the reader had already taken
+
+```x
+(let ((fd (rs-pipe "7 8\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((a (Reader read)))
+                 (Reader unread! "5")
+                 (let ((b (Reader read)))
+                   (list a b (Reader read))))))))
+    (File close fd)
+    r))
+```
+---
+    (7 5 8)
