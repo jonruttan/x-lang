@@ -5,6 +5,114 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-31
+
+**`compile-fn!` compiles calls of `bytes->str`, `%base` and `eval` with
+an environment.** ([#1694]) A function that calls one of them was
+refused.  `(eval form)` with no environment is still refused, as it
+reads the function's own frame.
+
+**A compiled function can be a token handler.** ([#1694]) A function
+`compile-fn!` compiled, called as a handler in a base `(Base make-tok)`
+made, reads its values as values.  One that waits for its first call
+after a state image is loaded runs interpreted when another base calls
+it, and compiles when the base that loaded the image does.
+
+**A lexer reads the input the reader is on.** ([#1688])
+`(l read-input)` answers the tokens of the source on the reader's input
+stack, taken off the descriptor a token at a time with no text of the
+source held. Under `Reader with-fence` the read ends at the mark and the
+reader goes on from just past it, so a lang built on `Lexer` reads its
+block of a Markdown source in place, as x-lang's own reader does.
+
+**A lexer reads the reader's input a token at a time.** ([#1690])
+Inside `(l with-input thunk)`, `(l read-token)` answers the next token
+of the source the reader is on, and between two tokens the bytes read
+ahead are the reader's, so another reader may take the next read.
+`(Reader unread! text)` and `(l unread! text)` put text back to be read
+again, for a parser that looked ahead as one kind of token and should
+have read another.
+
+**A lexer on the reader's input ends its last token as a text does.**
+([#1693]) Under `(l with-input thunk)` the end of a descriptor now ends
+a token wherever the end of a text would: a line comment with no
+newline after it, a span its close never ended (`until`'s `to-end`), a
+word still open. Before, only a token the next byte would have ended
+was taken there, and the others were lost to a shorter rule.
+
+**The reader answers a line of its input, and a lang runs on the input
+the reader is on.** ([#1686]) `(Reader line)` is the next line as a
+string, read as one token whatever it holds, so the prose around a
+block of code is not read as forms. `(Lang run-input NAME)` runs a
+registered lang's evaluator from where the reader is to the end of its
+input, which a closing fence put on with `Reader with-fence` sets.
+`(Reader fence)` answers the mark `Reader with-fence` put on, the
+innermost when fences are nested, or nil when there is none, so a lang
+with its own tokenizer can end at it. A Markdown source is read in
+place with these: lines to an opening fence, the block in its lang, and
+on from the line after.
+
+**`Socket` speaks TCP over IPv6.** ([#1684])
+`(Socket tcp-connect "::1" 8080)` and `(Socket tcp-listen-on "::" 8080)`
+take an IPv6 address, a zone among them (`"fe80::1%en0"`), and `peer`
+and `local-port` read either family; an IPv6 listener takes IPv6
+connections alone. `(Socket resolve-all NAME)` answers every address of
+a host in the order to try them, or one family's with `'inet` or
+`'inet6`; `resolve` still answers the first IPv4 one. `tcp-connect`
+takes a local address to connect from as an optional third argument,
+and `(Socket local FD)` answers this end's `(HOST . PORT)` as `peer`
+does the other's. UDP is IPv4 only.
+
+**A form's fields come back from a PDF.** ([#1685]) `PdfWrite` writes
+each `field` as a real form field a viewer can fill in, on its line,
+instead of its value as text, and `PdfText` reads it back as the same
+`field`: its type, name, value, whether it is checked, its options and
+its form.
+
+**Writing a GIF is faster by two orders of magnitude on a host the
+assembler compiles for.** ([#1681]) `Gif frame` and `Gif encode` compile
+their loops over an image's indexes once the images written have 20,000
+indexes between them, and adopt the compiled loops when they pack a
+check image to the same bytes.  A 558 x 450 frame of noise among 256
+colours took 6.4 s and takes 82 ms.  On a host with no backend the
+loops run as before, and a frame of noise there is about half again
+slower than it was.
+
+**`import` of a loaded module no longer walks the loaded list.**
+([#1682]) The loader keeps an index of the loaded names beside the
+list. On xenon a repeat `(import x/type/class)` goes from 1,223 objects
+to 36.
+
+**A selective import and `provide` no longer walk the module tables.**
+([#1687]) The registry, the module environments and the export owners
+are looked up in an index. On xenon a repeat
+`(import x/core/doors int+)` goes from 1,789 objects to 458, and
+`provide`'s owner check for a new name from 1,559 to 38.
+
+**The linter reports an inlined `or` and `and`.** ([#1678])
+`(if A #t B)` and `(if A B #f)` outside hot code are reported under the
+label `inlined`, once a definition or method, as NAME/COUNT. The
+comment `; lint: hot -- REASON` above a def, a method or a def-class,
+or in a file's header comment, exempts what it marks; a mark with no
+reason exempts nothing. The warning is advisory.
+
+**The bundle kit's doctest runs a class provided as `(own NAME)`.**
+([#1679]) The examples of a class a module provides as `(own NAME)` are
+run.
+
+[#1678]: https://github.com/jonruttan/x-lang/pull/1678
+[#1679]: https://github.com/jonruttan/x-lang/pull/1679
+[#1681]: https://github.com/jonruttan/x-lang/pull/1681
+[#1682]: https://github.com/jonruttan/x-lang/pull/1682
+[#1684]: https://github.com/jonruttan/x-lang/pull/1684
+[#1685]: https://github.com/jonruttan/x-lang/pull/1685
+[#1686]: https://github.com/jonruttan/x-lang/pull/1686
+[#1687]: https://github.com/jonruttan/x-lang/pull/1687
+[#1688]: https://github.com/jonruttan/x-lang/pull/1688
+[#1690]: https://github.com/jonruttan/x-lang/pull/1690
+[#1693]: https://github.com/jonruttan/x-lang/pull/1693
+[#1694]: https://github.com/jonruttan/x-lang/pull/1694
+
 ## [0.73.0] - 2026-12-30
 
 **`Gif` writes GIF images.** ([#1677]) `x/codec/gif` gains an encoder
