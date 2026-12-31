@@ -35,6 +35,9 @@
   (static
     ; The marks of the fences on, innermost first.
     (%reader-fences (pair () ()))
+    ; Whether a fence has ended the input, so that what lies unread past
+    ; it is not taken for the end of the source (line).
+    (%reader-shut (pair #f ()))
 
     (method fence (self)
       (doc "The mark of the closing fence the reader's input is under, or nil when there is none. The fence is a token handler on this base's reader; a lang that reads the input through a tokenizer of its own asks here, and ends its input at the mark as well."
@@ -102,17 +105,20 @@
                             (let ((cell (first (Base cell (%base) (lit filein)))))
                               (%set-first! latched cell)
                               (flip! cell)
+                              (%set-first! (Reader %reader-shut) #t)
                               %token-eof)
                             ())
                           ())))
                 (onto (fn (_ handler top)
                         (if (pair? top) (pair handler top) (list handler top)))))
-            (let ((analysers (first analyse-cell)) (readers (first read-cell)))
+            (let ((analysers (first analyse-cell)) (readers (first read-cell))
+                  (shut (first (Reader %reader-shut))))
               (let ((fences (Reader %reader-fences))
                     (undo (fn (_)
                             (%set-first! (Reader %reader-fences) (rest (first (Reader %reader-fences))))
                             (%set-first! analyse-cell analysers)
                             (%set-first! read-cell readers)
+                            (%set-first! (Reader %reader-shut) shut)
                             (unless (null? (first latched))
                               (flip! (first latched))
                               (%set-first! latched ())))))
@@ -162,12 +168,16 @@
       (doc "The next line of the reader's input as a string, without its newline, or the end marker when the input is at its end. The line is read as one token, whatever it holds: prose is not read as forms, and a blank line is an empty string."
         (returns ANY "A string, or the end marker")
         (note "The line is taken from where the reader is, so a line read after a form begins just past that form.")
-        (note "A line ends at its newline. Text the input ends in with no newline is not a line: the answer there is the end marker.")
+        (note "A line ends at its newline, and the last at the end of the input: text the input ends in with no newline is a line.")
+        (note "Under a closing fence (with-fence) a line that begins with the mark is not a line: the input ends there, as it does for read, and the answer is the end marker until the fence is off.")
         (sample "(Reader with-fd fd (fn (_) (Reader line)))" "\"it's prose (so far\", when that is the first line on fd"))
       (let ((token (prim-ref (lit buf) (lit tok)))
+            (last-char (prim-ref (lit buf) (lit last-char)))
             (cell-of (prim-ref (lit type) (lit analyse-cell)))
-            (ts ((prim-ref (lit type) (lit by-atom)) ((prim-ref (lit type) (lit of)) "x"))))
+            (ts ((prim-ref (lit type) (lit by-atom)) ((prim-ref (lit type) (lit of)) "x")))
+            (marks (first (Reader %reader-fences))))
         (let ((read-cell ((prim-ref (lit type) (lit read-cell)) ts))
+              (mark (if (null? marks) () (first marks)))
               ; A reader callback: primitive `if` only.
               (state (fn (me buffer score chr)
                        (if (= chr #\newline) (%score-set score 1 buffer) me)))
@@ -176,6 +186,8 @@
                         (let ((n (%str-length t)))
                           (if (= n 0) t
                             (if (= (%str-ref t (- n 1)) #\newline) (%substring t 0 (- n 1)) t))))))
+              ; the first K of L
+              (take (fn (self l k) (if (if (= k 0) #t (null? l)) () (pair (first l) (self (rest l) (- k 1))))))
               ; Every type's analysers come off for the read, this one's
               ; put in their place: the longest token wins, and the run of
               ; whitespace a blank line begins is longer than the line.
@@ -186,21 +198,67 @@
                              (if (null? was) (self (rest l) acc)
                                (%seq (%set-first! cell (pair () (rest was)))
                                  (self (rest l) (pair (pair cell was) acc))))))))))
-          (let ((readers (first read-cell))
-                (saved (quiet (first (Base cell (%base) (lit type-alist))) ()))
-                (analyse-cell (cell-of ts)))
-            (let ((undo (fn (_)
-                          ((fn (self l)
-                             (if (null? l) ()
-                               (%seq (%set-first! (first (first l)) (rest (first l)))
-                                 (self (rest l)))))
-                           saved)
-                          (%set-first! read-cell readers))))
-              (%set-first! analyse-cell (pair (list state) (rest (first analyse-cell))))
-              (%set-first! read-cell (pair (list read) (rest readers)))
-              (let ((value (guard (e (undo) (error e)) ((prim-ref (lit io) (lit read))))))
-                (undo)
-                value))))))
+          ; UNDER A FENCE a line that begins with the mark is the fence's,
+          ; not a line.  The fences' handlers head this type's lists, one a
+          ; fence (with-fence): they stay on, and the line's own state
+          ; declines where the innermost mark is spelled out, so the fence
+          ; takes the mark and ends the input as it does for any reader.
+          (let ((start
+                  (if (null? mark) state
+                    (let ((n (%str-length mark)))
+                      ((fn (self i)
+                         (fn (_ buffer score chr)
+                           (if (= chr (%str-ref mark i))
+                             (if (= (+ i 1) n)
+                               ()
+                               (self (+ i 1)))
+                             (if (= chr #\newline) (%score-set score 1 buffer) state))))
+                       0))))
+                (fences ((fn (self l k) (if (null? l) k (self (rest l) (+ k 1)))) marks 0)))
+            (let ((readers (first read-cell))
+                  (analyse-cell (cell-of ts)))
+              (let ((fence-states (take (let ((top (first (first analyse-cell)))) (if (pair? top) top ())) fences))
+                    (fence-reads (take (let ((top (first readers))) (if (pair? top) top ())) fences))
+                    (saved (quiet (first (Base cell (%base) (lit type-alist))) ())))
+                (let ((undo (fn (_)
+                              ((fn (self l)
+                                 (if (null? l) ()
+                                   (%seq (%set-first! (first (first l)) (rest (first l)))
+                                     (self (rest l)))))
+                               saved)
+                              (%set-first! read-cell readers)))
+                      ; THE END OF THE INPUT ends a line as a newline does.
+                      ; A descriptor's end scores no token, so text the
+                      ; input ends in with no newline is left unread in the
+                      ; buffer: it is the last line.
+                      (last-line
+                        (fn (_)
+                          (let ((buffer (first (Base cell (%base) (lit buffer)))))
+                            (let ((cur (rest buffer)))
+                              (let ((end ((prim-ref (lit ptr) (lit ->int)) ((prim-ref (lit obj) (lit ->ptr)) ((prim-ref (lit obj) (lit ref)) cur 1))))
+                                    (int+ (prim-ref (lit int) (lit +)))
+                                    (int< (prim-ref (lit int) (lit <))))
+                                (let ((held ((fn (self p acc)
+                                               (if (int< p end)
+                                                 (%seq (%set-cell-int! cur (int+ p 1))
+                                                   (self (int+ p 1) (pair (last-char buffer) acc)))
+                                                 acc))
+                                             (%cell-int cur) ())))
+                                  ((prim-ref (lit buf) (lit reset)) buffer)
+                                  (if (null? held) %token-eof (bytes->str (%reverse held))))))))))
+                  (%set-first! analyse-cell
+                    (pair (pair start fence-states) (rest (first analyse-cell))))
+                  (%set-first! read-cell
+                    (pair ((fn (self l) (if (null? l) (list read) (pair (first l) (self (rest l))))) fence-reads)
+                          (rest readers)))
+                  (let ((value (guard (e (undo) (error e)) ((prim-ref (lit io) (lit read))))))
+                    (undo)
+                    (if (if (eq? value %token-eof)
+                          (if (first (Reader %reader-shut)) #f
+                            (< (%cell-int (first (Base cell (%base) (lit filein)))) 0))
+                          #f)
+                      (last-line)
+                      value)))))))))
 
     (method read (self)
       (doc "The next form from the reader's input, or the end marker when the input is at its end. A () in the input is a form; test the answer with eof?."

@@ -375,19 +375,69 @@ is read without being read as forms.
 ---
     ("prose (here" 3)
 
-### the input's end is the end marker, and text with no newline is not a line
+### the input's end ends the last line, and then is the end marker
 
 ```x
 (let ((fd (rs-pipe "a\nlast")))
   (let ((r (Reader with-fd fd
              (fn (_)
                (let ((a (Reader line)))
-                 (list a (Reader eof? (Reader line))))))))
+                 (let ((b (Reader line)))
+                   (list a b (Reader eof? (Reader line)) (Reader eof? (Reader line)))))))))
+    (File close fd)
+    r))
+```
+---
+    ("a" "last" #t #t)
+
+### an input that ends in a newline has no line after it
+
+```x
+(let ((fd (rs-pipe "a\n")))
+  (let ((r (Reader with-fd fd
+             (fn (_) (let ((a (Reader line))) (list a (Reader eof? (Reader line))))))))
     (File close fd)
     r))
 ```
 ---
     ("a" #t)
+
+### under a fence the lines end where one begins with the mark
+
+```x
+(do (def rs-lines
+      (fn (self acc)
+        (let ((l (Reader line)))
+          (if (Reader eof? l) (%reverse acc) (self (pair l acc))))))
+    (let ((fd (rs-pipe "one\n~~x\n\ntwo\n~~~\nafter\n")))
+      (let ((r (Reader with-fd fd
+                 (fn (_)
+                   (let ((in (Reader with-fence "~~~" (fn (_) (rs-lines ())))))
+                     (let ((rest-of-mark (Reader line)))
+                       (list in rest-of-mark (Reader line))))))))
+        (File close fd)
+        r)))
+```
+---
+    (("one" "~~x" "" "two") "" "after")
+
+### past the fence no line is read until the fence is off, and a mark that ends the input ends the lines
+
+```x
+(let ((fd (rs-pipe "one\n~~~\nafter")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((in (Reader with-fence "~~~"
+                           (fn (_)
+                             (let ((a (Reader line)))
+                               (list a (Reader eof? (Reader line)) (Reader eof? (Reader line))))))))
+                 (let ((rest-of-mark (Reader line)))
+                   (list in rest-of-mark (Reader line))))))))
+    (File close fd)
+    r))
+```
+---
+    (("one" #t #t) "" "after")
 
 ### lines and fenced blocks of one source are read in turn
 
