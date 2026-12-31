@@ -950,8 +950,6 @@
               (if (int= sign -1) (f-sub fzero mag) mag)))
           (first from-cell))))))
 
-(import x/type/class)
-
 (def-class Float ()
   (static
     (method float? (self (param x ANY "Value to test"))
