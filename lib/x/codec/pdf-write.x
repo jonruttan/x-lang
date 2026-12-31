@@ -31,7 +31,8 @@
 ; is that text.  A paragraph of one picture has lines of its own; a
 ; picture among text, in a heading or a cell, is set on the line, its
 ; bottom on the baseline, made smaller when it is taller than the text's
-; size.  A form's field is its value.  Raw HTML paints nothing: it is
+; size.  A form's field is a form field of the file's (ISO 32000-1, 12.7),
+; a widget on its line that the viewer draws.  Raw HTML paints nothing: it is
 ; held where it stands, in a marked-content sequence whose /Html (a
 ; block's) or /HtmlInline (an inline's) is its text.  Lengths
 ; are integers in thousandths of a point: a width in the tables times a
@@ -159,9 +160,9 @@
 ; TITLE INLINES) itself, or nil.  A picture is a piece (-1 () WIDTH LINK
 ; ENTRY IMAGE W H) of the state S's, set at SIZE: W by H in thousandths of
 ; a point, no taller than SIZE.  With S nil an image is its alternative
-; text.  Raw HTML is a piece (-2 () 0 LINK TEXT), as wide as nothing.  A
-; line may end after any chunk; the symbol break among the chunks ends
-; one.
+; text.  Raw HTML is a piece (-2 () 0 LINK TEXT), as wide as nothing, and
+; a form's field a piece (-3 () WIDTH LINK FIELD).  A line may end after
+; any chunk; the symbol break among the chunks ends one.
 (def %pw-chunks
   (fn (_ inlines base s size)
     (def codes ())
@@ -210,10 +211,9 @@
                 (do (end-piece!) (set! link x)
                     (walk (List ref 3 x) style)
                     (end-piece!) (set! link ())))
-              ((List includes? (first x) (list (lit image) (lit html-inline)))
+              ((List includes? (first x) (list (lit image) (lit html-inline) (lit field)))
                 ((fn (_ p) (match ((null? p) (walk (List ref 3 x) style)) (#t (do (end-piece!) (set! pieces (pair p pieces))))))
                  (%pw-placed-piece s x link size)))
-              ((eq? (first x) (lit field)) (when (str? (List ref 3 x)) (text! (List ref 3 x) style)))
               (#t ())))
           (first l))
          (walk (rest l) style))))
@@ -258,7 +258,29 @@
 (def %pw-placed-piece
   (fn (_ s x link size)
     (match ((eq? (first x) (lit html-inline)) (list -2 () 0 link (List ref 1 x)))
+           ((eq? (first x) (lit field)) (list -3 () (%pw-field-wide x) link x))
            (#t (%pw-picture-piece s x link size)))))
+; The width of TEXT in Helvetica, in thousandths of the size.
+(def %pw-text-wide
+  (fn (_ text)
+    (def p (str->ptr text))
+    (def n (str-byte-len text))
+    ((fn (self i w) (match ((int< i n) ((fn (_ at) (self (rest at) (int+ w (%pw-wide 0 (%pw-code (first at)))))) (%pw-cp p i n))) (#t w)))
+     0 0)))
+; The width of the FIELD's box in thousandths of the size: a check box or
+; a radio button one square, a hidden field none, a button its label's, a
+; select its widest option's, any other as wide as its value or 20 digits
+; (HTML's default size and cols), each but the square and the hidden with
+; half the size beside its text.
+(def %pw-field-wide
+  (fn (_ field)
+    (def type (List ref 1 field))
+    (def value (match ((str? (List ref 3 field)) (List ref 3 field)) (#t "")))
+    (match ((List includes? type (list (lit checkbox) (lit radio))) 1000)
+           ((eq? type (lit hidden)) 0)
+           ((List includes? type (list (lit submit) (lit button))) (int+ 500 (%pw-text-wide value)))
+           ((eq? type (lit select)) (int+ 500 (List fold (fn (_ m o) (%pw-max m (%pw-text-wide (rest o)))) 0 (List ref 5 field))))
+           (#t (int+ 500 (%pw-max (%pw-text-wide value) (int* 20 (%pw-wide 0 48))))))))
 (def %pw-chunk-width(fn (_ chunk) (List fold (fn (_ w piece) (int+ w (List ref 2 piece))) 0 chunk)))
 ; The space after CHUNK: its last piece's font's, so a styled word's space
 ; is the plain text's when plain text follows the word in its chunk, and
@@ -283,8 +305,9 @@
 ; --- pages ------------------------------------------------------------------
 ; The state a document is set in: a vector of where the next line's top is,
 ; the page being set as content strings most recent first, the pages
-; done, each (CONTENT ANNOTATIONS PICTURES), the page being set's link
-; annotations most recent first, the bars of the quotes open, each
+; done, each (CONTENT ANNOTATIONS PICTURES WIDGETS), the page being set's
+; link annotations and its fields' widgets, each (widget . DICT), most
+; recent first, the bars of the quotes open, each
 ; (X . TOP), the innermost first, the image files given, each (DEST .
 ; FILE), the pictures made from them, each (DEST . ENTRY) most recent
 ; first, and the numbers of the pictures the page being set shows.
@@ -314,7 +337,11 @@
 (def %pw-page!
   (fn (_ s)
     (List for-each (fn (_ bar) (%pw-bar! s (first bar) (rest bar))) (obj-ref s 5))
-    (obj-set! s 3 (pair (list (%str-concat (List reverse (obj-ref s 2))) (%str-concat (List reverse (obj-ref s 4))) (List reverse (obj-ref s 8)))
+    (def widget? (fn (_ a) (pair? a)))
+    (obj-set! s 3 (pair (list (%str-concat (List reverse (obj-ref s 2)))
+                              (%str-concat (List reverse (List filter (fn (_ a) (not (widget? a))) (obj-ref s 4))))
+                              (List reverse (obj-ref s 8))
+                              (List reverse (List map rest (List filter widget? (obj-ref s 4)))))
                         (obj-ref s 3)))
     (obj-set! s 4 ())
     (obj-set! s 8 ())
@@ -362,14 +389,66 @@
                                        (match ((null? prev) acc)
                                               (#t (pair (list 0 () (%pw-space prev) (%pw-between prev (first l))) acc))))))))
        chunks () ()))
+    ; A field's widget, (widget . DICT), onto ACC.
+    (def widget
+      (fn (_ piece at acc)
+        (match ((int= (first piece) -3) (pair (pair (lit widget) (%pw-widget (List ref 4 piece) at (int+ at (int* (List ref 2 piece) size)) y size)) acc))
+               (#t acc))))
     ((fn (self l at link from acc)
        (def close (fn (_ to) (match ((null? link) acc) (#t (pair (%pw-annotation from to y size link) acc)))))
        (match ((null? l) (List reverse (close at)))
               (#t ((fn (_ piece next)
-                     (match ((same? (List ref 3 piece) link) (self (rest l) next link from acc))
-                            (#t (self (rest l) next (List ref 3 piece) at (close at)))))
+                     (match ((same? (List ref 3 piece) link) (self (rest l) next link from (widget piece at acc)))
+                            (#t (self (rest l) next (List ref 3 piece) at (widget piece at (close at))))))
                    (first l) (int+ at (int* (List ref 2 (first l)) size))))))
      pieces x () x ())))
+; Field types by name, and the names of a form's methods and encodings.
+(def %pw-field-names
+  (list (pair (lit text) "text") (pair (lit search) "search") (pair (lit password) "password") (pair (lit email) "email")
+        (pair (lit url) "url") (pair (lit number) "number") (pair (lit hidden) "hidden") (pair (lit file) "file")
+        (pair (lit textarea) "textarea") (pair (lit checkbox) "checkbox") (pair (lit radio) "radio") (pair (lit select) "select")
+        (pair (lit submit) "submit") (pair (lit button) "button")
+        (pair (lit get) "get") (pair (lit post) "post") (pair (lit multipart) "multipart") (pair (lit urlencoded) "urlencoded")))
+(def %pw-field-name
+  (fn (_ sym) ((fn (_ hit) (match ((null? hit) "text") (#t (rest hit)))) (List find (fn (_ e) (eq? (first e) sym)) %pw-field-names))))
+; The widget annotation of the field FIELD, (field TYPE NAME VALUE ON
+; OPTIONS FORM), over the baseline Y from X1 to X2 at SIZE, a form field
+; of its own (ISO 32000-1, 12.7): a check box or radio button a button
+; field whose /Opt is its value and whose state is /Yes when it is on, a
+; submit or other button a push button whose caption is its value, a
+; select a combo box of its options, any other a text field whose value
+; is /V, a password's, a textarea's and a file's flagged so; a hidden
+; field hidden.  /XType, its type, and /XForm, its form (INDEX ACTION
+; METHOD ENCODING), are keys of this writer's; a submit button submits to
+; the form's action.  The viewer draws the field (/NeedAppearances).
+(def %pw-widget
+  (fn (_ field x1 x2 y size)
+    (def type (List ref 1 field))
+    (def value (match ((str? (List ref 3 field)) (List ref 3 field)) (#t "")))
+    (def form (List ref 6 field))
+    (def ts (fn (_ key t) (match ((str? t) (Str8 append "/" key (%pw-text-string t))) (#t ""))))
+    (def state (match ((List ref 4 field) "/Yes") (#t "/Off")))
+    (Str8 append
+      "<</Type/Annot/Subtype/Widget/Rect[" (%pw-number x1) " " (%pw-number (int- y (int* size 200))) " "
+      (%pw-number x2) " " (%pw-number (int+ y (int* size 800))) "]/F " (match ((eq? type (lit hidden)) "2") (#t "4"))
+      (ts "T" (List ref 2 field)) "/XType/" (%pw-field-name type)
+      (match ((List includes? type (list (lit checkbox) (lit radio)))
+               (Str8 append "/FT/Btn/V" state "/AS" state "/Opt[" (%pw-text-string value) "]"
+                            (match ((eq? type (lit radio)) "/Ff 49152") (#t ""))))
+             ((List includes? type (list (lit submit) (lit button)))
+               (Str8 append "/FT/Btn/Ff 65536/MK<</CA" (%pw-text-string value) ">>"
+                            (match ((match ((eq? type (lit submit)) (not (null? form))) (#t #f))
+                                     (Str8 append "/A<</S/SubmitForm/F" (%pw-text-string (List ref 1 form))
+                                                  "/Flags " (match ((eq? (List ref 2 form) (lit get)) "12") (#t "4")) ">>"))
+                                   (#t ""))))
+             ((eq? type (lit select)) (Str8 append "/FT/Ch/Ff 131072" (ts "V" value)))
+             (#t (Str8 append "/FT/Tx" (ts "V" value)
+                              (match ((eq? type (lit password)) "/Ff 8192") ((eq? type (lit textarea)) "/Ff 4096") ((eq? type (lit file)) "/Ff 1048576") (#t "")))))
+      (match ((null? (List ref 5 field)) "")
+             (#t (Str8 append (match ((eq? type (lit select)) "/Opt[") (#t "/XOpt[")) (%str-concat (List map (fn (_ o) (Str8 append "[" (%pw-text-string (first o)) (%pw-text-string (rest o)) "]")) (List ref 5 field))) "]")))
+      (match ((null? form) "")
+             (#t (Str8 append "/XForm[" (Str8 str (first form)) " " (%pw-text-string (List ref 1 form)) " /" (%pw-field-name (List ref 2 form)) " /" (%pw-field-name (List ref 3 form)) "]")))
+      "/DA(/F0 " (Str8 str size) " Tf 0 g)>>")))
 ; The operators that show a line's chunks from X on the baseline Y at
 ; SIZE: a font named when it changes, a space between chunks, and each
 ; picture between text objects, its bottom on the baseline.
@@ -408,6 +487,7 @@
         (when open? (set! out (pair " ET\n" out)) (set! open? #f))
         (set! font -1)
         (match ((int= (first p) -2) (set! out (pair (%pw-raw "HtmlInline" (List ref 4 p) at y) out)))
+               ((int= (first p) -3) (set! at (int+ at (int* (List ref 2 p) size))))
                (#t (do (set! out (pair (%pw-span (List ref 4 p) (List ref 5 p) at y (List ref 6 p) (List ref 7 p)) out))
                        (set! at (int+ at (List ref 6 p))))))))
     ((fn (self l prev)
@@ -825,28 +905,31 @@
 (def %pw-stream
   (fn (_ dict r)
     (list (Str8 append "<<" dict "/Length " (Str8 str (List ref 2 r)) ">>\nstream\n") r "\nendstream")))
-; The bodies of PAGES, each (CONTENT ANNOTATIONS PICTURES): a page, the
+; The bodies of PAGES, each (CONTENT ANNOTATIONS PICTURES WIDGETS): a page, the
 ; object 14 + 2K for the page K from 0, and its content after it.  A page's
-; resources name the pictures it shows, NUMBERS each picture's object.
+; resources name the pictures it shows, NUMBERS each picture's object, and
+; its annotations its fields' widgets, WS each page's widgets' objects.
 (def %pw-page-bodies
-  (fn (_ pages numbers)
+  (fn (_ pages numbers ws)
     (def xobjects
       (fn (_ shown)
         (match ((null? shown) "")
                (#t (Str8 append "/XObject<<"
                                 (%str-concat (List map (fn (_ i) (Str8 append "/Im" (Str8 str i) " " (Str8 str (List ref (int- i 1) numbers)) " 0 R")) shown))
                                 ">>")))))
-    ((fn (self l k)
+    ((fn (self l k ws)
        (match ((null? l) ())
               (#t (pair (Str8 append "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]"
-                                     (match ((str=? (List ref 1 (first l)) "") "") (#t (Str8 append "/Annots[" (List ref 1 (first l)) "]")))
+                                     ((fn (_ annots) (match ((str=? annots "") "") (#t (Str8 append "/Annots[" annots "]"))))
+                                      (Str8 append (List ref 1 (first l))
+                                                   (%str-concat (List map (fn (_ n) (Str8 append " " (Str8 str n) " 0 R")) (first ws)))))
                                      "/Contents " (Str8 str (int+ 15 (int* 2 k)))
                                      " 0 R/Resources<</Font<</F0 3 0 R/F1 5 0 R/F2 7 0 R/F3 9 0 R/F4 11 0 R>>"
                                      (xobjects (List ref 2 (first l)))
                                      ">>>>")
                         (pair (Str8 append "<</Length " (Str8 str (Str8 length (first (first l)))) ">>\nstream\n" (first (first l)) "endstream")
-                              (self (rest l) (int+ k 1)))))))
-     pages 0)))
+                              (self (rest l) (int+ k 1) (rest ws)))))))
+     pages 0 ws)))
 ; The bodies of PICTURES, NUMBERS each one's first object: its image, and
 ; its mask, the object after it, when it has one.
 (def %pw-picture-bodies
@@ -862,21 +945,37 @@
                        (self (rest ps) (rest ns))))
                    (List ref 2 (first ps))))))
      pictures numbers)))
-; The file of PAGES, each (CONTENT ANNOTATIONS PICTURES), in order, with
+; Each of PAGES' widgets' objects, numbered from N in order.
+(def %pw-widget-numbers
+  (fn (self pages n)
+    (match ((null? pages) ())
+           (#t ((fn (_ k) (pair (List map (fn (_ i) (int+ n i)) (List range 0 k)) (self (rest pages) (int+ n k))))
+                (List length (List ref 3 (first pages))))))))
+; The catalogue, its /AcroForm naming the widgets' objects NUMBERS when
+; there are any, the viewer to draw their fields in Helvetica.
+(def %pw-catalogue
+  (fn (_ numbers)
+    (match ((null? numbers) "<</Type/Catalog/Pages 2 0 R>>")
+           (#t (Str8 append "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields["
+                            (Str8 join " " (List map (fn (_ n) (Str8 append (Str8 str n) " 0 R")) numbers))
+                            "]/NeedAppearances true/DA(/F0 11 Tf 0 g)/DR<</Font<</F0 3 0 R>>>>>>>>")))))
+; The file of PAGES, each (CONTENT ANNOTATIONS PICTURES WIDGETS), in order, with
 ; TITLE or nil and PICTURES, each (W H STREAMS), in the order numbered.
 (def %pw-file
   (fn (_ pages title pictures)
     (def count (List length pages))
     ; The objects, numbered from 1: the catalogue, the page tree, five fonts
     ; and their descriptors, the information, a page and its content for
-    ; each page, then each picture's streams, its mask after it.  A body is
-    ; its text, or a stream's (HEAD REGION TAIL).
+    ; each page, then each picture's streams, its mask after it, then each
+    ; field's widget.  A body is its text, or a stream's (HEAD REGION TAIL).
     (def numbers
       ((fn (self l n) (match ((null? l) ()) (#t (pair n (self (rest l) (int+ n (List length (List ref 2 (first l)))))))))
        pictures (int+ 14 (int* 2 count))))
+    (def widgets (List flat-map (fn (_ p) (List ref 3 p)) pages))
+    (def ws (%pw-widget-numbers pages (List fold (fn (_ n p) (int+ n (List length (List ref 2 p)))) (int+ 14 (int* 2 count)) pictures)))
     (def bodies
       (List append
-        (list "<</Type/Catalog/Pages 2 0 R>>"
+        (list (%pw-catalogue (List flat-map (fn (_ l) l) ws))
               (Str8 append "<</Type/Pages/Count " (Str8 str count) "/Kids["
                            (Str8 join " " (List map (fn (_ k) (Str8 append (Str8 str (int+ 14 (int* 2 k))) " 0 R")) (List range 0 count)))
                            "]>>"))
@@ -889,8 +988,9 @@
              (List ref f %pw-fonts)))
           (List range 0 5))
         (list (match ((null? title) "<<>>") (#t (Str8 append "<</Title" (%pw-text-string title) ">>"))))
-        (%pw-page-bodies pages numbers)
-        (%pw-picture-bodies pictures numbers)))
+        (%pw-page-bodies pages numbers ws)
+        (%pw-picture-bodies pictures numbers)
+        widgets))
     (def w (Bytes writer))
     (Bytes put w "%PDF-1.4\n")
     ; Each object where it starts in the file, in order.
@@ -919,7 +1019,7 @@
   (static
     (method bytes (self (param blocks LIST "A document's blocks")
                         . (param more ANY "Optionally the document's title for the file's /Info, or nil; then the image files, each (DEST . FILE): the bytes of the file an image's destination DEST names, a region (BUF START LEN)"))
-      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination, its title the /Contents. A code block with an info string has each line in a /Code marked-content sequence holding it as /Info. An image whose file is given and is a JPEG, PNG or GIF is a picture, a CSS pixel a pixel: on lines of its own when it is a paragraph alone, made smaller to fit the width and a page, else on its line, its bottom on the baseline, made smaller to the text's size; its alternative text its /Alt, its destination its /Src and its title its /Title; any other image is its alternative text. A field is its value. Raw HTML paints nothing and is held where it stands, its text the /Html (a block's) or /HtmlInline (an inline's) of a marked-content sequence."
+      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination, its title the /Contents. A code block with an info string has each line in a /Code marked-content sequence holding it as /Info. An image whose file is given and is a JPEG, PNG or GIF is a picture, a CSS pixel a pixel: on lines of its own when it is a paragraph alone, made smaller to fit the width and a page, else on its line, its bottom on the baseline, made smaller to the text's size; its alternative text its /Alt, its destination its /Src and its title its /Title; any other image is its alternative text. A form's field is a form field on its line, drawn by the viewer: a check box or radio button a button field, a submit or other button a push button (a submit button submitting to its form's action), a select a combo box, any other a text field, its type and form kept in /XType and /XForm. Raw HTML paints nothing and is held where it stands, its text the /Html (a block's) or /HtmlInline (an inline's) of a marked-content sequence."
         (returns LIST "(BUF START LENGTH): the file")
         (example "(do (import x/codec/pdf-text) (def r (PdfWrite bytes (list (list 'heading 1 (list \"Hi\")) (list 'paragraph (list \"a \" (list 'strong (list \"b\")) \" c\"))) \"T\")) (list (PdfText title (first r) (List ref 2 r)) (PdfText parse (first r) (List ref 2 r))))" "(\"T\" (('heading 1 (\"Hi\")) ('paragraph (\"a \" ('strong (\"b\")) \" c\"))))"))
       (def s (%pw-state (match ((null? more) ()) ((null? (rest more)) ()) (#t (first (rest more))))))

@@ -456,6 +456,22 @@ extent can be counted.
 ---
     (('paragraph ("before")) ('html-block "<div class=\"a (b)\">\n  x \\ y\n</div>") ('paragraph ("a " ('html-inline "<b>") "bold" ('html-inline "</b>") " and " ('link "/u" () ("go" ('html-inline "<br>"))))) ('paragraph (('html-inline "<span>é</span>"))) ('paragraph ("after")))
 
+### a form's fields are read back as fields where they stood: each type, its name, value, state, options and form
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %ptf-form (list 0 "/s" (lit get) (lit urlencoded)))
+  (def %ptf-r (PdfWrite bytes (list (list (lit paragraph) (list "Name: " (list (lit field) (lit text) "q" "" #f () %ptf-form) " " (list (lit field) (lit submit) () "Go" #f () %ptf-form)))
+                                    (list (lit paragraph) (list (list (lit field) (lit checkbox) "agree" "yes" #t () %ptf-form) " I agree " (list (lit field) (lit radio) "c" "red" #f () ())))
+                                    (list (lit paragraph) (list "Pick " (list (lit field) (lit select) "s" "b" #f (list (pair "a" "Apple") (pair "b" "Banana")) (list 1 "/p" (lit post) (lit multipart)))
+                                                                " " (list (lit field) (lit hidden) "h" "x1" #f () ()) (list (lit field) (lit password) "pw" "" #f () ())))
+                                    (list (lit paragraph) (list (list (lit field) (lit textarea) "t" "line one\nline (two)" #f () ())))
+                                    (list (lit paragraph) (list (list (lit field) (lit button) () "v" #f (list (pair "v" "Press me")) ()))))))
+  (PdfText parse (first %ptf-r) (List ref 2 %ptf-r)))
+```
+---
+    (('paragraph ("Name: " ('field 'text "q" "" #f () (0 "/s" 'get 'urlencoded)) " " ('field 'submit () "Go" #f () (0 "/s" 'get 'urlencoded)))) ('paragraph (('field 'checkbox "agree" "yes" #t () (0 "/s" 'get 'urlencoded)) " I agree " ('field 'radio "c" "red" #f () ()))) ('paragraph ("Pick " ('field 'select "s" "b" #f (("a" . "Apple") ("b" . "Banana")) (1 "/p" 'post 'multipart)) " " ('field 'hidden "h" "x1" #f () ()) ('field 'password "pw" "" #f () ()))) ('paragraph (('field 'textarea "t" "line one\nline (two)" #f () ()))) ('paragraph (('field 'button () "v" #f (("v" . "Press me")) ()))))
+
 ### an image XObject painted is a picture where it stands, with the /Alt of the marked content around it, inline or named in /Properties
 
 ```x
