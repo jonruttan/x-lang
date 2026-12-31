@@ -94,9 +94,8 @@ jobs:
           echo "tested=$tested" >> "$GITHUB_OUTPUT"
 
   # The 32-bit arm leg: the suite inside a linux/arm/v7 container on the
-  # arm64 runner, whose kernel executes it natively (CONFIG_COMPAT).  QEMU is
-  # registered only on a host whose cores cannot, since a registered qemu-arm
-  # takes every 32-bit binary over, native-capable host or not.
+  # arm64 runner, whose kernel executes it natively (CONFIG_COMPAT; QEMU is
+  # not installed, since a registered qemu-arm would take the binaries over).
   # It gates: a 32-bit regression fails the run, so a PR goes red and the
   # reuse job finds no passing run to carry onto main.  The stress lane
   # stays off: its heaps are sized for a 64-bit address space.
@@ -108,30 +107,18 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      # Some ubuntu-24.04-arm hosts cannot execute 32-bit arm binaries: their
-      # cores have no AArch32, and the container's shell fails with "exec
-      # format error".  On such a host the job registers qemu-arm and runs
-      # the suite emulated, which is slower; the annotation says so.
+      # Some ubuntu-24.04-arm hosts cannot execute 32-bit arm binaries: the
+      # container's shell fails with "exec format error" within seconds.
+      # This step names that runner fault, so it is not read as a 32-bit
+      # regression, and prints what the host says of itself.
+      # arm-rerun.yml finds the fault by this step's name and re-runs the
+      # job, which draws another host.
       - name: Check the runner executes 32-bit arm
-        id: native
         run: |
-          lscpu | grep -E '^(Model name|Vendor ID|Architecture)' || true
-          if docker run --rm --platform linux/arm/v7 debian:bookworm true; then
-            echo "able=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=Runner lacks 32-bit arm::this ubuntu-24.04-arm host cannot execute linux/arm/v7 binaries natively; the suite runs under qemu-arm."
-            echo "able=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Register qemu-arm
-        if: steps.native.outputs.able != 'true'
-        uses: docker/setup-qemu-action@v4
-        with:
-          platforms: arm
-      - name: Check the container runs
-        if: steps.native.outputs.able != 'true'
-        run: |
+          uname -r
+          lscpu | grep -E '^ *(Model name|Stepping|CPU op-mode)' || true
           if ! docker run --rm --platform linux/arm/v7 debian:bookworm true; then
-            echo "::error title=Runner lacks 32-bit arm::this host cannot execute linux/arm/v7 binaries, natively or under qemu-arm; no spec ran."
+            echo "::error title=Runner lacks 32-bit arm::this ubuntu-24.04-arm host cannot execute linux/arm/v7 binaries (exec format error); no spec ran. The job is re-run on another host, up to three attempts."
             exit 1
           fi
       - name: Build and test in a 32-bit container

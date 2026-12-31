@@ -1,0 +1,55 @@
+name: Re-run arm/v7 on another host
+
+# Some ubuntu-24.04-arm hosts cannot execute 32-bit arm binaries, and the
+# arm/v7 job of ci.yml then fails in its runner check, before any spec.
+# This re-runs that one job, which draws another host.  A job that failed in
+# any other step is left alone, so a 32-bit regression is never retried.
+# GitHub accepts a re-run only once the whole run has completed, and takes
+# this workflow from the default branch.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    name: re-run the arm/v7 job
+    # Three attempts in all, those started by hand included.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          job=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '
+            .jobs[] | select(.name == "specs (linux/arm/v7)")
+            | select(any(.steps[]; .name == "Check the runner executes 32-bit arm"
+                                   and .conclusion == "failure")) | .id')
+          if [ -z "$job" ]; then
+            echo "run $RUN did not fail in the arm/v7 runner check: nothing to re-run"
+            exit 0
+          fi
+          # A re-run joins its ref's concurrency group, where on a pull
+          # request it would cancel the run of a newer push.
+          if [ "$EVENT" = pull_request ]; then
+            latest=$(gh run list --repo "$REPO" --workflow ci.yml --event "$EVENT" \
+                       --branch "$BRANCH" --limit 1 --json databaseId --jq '.[0].databaseId')
+            if [ "$latest" != "$RUN" ]; then
+              echo "run $RUN is superseded by $latest: not re-run"
+              exit 0
+            fi
+          fi
+          echo "attempt $ATTEMPT drew a host without 32-bit arm: re-running job $job"
+          gh api -X POST "repos/$REPO/actions/jobs/$job/rerun"
