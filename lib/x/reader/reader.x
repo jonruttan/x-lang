@@ -39,7 +39,7 @@
     (method fence (self)
       (doc "The mark of the closing fence the reader's input is under, or nil when there is none. The fence is a token handler on this base's reader; a lang that reads the input through a tokenizer of its own asks here, and ends its input at the mark as well."
         (returns ANY "The innermost mark, a string, or nil")
-        (example "(Reader fence)" "()")
+        (example "(null? (Reader fence))" "#t")
         (sample "(Reader with-fence \"~~~\" (fn (_) (Reader fence)))" "\"~~~\"")
         (see with-fence))
       (let ((marks (first (Reader %reader-fences))))
