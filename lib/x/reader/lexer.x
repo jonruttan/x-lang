@@ -32,7 +32,7 @@
 (import x/type/base)
 (import x/type/buf)
 (import x/protocol/str/str8)
-(import x/core/doors buf-tok char->int heap-collect image-recache-hook! image-transient! int+ int- int< int= int>> int->char obj->ptr obj-ref ptr->int str-byte-len str-byte-ref str-make tok-read-str)
+(import x/core/doors buf-tok char->int heap-collect image-recache-hook! image-transient! int+ int- int< int= int>> obj->ptr obj-ref ptr->int str-byte-len str-byte-ref str-make tok-read-str)
 (import x/type/dict)
 
 (def-class Lexer ()
@@ -64,6 +64,8 @@
     (example "(null? ((new Lexer) marks))" "#t"))
   (doc (hit ()) "A cell the closing-fence type's read handler sets when it ends an input; nil while the base is"
     (example "(null? ((new Lexer) hit))" "#t"))
+  (doc (stop ()) "The base's stop type, which ends a read of a text after one token, as (CELL ANALYSER . SEEN): its analyser cell, the analyser the cell is given for such a read, and what the analyser noted; nil while the base is"
+    (example "(null? ((new Lexer) stop))" "#t"))
   (doc (pull ()) "The closures read-token and unread! call, as (READ . UNREAD), made by with-input for the length of its thunk; nil outside one"
     (example "(null? ((new Lexer) pull))" "#t"))
 
@@ -109,7 +111,7 @@
       (returns ANY "thunk's result")
       (note "Between two tokens nothing of the input is held back from the session's reader: the bytes this lexer read ahead are in the reader's buffer, so another lexer's with-input, (Reader line) or (Reader unread!) may come between two reads.")
       (note "The fence is seen where a token begins, and the longest match wins as it does between rules: a mark inside a string or a comment is that token's text, and a rule that reads the mark and more reads past it.")
-      (note "The descriptor's end ends the last token as a byte that is no part of it would: a token the next byte would have ended is taken there. A rule that ends a token only at the end of a text (until's to-end) is not ended by it.")
+      (note "The descriptor's end ends the last token as the end of a text does (read-str): a run with no byte after it is taken, and so is a span its close never ended, where its rule says so (until's to-end).")
       (sample "(Reader with-fd fd (fn (_) (l with-input (fn (_) (l read-token)))))" "the first token on fd")
       (see read-token) (see read-input))
     (import x/reader/reader)
@@ -141,91 +143,110 @@
                              ()))
                          (%cell-int cur)))))))
         (let ((was (%cell-int own))
-              ; THE END OF A DESCRIPTOR.  The engine takes a token when a
-              ; state accepts it, and most states accept on the byte after
-              ; the token.  A text's end is scored as such a byte; a
-              ; descriptor's is not, so the token that touches the end is
-              ; dropped and a shorter rule reads its first byte instead.
-              ; The read under which the descriptor ends is therefore read
-              ; again: its bytes go back with one byte behind them that no
-              ; token holds, a NUL, which ends the last token as any byte
-              ; would and is never answered.  ENDED is nil, or whether that
-              ; byte is still unread.
-              (ended (pair () ()))
-              (nul (int->char 0))
-              (unread (fn (_ b)
-                        (int- (ptr->int (obj->ptr (obj-ref (rest b) 1))) (%cell-int (rest b)))))
-              ; the last unread byte of buffer B taken off it
-              (trim (fn (_ b)
-                      (let ((cur (rest b)))
-                        (let ((end (ptr->int (obj->ptr (obj-ref cur 1)))))
-                          (let ((held ((fn (self p acc)
-                                         (if (int< p end)
-                                           (do (%set-cell-int! cur (int+ p 1))
-                                               (self (int+ p 1) (pair (last-char b) acc)))
-                                           acc))
-                                       (%cell-int cur) ())))
-                            ((prim-ref (lit buf) (lit reset)) b)
-                            ((fn (self l) (if (null? l) () (do (self (rest l)) (append b (first l)))))
-                             (if (null? held) () (rest held)))))))))
+              ; THE END OF A DESCRIPTOR.  The engine takes a token at the end
+              ; of a text wherever its rule scored it: a run with no byte
+              ; after it, a span its close never ended (until's to-end).  A
+              ; descriptor's end scores nothing, so the token that touches it
+              ; is lost and a shorter rule reads its first byte.  Once the
+              ; descriptor has ended, what is unread is all there is: it is
+              ; read as a text (TAIL), a token a read, and ENDED says so.  A
+              ; session whose input had ended before the lend starts there.
+              (ended (pair (int< (%cell-int in) 0) ()))
+              (stop (self stop))
+              (flip (fn (_) (%set-cell-int! own (- (- 0 (%cell-int own)) 1)))))
           (def text-of
             (fn (_ t) (if (pair? t) (if (pair? (rest t)) (if (str? (first (rest t))) (first (rest t)) "") "") "")))
+          ; The unread bytes of the session's buffer as a text, left unread.
+          (def unread-text
+            (fn (_)
+              (let ((cur (rest sbuf)))
+                (let ((end (ptr->int (obj->ptr (obj-ref cur 1)))) (at (%cell-int cur)))
+                  (let ((held ((fn (self p acc)
+                                 (if (int< p end)
+                                   (do (%set-cell-int! cur (int+ p 1))
+                                       (self (int+ p 1) (pair (last-char sbuf) acc)))
+                                   acc))
+                               at ())))
+                    (%set-cell-int! cur at)
+                    (bytes->str (%reverse held)))))))
+          ; N unread bytes of the session's buffer taken.
+          (def step
+            (fn (_ n) (let ((cur (rest sbuf))) (%set-cell-int! cur (int+ (%cell-int cur) n)))))
+          (def lexer self)
+          ; One token of the text the session's buffer holds, or a span the
+          ; rules drop.  The stop type (%stop-type!) is given its analyser
+          ; for the read: it notes where the first token began, and takes
+          ; the rest of the text where the second would begin, so the read
+          ; ends there and what the first token took is known.  With no
+          ; second token the first ran to the end of the text -- or no rule
+          ; read its first byte, and nothing is taken: a skip rule's token
+          ; leaves no trace, so a text whose first byte a skip rule reads
+          ; was taken whole.
+          (def tail
+            (fn (self)
+              (let ((text (unread-text)) (cell (first stop)) (seen (rest (rest stop))))
+                (if (int= (str-byte-len text) 0) %token-eof
+                  (let ((top (first cell)))
+                    (%set-first! seen ())
+                    (%set-first! (rest seen) ())
+                    (%set-first! cell (pair (first (rest stop)) (rest top)))
+                    (let ((ts (guard (e (do (%set-first! cell top) (error e)))
+                                (tok-read-str raw text))))
+                      (%set-first! cell top)
+                      (let ((took (first (rest seen))) (fenced? (first hit)))
+                        ; the fence's handler latched an input already ended
+                        (if fenced? (flip) ())
+                        (match
+                          ; a fence where the second token would begin is
+                          ; met again by the next read
+                          ((not (null? took))
+                            (do (%set-first! hit #f)
+                                (step took)
+                                (if (if (null? ts) #t (eq? (first ts) dropped)) (self) (first ts))))
+                          (fenced? (do (step (str-byte-len mark)) %token-eof))
+                          ((not (null? ts))
+                            (do (step (str-byte-len text))
+                                (if (eq? (first ts) dropped) %token-eof (first ts))))
+                          ((Lexer %skips? (lexer rules) (char->int (str-byte-ref text 0)))
+                            (do (step (str-byte-len text)) %token-eof))
+                          (#t %token-eof)))))))))
           (def pull
             (fn (self)
-              ; past a fence nothing is read: what lies there is the session's
-              (if (first hit) %token-eof
-                (do (pour sbuf cbuf)
-                    (match
-                      ((null? (first ended))
-                        (let ((t (ev raw form)))
-                          (if (if (first hit) #f (int< (%cell-int own) 0))
-                            ; the descriptor ended under this read
-                            (do (pour cbuf sbuf)
-                                (Reader unread! (text-of t))
-                                (append sbuf nul)
-                                (%set-first! ended #t)
-                                (self))
-                            (do (pour cbuf sbuf)
-                                (if (eq? t dropped) (self) t)))))
-                      ; nothing is left but the byte behind the end
-                      ((int= (unread cbuf) (if (eq? (first ended) #t) 1 0))
-                        (do (pour cbuf sbuf) %token-eof))
-                      (#t
-                        (let ((t (ev raw form)))
-                          (if (int= (unread cbuf) 0) (%set-first! ended (lit taken)) ())
-                          (pour cbuf sbuf)
-                          (match
-                            ((eq? t dropped) (self))
-                            ; the byte behind the end, read as a token of its own
-                            ((if (eq? (first ended) (lit taken)) (if (pair? t) (int= (str-byte-len (text-of t)) 0) #f) #f)
-                              %token-eof)
-                            (#t t)))))))))
+              (match
+                ; past a fence nothing is read: what lies there is the session's
+                ((first hit) %token-eof)
+                ((first ended) (tail))
+                (#t
+                  (do (pour sbuf cbuf)
+                      (let ((t (ev raw form)))
+                        (pour cbuf sbuf)
+                        (if (if (first hit) #f (int< (%cell-int own) 0))
+                          ; the descriptor ended under this read: what it
+                          ; took goes back, to be read as the end of a text
+                          (do (Reader unread! (text-of t))
+                              (%set-first! ended #t)
+                              (self))
+                          (if (eq? t dropped) (self) t))))))))
           ; Text goes back on the session's reader (Reader unread!).  A fence
           ; the reads ran to took its mark off the input and ended it: the
           ; mark goes back behind the text and the input is open again, so
-          ; the reads after this one meet the fence where it is.  Past the
-          ; descriptor's end the byte behind it goes back too, if a read
-          ; took it.
+          ; the reads after this one meet the fence where it is.  A fence met
+          ; past the descriptor's end left the input ended.
           (def back
             (fn (_ text)
               (if (first hit)
-                (do (%set-cell-int! own (- (- 0 (%cell-int own)) 1))
+                (do (if (first ended) () (flip))
                     (%set-first! hit #f)
                     (Reader unread! (Str8 append text mark)))
-                (do (Reader unread! text)
-                    (if (eq? (first ended) (lit taken))
-                      (do (append sbuf nul) (%set-first! ended #t))
-                      ())))))
+                (Reader unread! text))))
           (def undo
             (fn (_)
-              (self pull outer)
+              (lexer pull outer)
               (%set-first! acell stack)
-              ; the byte behind the end is no part of the input
-              (if (eq? (first ended) #t) (trim sbuf) ())
               ; a fence ends this source and not the session's input: the
               ; latch comes off before the session takes the cell's word back
               (if (first hit)
-                (do (%set-cell-int! own (- (- 0 (%cell-int own)) 1)) (%set-first! hit #f))
+                (do (if (first ended) () (flip)) (%set-first! hit #f))
                 ())
               (%set-cell-int! in (%cell-int own))
               (%set-cell-int! own was)))
@@ -288,6 +309,7 @@
     (self raw (Base raw-of (Base make-tok)))
     ; registered ahead of every rule, so the fence wins an equal-length tie
     (self fence (Lexer %fence-type! self))
+    (self stop (Lexer %stop-type! self))
     ; One rule list makes the same states in every process, so their compiles
     ; run as one cache group keyed by the rules: a later
     ; process loads all of them in one read instead of hashing and reading
@@ -355,15 +377,15 @@
       (if (null? more) ()
         (Err raise (lit lexer) "Lexer make: no end text is appended to a read; the end of the text ends the last token (a line comment at the end wants until's to-end)" (first more)))
       (let ((raw ()) (states ()) (compiled 0) (replayed #f) (reader ()) (resets ())
-            (fence ()) (marks ()) (hit ()) (pull ()))
+            (fence ()) (marks ()) (hit ()) (pull ()) (stop ()))
         (def l (new Lexer rules rules raw raw states states compiled compiled replayed replayed reader reader resets resets
-                          fence fence marks marks hit hit pull pull))
+                          fence fence marks marks hit hit pull pull stop stop))
         (l remake!)
         ; Everything that holds a compiled state is dropped before an image is
         ; written -- native code cannot be written into one -- and remake!
         ; makes it again after the load.
         (image-transient! (fn (_) (l raw ()) (l states ()) (l reader ()) (l resets ())
-                                  (l fence ()) (l marks ()) (l hit ()) (l pull ())))
+                                  (l fence ()) (l marks ()) (l hit ()) (l pull ()) (l stop ())))
         (image-recache-hook! (fn (_) (Lexer %jit-probe!) (l remake!)))
         l))
 
@@ -441,6 +463,64 @@
                       (rest (first (first (Base cell raw (lit type-alist))))))))
           (%set-first! cell (pair () (rest (first cell))))
           cell)))
+
+    ; --- one token of a text ---------------------------------------------------
+    ; The engine reads every token of a text in one call.  With-input reads
+    ; what is left past a descriptor's end as a text, a token a read, so the
+    ; base carries a type that ends such a read after its first token.  Like
+    ; the fence it is made ahead of the rules and has no analyser but for
+    ; such a read.  Its analyser is called where each token would begin: at
+    ; the first it notes the place and declines; at the second it notes how
+    ; far that is from the first and takes all that is left, which no rule
+    ; outbids, and its read handler answers the end marker.  The noting is
+    ; done in the base that made the lexer, as a token's construction is
+    ; (%reader).  The answer is (CELL ANALYSER . SEEN), SEEN a two-cell list
+    ; of the first place and the distance.
+    (method %stop-type! (self l)
+      (let ((ev (Lexer %base-eval)) (parent (%base)) (raw (l raw)) (seen (list () ())))
+        (def note
+          (fn (_ buffer score)
+            (let ((at (%cell-int buffer)))
+              (if (null? (first seen))
+                (do (%set-first! seen at) #f)
+                (do (%set-first! (rest seen) (int- at (first seen)))
+                    (%set-cell-int! score (int- (ptr->int (obj->ptr (obj-ref (rest buffer) 1))) at))
+                    #t)))))
+        (Base make-type raw "lexer-stop"
+          (list (pair (lit analyse)
+                  (fn (_ buffer score chr)
+                    (if (ev parent (list (list (lit lit) note) (list (lit lit) buffer) (list (lit lit) score)))
+                      score ())))
+                (pair (lit read) (fn (_ . args) %token-eof))))
+        (let ((cell ((prim-ref (lit type) (lit analyse-cell))
+                      (rest (first (first (Base cell raw (lit type-alist))))))))
+          (let ((top (first (first cell))))
+            (%set-first! cell (pair () (rest (first cell))))
+            (pair cell (pair top seen))))))
+
+    ; Whether a skip rule of RULES reads byte B first.
+    (method %skips? (self rules b)
+      (def code (fn (_ c) (let ((n (Lexer %code c))) (if (< n 0) (+ n 256) n))))
+      (def byte (code b))
+      (def in-str?
+        (fn (self s i) (if (< i 0) #f (if (= (code (str-byte-ref s i)) byte) #t (self s (- i 1))))))
+      (def in?
+        (fn (self l)
+          (if (null? l) #f
+            (let ((x (first l)))
+              (if (match
+                    ((str? x) (in-str? x (- (str-byte-len x) 1)))
+                    ((pair? x) (if (>= byte (code (first x))) (<= byte (code (rest x))) #f))
+                    (#t (= byte (code x))))
+                #t (self (rest l)))))))
+      ((fn (self rs)
+         (if (null? rs) #f
+           (if (if (eq? (first (first rs)) (lit skip))
+                 (let ((class (first (rest (rest (rest (first rs)))))))
+                   (if (eq? class #t) #t (in? (if (str? class) (list class) class))))
+                 #f)
+             #t (self (rest rs)))))
+       rules))
 
     ; The first state of MARK's analyser on lexer L, made once a mark: a state
     ; a byte, each handing to the next, the last taking its byte as the

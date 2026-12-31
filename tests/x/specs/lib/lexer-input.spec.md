@@ -312,3 +312,60 @@ ends with no such byte: the end stands for one.
 ```
 ---
     ((('word "ab") ('word "cd")) #t #t)
+
+### a span its close never ended is taken where its rule says so
+
+```x
+(do (def li-t (Lexer make (list
+      (Lexer skip " \n")
+      (Lexer until 'rem "--" "\n" 'to-end)
+      (Lexer until 'blk "/*" "*/" 'to-end)
+      (Lexer run 'word (list (pair 97 122)) (list (pair 97 122)))
+      (Lexer table 'op (list "-" "/" "*")))))
+    (def li-tr
+      (fn (_ text)
+        (let ((fd (li-pipe text)))
+          (let ((r (Reader with-fd fd (fn (_) (li-t read-input)))))
+            (File close fd)
+            r))))
+    (list (li-tr "ab --cd") (li-tr "ab /* cd") (li-tr "ab - cd --")))
+```
+---
+    ((('word "ab") ('rem "--cd")) (('word "ab") ('blk "/* cd")) (('word "ab") ('op "-") ('word "cd") ('rem "--")))
+
+### a dropped span and the blanks at the end are taken, and nothing is left for the reader
+
+```x
+(do (def li-d (Lexer make (list
+      (Lexer skip " \n")
+      (Lexer until () "--" "\n" 'to-end)
+      (Lexer run 'word (list (pair 97 122)) (list (pair 97 122)))
+      (Lexer table 'op (list "-")))))
+    (def li-dr
+      (fn (_ text)
+        (let ((fd (li-pipe text)))
+          (let ((r (Reader with-fd fd
+                     (fn (_) (let ((toks (li-d read-input))) (list toks (Reader eof? (Reader line)))))))) 
+            (File close fd)
+            r))))
+    (list (li-dr "ab --cd") (li-dr "ab \n \n") (li-dr "ab - --cd\n")))
+```
+---
+    (((('word "ab")) #t) ((('word "ab")) #t) ((('word "ab") ('op "-")) #t))
+
+### an input that had ended is read from what the reader holds, to its fence
+
+```x
+(let ((fd (li-pipe "ab")))
+  (let ((r (Reader with-fd fd
+             (fn (_)
+               (let ((a (li-t read-input)))
+                 (Reader unread! "cd --x\n~~~\nrest\n")
+                 (let ((b (Reader with-fence "~~~" (fn (_) (li-t read-input)))))
+                   (let ((c (Reader line)))
+                     (list a b c (Reader line)))))))))
+    (File close fd)
+    r))
+```
+---
+    ((('word "ab")) (('word "cd") ('rem "--x")) "" "rest")
