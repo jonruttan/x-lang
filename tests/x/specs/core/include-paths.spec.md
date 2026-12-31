@@ -112,6 +112,42 @@ loaded code forever.
 ---
     (#t #t)
 
+## The loaded list is the record
+
+`import` asks whether a module is loaded of the list in
+`%module-loaded-cell`, which the boot files and an amalgam also write
+themselves. The loader keeps an index of the list and brings it up to date
+when the list's head has changed.
+
+### a name put on the list is loaded
+
+```x
+(do
+  (def %ll-was (first %module-loaded-cell))
+  (%set-first! %module-loaded-cell (pair 'spec/never-on-disk %ll-was))
+  (def %ll-r (guard (_ 'refused) (do (import spec/never-on-disk) 'loaded)))
+  (%set-first! %module-loaded-cell %ll-was)
+  (write %ll-r))
+```
+---
+    'loaded
+
+### a name taken off the list is not
+
+```x
+(write (guard (_ 'refused) (do (import spec/never-on-disk) 'loaded)))
+```
+---
+    'refused
+
+### a module loaded before the name was taken off is still loaded
+
+```x
+(write (guard (_ 'refused) (do (import x/core/list) 'loaded)))
+```
+---
+    'loaded
+
 ## Versioned module lines (GH #214)
 
 A module may exist in several versions at once as sibling files: `grid.x`
