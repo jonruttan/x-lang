@@ -1,0 +1,34 @@
+# session.script -- the session session.svg shows, on docs/repl.md.
+#
+# x -l xe at a terminal with no history file: a definition over two
+# lines, a call, and a Tab that completes a method's name.  With x-cast
+# (https://github.com/jonruttan/x-cast), from this directory:
+#
+#     x -l cast -- rec --overwrite --size 60x10 --script session.script \
+#         -c 'cd "$(mktemp -d)" && X_HISTORY= exec x -q -l xe' session.cast
+#     x -l cast -- render --svg -o session.svg session.cast
+
+until >
+wait 0.8
+type (def sq
+key enter
+until ..
+wait 0.3
+type (fn (_ n) (* n n)))
+key enter
+until fn
+wait 1
+type (sq 7)
+wait 0.3
+key enter
+until 49
+wait 1
+type (Str8 sta
+wait 0.8
+key tab
+wait 1
+type  "x" "x-lang")
+wait 0.3
+key enter
+until #t
+wait 2

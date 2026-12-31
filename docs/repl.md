@@ -13,6 +13,12 @@ harness — none of it loads and the session reads exactly as it always did.
 sh x.sh -l xe
 ```
 
+![A session: a definition over two lines, a call, and a Tab that completes a method's name](casts/session.svg)
+
+The picture is a recording, [casts/session.cast](casts/session.cast), typed
+from [casts/session.script](casts/session.script) and rendered by
+[x-cast](https://github.com/jonruttan/x-cast).
+
 ## Keys
 
 | Key | Does |
