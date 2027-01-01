@@ -54,10 +54,15 @@
 (import x/core/doors image-transient! int* int+ int->ptr int< int= mem-copy obj-ref ptr->int ptr-ref ptr-set!)
 
 (def-class Gpu ()
-  (doc "Tensor arithmetic run on the host's GPU, in f32, through whichever backend is available: Metal on macOS, Vulkan elsewhere."
-    (note "A GPU sums in single precision, so a result can differ in its last bits from the same operation by Tensor's kernels cast to f32.")
-    (note "A held tensor's bytes are in a buffer the GPU shares: product reads and answers held tensors with no copy. Only (Gpu release t) gives a buffer back.")
-    (note "On a host with no GPU, hold and product raise a label 'io: ask available? first.")
+  (doc "Tensor arithmetic run on the host's GPU, in f32, through whichever
+        backend is available: Metal on macOS, Vulkan elsewhere."
+    (note "A GPU sums in single precision, so a result can differ in its last
+           bits from the same operation by Tensor's kernels cast to f32.")
+    (note "A held tensor's bytes are in a buffer the GPU shares: product reads
+           and answers held tensors with no copy. Only `(Gpu release t)` gives
+           a buffer back.")
+    (note "On a host with no GPU, hold and product raise a label `'io`: ask
+           `available?` first.")
     (example "(boolean? (Gpu available?))" "#t")
     (see available?) (see hold) (see product))
   (static
@@ -109,7 +114,8 @@
         (rest kept)))
 
     (method %forget! (self)
-      (doc "Release every kept kernel; each is compiled again when next wanted. Sent before a state image is written."
+      (doc "Release every kept kernel; each is compiled again when next wanted.
+            Sent before a state image is written."
         (returns ANY "nil")
         (sample "(Gpu %forget!)" "nil"))
       (if (null? (first (Gpu %pipelines-cell))) ()
@@ -119,7 +125,8 @@
       ())
 
     (method %f32 (self (param t Tensor "A tensor of any real encoding"))
-      (doc "The tensor's state as contiguous f32: its own when it is that already, else a cast copy's."
+      (doc "The tensor's state as contiguous f32: its own when it is that
+            already, else a cast copy's."
         (returns LIST "A contiguous f32 state")
         (sample "(Gpu %f32 (Tensor from '(1 2)))" "the state of an f32 copy"))
       (let ((f (Tensor %fast)) (st (t %st)))
@@ -162,7 +169,12 @@
       (not (null? (Gpu %backend))))
 
     (method hold (self (param t Tensor "A tensor of any real encoding"))
-      (doc "A contiguous f32 copy of t whose bytes are in a buffer the GPU shares: a Tensor or a Matrix as t is, on which every operation works, and which product reads with no copy. Give the buffer back with release. Raises a label 'io on a host with no GPU."
+      (doc "A contiguous f32 copy of t whose bytes are in a buffer the GPU
+            shares: a Tensor or a Matrix as t is, on which every operation
+            works, and which product reads with no copy.
+
+            Give the buffer back with release. Raises a label `'io` on a host
+            with no GPU."
         (returns Tensor "A fresh held tensor of t's extent")
         (sample "(let ((h (Gpu hold (Tensor from '(1 2.5))))) (list (h encoding) (h ->list) (Gpu held? h)))" "('f32 (1.0 2.5) #t) on a host with a GPU")
         (see release) (see held?))
@@ -173,13 +185,18 @@
                          (pair (ptr->int (backend pointer buf)) buf))))))
 
     (method held? (self (param t Tensor "Any tensor"))
-      (doc "Whether the tensor's bytes are in a buffer the GPU shares: a tensor from hold, a product of one, or a view of either."
+      (doc "Whether the tensor's bytes are in a buffer the GPU shares: a tensor
+            from hold, a product of one, or a view of either."
         (returns BOOL "#t for a held tensor, released or not")
         (example "(Gpu held? (Tensor from '(1 2)))" "#f"))
       (Gpu %held-state? (t %st)))
 
     (method release (self (param t Tensor "A held tensor"))
-      (doc "Give a held tensor's buffer back. The tensor and every view that shares the buffer are finished: using one afterwards raises a label 'state. Releasing a tensor already released, or one that is not held, does nothing."
+      (doc "Give a held tensor's buffer back.
+
+            The tensor and every view that shares the buffer are finished:
+            using one afterwards raises a label `'state`. Releasing a tensor
+            already released, or one that is not held, does nothing."
         (returns ANY "nil")
         (example "(null? (Gpu release (Tensor from '(1 2))))" "#t")
         (sample "(Gpu release h)" "nil, h's buffer given back"))
@@ -193,9 +210,19 @@
       ())
 
     (method product (self (param a Tensor "A Matrix, or a Tensor of two axes")
-                          (param b Tensor "A Matrix, or a rank-1 Tensor, whose rows match a's columns"))
-      (doc "The matrix product of a and b computed on the GPU in f32: element (i j) is the sum over k of a's (i k) times b's (k j). A rank-1 b is a column, and the product is then a rank-1 Tensor. A held f32 operand is read where it lies; any other is cast to f32 and copied in. The result is held when either operand is, to be given back with release, and an ordinary Matrix otherwise. Raises a label 'io on a host with no GPU, and a label 'value when the extents do not fit."
-        (returns Tensor "A fresh f32 Matrix of a's rows and b's columns, or a rank-1 Tensor for a rank-1 b")
+                          (param b Tensor "A Matrix, or a rank-1 Tensor, whose
+                                           rows match a's columns"))
+      (doc "The matrix product of a and b computed on the GPU in f32: element
+            (i j) is the sum over k of a's (i k) times b's (k j).
+
+            A rank-1 b is a column, and the product is then a rank-1 Tensor. A
+            held f32 operand is read where it lies; any other is cast to f32
+            and copied in. The result is held when either operand is, to be
+            given back with release, and an ordinary Matrix otherwise. Raises a
+            label `'io` on a host with no GPU, and a label `'value` when the
+            extents do not fit."
+        (returns Tensor "A fresh f32 Matrix of a's rows and b's columns, or a
+                         rank-1 Tensor for a rank-1 b")
         (sample "((Gpu product (Matrix from '((1 2) (3 4))) (Matrix from '((0 1) (1 0)))) ->list)" "((2.0 1.0) (4.0 3.0)) on a host with a GPU")
         (see available?) (see hold))
       (def backend (Gpu %need-backend))
@@ -221,8 +248,10 @@
     ; a plan of held operands is run again for whatever their bytes then
     ; hold, with nothing made: the result is in the same buffer each time.
     (method %plan (self (param a Tensor "A Matrix, or a Tensor of two axes")
-                        (param b Tensor "A Matrix, or a rank-1 Tensor, whose rows match a's columns"))
-      (doc "A product's buffers and dimensions, made ready to run. An operand that is not held is copied in now, and a later run reads that copy."
+                        (param b Tensor "A Matrix, or a rank-1 Tensor, whose
+                                         rows match a's columns"))
+      (doc "A product's buffers and dimensions, made ready to run. An operand
+            that is not held is copied in now, and a later run reads that copy."
         (returns LIST "The plan; give it back with %plan-done")
         (sample "(Gpu %plan (Gpu hold a) (Gpu hold b))" "a plan"))
       (def backend (Gpu %need-backend))
@@ -248,7 +277,8 @@
                 (list (list (first oa) (first ob) bc dims) k r ext empty (list oa ob))))))))
 
     (method %plan-run (self (param plan LIST "A plan from %plan"))
-      (doc "Run the plan's product: its result's buffer then holds a times b for the bytes the operands' buffers hold now."
+      (doc "Run the plan's product: its result's buffer then holds a times b
+            for the bytes the operands' buffers hold now."
         (returns ANY "nil")
         (sample "(Gpu %plan-run plan)" "nil"))
       (if (List ref 4 plan) ()
@@ -272,10 +302,13 @@
     ; dimensions; %buffer-of is the buffer a held tensor's bytes are in.
     (method %step (self (param name SYMBOL "The kernel's name")
                         (param form LIST "Its grid form (x/tool/grid-form)")
-                        (param buffers LIST "The buffers it reads and writes, in the order of the form's parameters")
+                        (param buffers LIST "The buffers it reads and writes,
+                                             in the order of the form's
+                                             parameters")
                         (param width INTEGER "The grid's points across, above 0")
                         (param height INTEGER "The grid's points down, above 0"))
-      (doc "A run of the kernel, compiled the first time it is asked for, made ready to run with others."
+      (doc "A run of the kernel, compiled the first time it is asked for, made
+            ready to run with others."
         (returns LIST "The step")
         (sample "(Gpu %step (lit double) (lit (fn (_ a) (f32-set! a at-x (f+ (f32-ref a at-x) (f32-ref a at-x))))) (list buf) 1024 1)" "a step"))
       (let ((backend (Gpu %need-backend)))
@@ -297,13 +330,15 @@
     ; contents change between runs, records them once as a pass: a run of
     ; the pass costs the backend a few calls, however many steps it holds.
     (method %pass (self (param steps LIST "Steps from %step, at least one"))
-      (doc "The steps recorded once, to run in order each time %pass-run is asked. The steps' buffers must be held as long as the pass is."
+      (doc "The steps recorded once, to run in order each time `%pass-run` is
+            asked. The steps' buffers must be held as long as the pass is."
         (returns LIST "The pass; give it back with %pass-done")
         (sample "(Gpu %pass (list step))" "a pass"))
       ((Gpu %need-backend) %pass steps))
 
     (method %pass-run (self (param pass LIST "A pass from %pass"))
-      (doc "Run the pass's steps in order and wait for them all, each step seeing what its buffers hold now."
+      (doc "Run the pass's steps in order and wait for them all, each step
+            seeing what its buffers hold now."
         (returns ANY "nil")
         (sample "(Gpu %pass-run pass)" "nil"))
       ((Gpu %need-backend) %pass-run pass))
@@ -314,8 +349,10 @@
         (sample "(Gpu %pass-done pass)" "nil"))
       ((Gpu %need-backend) %pass-done pass))
 
-    (method %words (self (param values LIST "Integers from 0, each below 2 to the 32nd"))
-      (doc "A buffer holding the values as 32-bit words, in order; give it back with %words-done."
+    (method %words (self (param values LIST "Integers from 0, each below 2 to
+                                             the 32nd"))
+      (doc "A buffer holding the values as 32-bit words, in order; give it back
+            with `%words-done`."
         (returns ANY "The backend's buffer")
         (sample "(Gpu %words (list 768 3072))" "a buffer of two words"))
       (let ((backend (Gpu %need-backend)))
@@ -346,7 +383,8 @@
       ((Gpu %need-backend) release buf))
 
     (method %buffer-of (self (param t Tensor "A held tensor"))
-      (doc "The buffer a held tensor's bytes are in; raises a label 'state when they were given back."
+      (doc "The buffer a held tensor's bytes are in; raises a label `'state`
+            when they were given back."
         (returns ANY "The backend's buffer")
         (sample "(Gpu %buffer-of (Gpu hold t))" "a buffer"))
       (let ((st (t %st)))
@@ -355,7 +393,8 @@
 
     (method %plan-done (self (param plan LIST "A plan from %plan")
                              (param keep BOOL "Whether the result's buffer is kept"))
-      (doc "Give back the plan's dimensions, each buffer an operand was copied into, and the result's buffer unless it is kept."
+      (doc "Give back the plan's dimensions, each buffer an operand was copied
+            into, and the result's buffer unless it is kept."
         (returns ANY "nil")
         (sample "(Gpu %plan-done plan #f)" "nil"))
       (let ((backend (Gpu %need-backend)) (bufs (first plan)))
@@ -368,4 +407,6 @@
 
 (doc (provide x/num/gpu Gpu)
   (example "(boolean? (Gpu available?))" "#t")
-  "Gpu: Tensor arithmetic run on the host's GPU in f32, through Metal on macOS and Vulkan elsewhere: tensors held in buffers the GPU shares, and the matrix product.")
+  "Gpu: Tensor arithmetic run on the host's GPU in f32, through Metal on macOS
+   and Vulkan elsewhere: tensors held in buffers the GPU shares, and the matrix
+   product.")

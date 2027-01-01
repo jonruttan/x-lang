@@ -88,20 +88,25 @@
       ((upper inverse) ->list))))
 
 (def-class Fit ()
-  (doc "A model fitted to data, from (m fit x y): it answers what the fit found and the model's value at new rows. It holds no reference to the model, which fit leaves unchanged."
-    (note "Fit holds what every fitted model shares; each model's fit answers a value of a subclass.")
+  (doc "A model fitted to data, from `(m fit x y)`: it answers what the fit
+        found and the model's value at new rows. It holds no reference to the
+        model, which fit leaves unchanged."
+    (note "Fit holds what every fitted model shares; each model's fit answers a
+           value of a subclass.")
     (example "(((Model linear) fit '(1 2 3) '(3 5 7)) intercept)" "1.0")
     (see coefficients) (see intercept) (see fitted) (see residuals) (see determination) (see predict)
     (see freedom) (see residual-deviation) (see standard-errors) (see statistics) (see significance))
 
   (method coefficients (self)
-    (doc "The slope for each predictor, in the order of x's columns: the change in the response for a change of 1 in that predictor, the others held."
+    (doc "The slope for each predictor, in the order of x's columns: the change
+          in the response for a change of 1 in that predictor, the others held."
       (returns Tensor "A rank-1 f64 Tensor, an element for each predictor")
       (example "((((Model linear) fit '((1 0) (0 1) (1 1) (2 1)) '(3 4 6 8)) coefficients) ->list)" "(2.0 3.0)"))
     (Err raise (lit value) "Fit coefficients: this fit supplies none" self))
 
   (method intercept (self)
-    (doc "The constant term: the model's value where every predictor is 0. It is 0 for a model fitted through the origin."
+    (doc "The constant term: the model's value where every predictor is 0. It
+          is 0 for a model fitted through the origin."
       (returns FLOAT "The intercept")
       (example "(((Model linear) fit '((1 0) (0 1) (1 1) (2 1)) '(3 4 6 8)) intercept)" "1.0"))
     (Err raise (lit value) "Fit intercept: this fit supplies none" self))
@@ -120,43 +125,60 @@
     (Err raise (lit value) "Fit residuals: this fit supplies none" self))
 
   (method determination (self)
-    (doc "The coefficient of determination: the share of the response's variation the model accounts for, 1 less the residuals' sum of squares over the response's. The response's is taken about its mean, or about 0 for a model fitted through the origin. 1 is a fit through every observation."
+    (doc "The coefficient of determination: the share of the response's
+          variation the model accounts for, 1 less the residuals' sum of
+          squares over the response's.
+
+          The response's is taken about its mean, or about 0 for a model fitted
+          through the origin. 1 is a fit through every observation."
       (known-as "R-squared" "r2" "coefficient of determination")
-      (returns FLOAT "The share, at most 1; not a number where the response does not vary")
+      (returns FLOAT "The share, at most 1; not a number where the response
+                      does not vary")
       (example "(((Model linear) fit '(0 1 2) '(0 0 3)) determination)" "0.75"))
     (Err raise (lit value) "Fit determination: this fit supplies none" self))
 
   (method freedom (self)
-    (doc "The residual degrees of freedom: the observations less the terms fitted, the intercept among them."
+    (doc "The residual degrees of freedom: the observations less the terms
+          fitted, the intercept among them."
       (known-as "residual degrees of freedom" "df")
       (returns INTEGER "The freedom")
       (example "(((Model linear) fit '(0 1 2 3) '(1 3 2 5)) freedom)" "2"))
     (Err raise (lit value) "Fit freedom: this fit supplies none" self))
 
   (method residual-deviation (self)
-    (doc "The spread of the residuals: the root of their sum of squares over the freedom."
+    (doc "The spread of the residuals: the root of their sum of squares over
+          the freedom."
       (known-as "residual standard error" "sigma")
       (returns FLOAT "The deviation; not finite where the freedom is 0")
       (example "(Float round (Float * 1000 (((Model linear) fit '(0 1 2) '(0 0 3)) residual-deviation)))" "1225.0"))
     (Err raise (lit value) "Fit residual-deviation: this fit supplies none" self))
 
   (method standard-errors (self)
-    (doc "The standard error of each coefficient, in the order of the coefficients: the deviation of the coefficient over repeated sets of data, estimated from the residuals."
+    (doc "The standard error of each coefficient, in the order of the
+          coefficients: the deviation of the coefficient over repeated sets of
+          data, estimated from the residuals."
       (returns Tensor "A rank-1 f64 Tensor, an element for each predictor")
       (example "(Float round (Float * 1000 ((((Model linear) fit '(0 1 2) '(0 0 3)) standard-errors) ref 0)))" "866.0"))
     (Err raise (lit value) "Fit standard-errors: this fit supplies none" self))
 
   (method statistics (self)
-    (doc "Each coefficient over its standard error: how many standard errors the coefficient stands from 0."
+    (doc "Each coefficient over its standard error: how many standard errors
+          the coefficient stands from 0."
       (known-as "t value" "t statistic" "test statistic")
       (returns Tensor "A rank-1 f64 Tensor, an element for each predictor")
       (example "(Float round (Float * 1000 ((((Model linear) fit '(0 1 2) '(0 0 3)) statistics) ref 0)))" "1732.0"))
     ((self coefficients) div (self standard-errors)))
 
   (method significance (self)
-    (doc "For each coefficient, the chance of a statistic at least that far from 0, on either side, where the true coefficient is 0: twice the survival of the statistic's distance from 0 under the standardized mean's distribution of the fit's freedom. A small one is evidence the predictor matters."
+    (doc "For each coefficient, the chance of a statistic at least that far
+          from 0, on either side, where the true coefficient is 0: twice the
+          survival of the statistic's distance from 0 under the standardized
+          mean's distribution of the fit's freedom.
+
+          A small one is evidence the predictor matters."
       (known-as "p-value" "Pr(>|t|)")
-      (returns Tensor "A rank-1 f64 Tensor of probabilities, an element for each predictor")
+      (returns Tensor "A rank-1 f64 Tensor of probabilities, an element for
+                       each predictor")
       (example "(Float round (Float * 1000 ((((Model linear) fit '(0 1 2) '(0 0 3)) significance) ref 0)))" "333.0"))
     (let ((d (Distribution standardized-mean (self freedom))))
       (Tensor from
@@ -165,7 +187,8 @@
           ((self statistics) ->list))
         (lit f64))))
 
-  (method predict (self (param x Tensor|LIST "New rows, a column for each predictor, as fit takes them"))
+  (method predict (self (param x Tensor|LIST "New rows, a column for each
+                                              predictor, as fit takes them"))
     (doc "The model's value at each row of x."
       (returns Tensor "A rank-1 f64 Tensor, an element for each row")
       (example "((((Model linear) fit '(1 2 3) '(3 5 7)) predict '(10 20)) ->list)" "(21.0 41.0)"))
@@ -197,14 +220,22 @@
       ((m product slopes) add (field (lit intercept))))))
 
 (def-class Model ()
-  (doc "A model to fit to data, as a value. A constructor makes one, and (m fit x y) answers a Fit, leaving the model unchanged, so one model fits many sets of data."
-    (note "Model holds what every model shares; each constructor answers a value of a subclass that supplies its own fit.")
+  (doc "A model to fit to data, as a value. A constructor makes one, and
+        `(m fit x y)` answers a Fit, leaving the model unchanged, so one model
+        fits many sets of data."
+    (note "Model holds what every model shares; each constructor answers a
+           value of a subclass that supplies its own fit.")
     (example "((((Model linear) fit '(1 2 3) '(3 5 7)) coefficients) ->list)" "(2.0)")
     (see linear) (see fit))
 
   (static
     (method linear (self . (param through SYMBOL "Optional: 'origin fits no intercept"))
-      (doc "The linear model: the response as an intercept and a slope for each predictor, fitted by least squares, the coefficients that make the residuals' sum of squares least. With 'origin it has no intercept, a line or plane through the origin."
+      (doc "The linear model: the response as an intercept and a slope for each
+            predictor, fitted by least squares, the coefficients that make the
+            residuals' sum of squares least.
+
+            With `'origin` it has no intercept, a line or plane through the
+            origin."
         (known-as "lm" "linear regression" "ordinary least squares" "OLS")
         (returns Model "The model")
         (example "(((Model linear) fit '(1 2 3) '(3 5 7)) intercept)" "1.0")
@@ -213,9 +244,14 @@
         (Err raise (lit value) "Model linear: the only option is 'origin" (first through)))
       (new-from Linear (list (lit constant) (null? through)))))
 
-  (method fit (self (param x Tensor|LIST "The predictors: a row for each observation and a column for each predictor, or one predictor as a rank-1 Tensor or a flat list")
-                    (param y Tensor|LIST "The response: an element for each observation"))
-    (doc "The model fitted to the predictors x and the response y. The model is unchanged."
+  (method fit (self (param x Tensor|LIST "The predictors: a row for each
+                                          observation and a column for each
+                                          predictor, or one predictor as a
+                                          rank-1 Tensor or a flat list")
+                    (param y Tensor|LIST "The response: an element for each
+                                          observation"))
+    (doc "The model fitted to the predictors x and the response y. The model is
+          unchanged."
       (returns Fit "The fitted value")
       (example "(let ((m (Model linear))) (list ((m fit '(1 2 3) '(3 5 7)) intercept) ((m fit '(1 2 3) '(0 1 2)) intercept)))" "(1.0 -1.0)"))
     (Err raise (lit value) "Model fit: this model supplies none" self)))
@@ -250,5 +286,9 @@
                             (Tensor from (if constant (rest errors) errors) (lit f64))))))))))))))
 
 (doc (provide x/num/model Model Fit)
-  "Models fitted to data, as values: the Model class makes the linear model, and (m fit x y) answers a Fit holding its coefficients, intercept, fitted values, residuals and coefficient of determination, which predicts at new rows and answers each coefficient's standard error, statistic and significance."
+  "Models fitted to data, as values: the Model class makes the linear model,
+   and `(m fit x y)` answers a Fit holding its coefficients, intercept, fitted
+   values, residuals and coefficient of determination, which predicts at new
+   rows and answers each coefficient's standard error, statistic and
+   significance."
   (example "(((Model linear) fit '(1 2 3) '(3 5 7)) intercept)" "1.0"))

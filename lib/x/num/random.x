@@ -40,7 +40,9 @@
 
 (def-class Random ()
   (doc "A source of random integers with a pluggable entropy backend."
-    (note "Make one with (Random sw) / (Random sw seed) for the software PRNG, or (Random hw) for the kernel CSPRNG. The software stream is NOT cryptographically secure.")
+    (note "Make one with `(Random sw)` / `(Random sw seed)` for the software
+           PRNG, or `(Random hw)` for the kernel CSPRNG. The software stream is
+           NOT cryptographically secure.")
     (example "(let ((r (Random sw 42))) (r int 6))" "0")
     (see sw) (see hw) (see int) (see shuffle))
 
@@ -50,7 +52,8 @@
 
   (static
     (method sw (self . opt)
-      (doc "A software xorshift PRNG. Deterministic; pass a seed for a reproducible stream."
+      (doc "A software xorshift PRNG. Deterministic; pass a seed for a
+            reproducible stream."
         (param opt INTEGER "Optional (seed) -- a nonzero integer seed")
         (returns Random "A software RNG")
         (sample "(Random sw 42)" "a seeded, reproducible PRNG"))
@@ -66,7 +69,8 @@
 
   ; --- seeding (software only) --------------------------------------------
   (method seed! (self n)
-    (doc "Reseed the software PRNG. A zero seed is replaced -- xorshift needs a nonzero state."
+    (doc "Reseed the software PRNG. A zero seed is replaced -- xorshift needs a
+          nonzero state."
       (param n INTEGER "Seed value")
       (returns Random "self, for chaining")
       (example "(((Random sw 1) seed! 7) int 1000)" "583")
@@ -129,7 +133,8 @@
           (if (<= b top) (int% b n) (go (self %bits)))))))
 
   (method range (self lo hi)
-    (doc "A random integer in [lo, hi) -- exclusive upper bound; `between` is the inclusive twin. The name carries the bound contract."
+    (doc "A random integer in `[lo, hi)` -- exclusive upper bound; `between` is
+          the inclusive twin. The name carries the bound contract."
       (param lo INTEGER "Inclusive lower bound")
       (param hi INTEGER "Exclusive upper bound")
       (returns INTEGER "A value in [lo, hi)")
@@ -137,7 +142,8 @@
     (+ lo (self int (- hi lo))))
 
   (method between (self lo hi)
-    (doc "A random integer in [lo, hi] -- both ends inclusive; `range` is the exclusive twin. The name carries the bound contract."
+    (doc "A random integer in `[lo, hi]` -- both ends inclusive; `range` is the
+          exclusive twin. The name carries the bound contract."
       (param lo INTEGER "Inclusive lower bound")
       (param hi INTEGER "Inclusive upper bound")
       (returns INTEGER "A value in [lo, hi]")
@@ -166,7 +172,11 @@
     (List ref (self int (List length lst)) lst))
 
   (method float (self)
-    (doc "A uniform float in [0.0, 1.0) with 53-bit resolution -- two 31-bit draws, hi supplying 31 bits and lo's top 22 joining them, over 2^53 (#363). Late-bound like every cross-class call: needs x/num/float loaded."
+    (doc "A uniform float in `[0.0, 1.0)` with 53-bit resolution -- two 31-bit
+          draws, hi supplying 31 bits and lo's top 22 joining them, over 2^53
+          (#363).
+
+          Late-bound like every cross-class call: needs x/num/float loaded."
       (returns FLOAT "A float in [0, 1)")
       (sample "((Random sw 1) float)" "0.000125900391254041"))
     ; (Float from), the VALUE door -- the first cut used from-int, which
@@ -184,7 +194,12 @@
                (rest %rand-float-parts))))
 
   (method uuid (self)
-    (doc "A random version-4 UUID string from this source -- 16 bytes with the version (byte 6) and IETF-variant (byte 8) bits set, rendered 8-4-4-4-12 lowercase hex (#375). A seeded software source yields reproducible UUIDs (tests); (Random hw) yields real ones. Late-bound: needs x/codec/hex loaded."
+    (doc "A random version-4 UUID string from this source -- 16 bytes with the
+          version (byte 6) and IETF-variant (byte 8) bits set, rendered
+          8-4-4-4-12 lowercase hex (#375).
+
+          A seeded software source yields reproducible UUIDs (tests);
+          `(Random hw)` yields real ones. Late-bound: needs x/codec/hex loaded."
       (returns STRING "\"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx\"")
       (sample "((Random hw) uuid)" "\"9f8b2c41-7d0a-4e3f-9b12-c04d55a1b7e2\""))
     (def fixed
@@ -204,7 +219,8 @@
                  (Str8 sub 20 12 h)))
 
   (method sample (self k lst)
-    (doc "k distinct elements of lst, uniformly, in random order -- a shuffled prefix (#363). Raises a label 'value when k exceeds the population."
+    (doc "k distinct elements of lst, uniformly, in random order -- a shuffled
+          prefix (#363). Raises a label `'value` when k exceeds the population."
       (param k INTEGER "How many to draw")
       (param lst LIST "The population")
       (returns LIST "k distinct elements")
@@ -231,6 +247,8 @@
     (Vector ->list v)))
 
 (doc (provide x/num/random Random)
-  (note "Two backends behind one interface: (Random sw [seed]) software, (Random hw) kernel. The software stream is not cryptographically secure.")
+  (note "Two backends behind one interface: `(Random sw [seed])` software,
+         `(Random hw)` kernel. The software stream is not cryptographically
+         secure.")
   (example "(let ((r (Random sw 42))) (list (r int 6) (r int 6) (r int 6)))" "(0 2 3)")
   "Pseudo- and hardware random number generation.")

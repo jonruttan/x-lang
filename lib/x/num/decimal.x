@@ -1085,15 +1085,20 @@
         (sample "(Decimal precision)" "34"))
       %dec-prec)
     (method precision! (self (param n INTEGER "Significant digits, at least 1"))
-      (doc "Set the significant digits division and sqrt round to. Addition, subtraction and multiplication stay exact and are unaffected."
+      (doc "Set the significant digits division and sqrt round to. Addition,
+            subtraction and multiplication stay exact and are unaffected."
         (returns INTEGER "The new precision")
         (sample "(Decimal precision! 50)" "50"))
       (if (int< n 1)
         (Err raise 'value "Decimal precision!: precision must be at least 1" n)
         (do (set! %dec-prec n) n)))
     ; --- Conversions ---
-    (method from (self (param x ANY "An int, bigint, float, rational, numeric string, or decimal (identity)"))
-      (doc "Construct a decimal from any convertible value, through the conversion catalogue. A float converts EXACTLY; a rational rounds to the current precision. Raises a label 'type when nothing converts."
+    (method from (self (param x ANY "An int, bigint, float, rational, numeric
+                                     string, or decimal (identity)"))
+      (doc "Construct a decimal from any convertible value, through the
+            conversion catalogue. A float converts EXACTLY; a rational rounds
+            to the current precision. Raises a label `'type` when nothing
+            converts."
         (returns DECIMAL "Decimal instance")
         (sample "(Decimal ->str (Decimal from \"1.25\"))" "\"1.25\""))
       (ensure-dec x))
@@ -1119,12 +1124,14 @@
         (example "(Decimal ->int -2.75d)" "-2"))
       (%dec->int (ensure-dec x)))
     (method ->str (self (param x DECIMAL "Decimal value"))
-      (doc "The decimal's text, without the d suffix that `write` adds for round-tripping."
+      (doc "The decimal's text, without the d suffix that `write` adds for
+            round-tripping."
         (returns STRING "Decimal text")
         (example "(Decimal ->str 1.5d)" "\"1.5\""))
       (%dec->str (ensure-dec x)))
     (method ->float (self (param x DECIMAL "Decimal value"))
-      (doc "Convert a decimal to the nearest IEEE 754 double. Lossy by definition; the rounding is strtod's."
+      (doc "Convert a decimal to the nearest IEEE 754 double. Lossy by
+            definition; the rounding is strtod's."
         (returns FLOAT "Nearest double")
         (example "(Decimal ->float 0.5d)" "0.5"))
       (%cvt (%dec->str (ensure-dec x)) float))
@@ -1134,15 +1141,18 @@
         (example "(Decimal + 0.1d 0.2d)" "0.3d"))
       (dec-add (ensure-dec a) (ensure-dec b)))
     (method - (self (param a NUMBER "First operand") (param b NUMBER "Second operand"))
-      (doc "Subtract two decimals, exactly (other numerics promote)." (returns DECIMAL "Difference")
+      (doc "Subtract two decimals, exactly (other numerics promote)."
+        (returns DECIMAL "Difference")
         (example "(Decimal - 1 0.25d)" "0.75d"))
       (dec-sub (ensure-dec a) (ensure-dec b)))
     (method * (self (param a NUMBER "First operand") (param b NUMBER "Second operand"))
-      (doc "Multiply two decimals, exactly (other numerics promote)." (returns DECIMAL "Product")
+      (doc "Multiply two decimals, exactly (other numerics promote)."
+        (returns DECIMAL "Product")
         (example "(Decimal * 1.5d 1.5d)" "2.25d"))
       (dec-mul (ensure-dec a) (ensure-dec b)))
     (method / (self (param a NUMBER "Dividend") (param b NUMBER "Divisor"))
-      (doc "Divide two decimals, rounded half-even to the current precision (other numerics promote)."
+      (doc "Divide two decimals, rounded half-even to the current precision
+            (other numerics promote)."
         (returns DECIMAL "Quotient")
         (example "(Decimal / 1 4)" "0.25d"))
       (dec-div (ensure-dec a) (ensure-dec b)))
@@ -1152,11 +1162,13 @@
         (example "(Decimal % 7.5d 2)" "1.5d"))
       (dec-mod (ensure-dec a) (ensure-dec b)))
     (method < (self (param a NUMBER "Left operand") (param b NUMBER "Right operand"))
-      (doc "Test whether a is less than b (other numerics promote)." (returns BOOL "True if a < b")
+      (doc "Test whether a is less than b (other numerics promote)."
+        (returns BOOL "True if a < b")
         (example "(Decimal < 0.1d 0.2d)" "#t"))
       (dec-lt (ensure-dec a) (ensure-dec b)))
     (method = (self (param a NUMBER "Left operand") (param b NUMBER "Right operand"))
-      (doc "Test whether a equals b (other numerics promote)." (returns BOOL "True if a equals b")
+      (doc "Test whether a equals b (other numerics promote)."
+        (returns BOOL "True if a equals b")
         (example "(Decimal = 0.5d 0.50d)" "#t"))
       (dec-eq (ensure-dec a) (ensure-dec b)))
     (method compare (self (param a NUMBER "Left operand") (param b NUMBER "Right operand"))
@@ -1178,13 +1190,16 @@
       (int= (%dec-sig (ensure-dec x)) 0))
     ; --- Rounding ---
     (method round (self (param x NUMBER "Decimal value")
-                        (param places INTEGER "Decimal places to keep; negative rounds to tens, hundreds, ..."))
+                        (param places INTEGER "Decimal places to keep; negative
+                                               rounds to tens, hundreds, ..."))
       (doc "Round a decimal to a number of decimal places, half-even."
         (returns DECIMAL "Rounded value")
         (sample "(Decimal ->str (Decimal round 2.675d 2))" "\"2.68\""))
       (%dec-rescale (ensure-dec x) (int- 0 places)))
     (method rescale (self (param x NUMBER "Decimal value") (param exp INTEGER "Target power-of-ten exponent"))
-      (doc "Restate a decimal at a given exponent, rounding half-even when that drops digits. The exponent-facing form of `round`, for a caller that thinks in scales."
+      (doc "Restate a decimal at a given exponent, rounding half-even when that
+            drops digits. The exponent-facing form of `round`, for a caller
+            that thinks in scales."
         (returns DECIMAL "Value at the requested exponent")
         (example "(Decimal rescale 1.234d -2)" "1.23d"))
       (%dec-rescale (ensure-dec x) exp))
@@ -1214,7 +1229,8 @@
         (example "(Decimal sqrt 2.25d)" "1.5d"))
       (%dec-sqrt (ensure-dec x)))
     (method pow (self (param x NUMBER "Base") (param n INTEGER "Integer exponent"))
-      (doc "Raise a decimal to an integer power. A non-negative exponent is exact; a negative one divides once, at the current precision."
+      (doc "Raise a decimal to an integer power. A non-negative exponent is
+            exact; a negative one divides once, at the current precision."
         (returns DECIMAL "x raised to the power n")
         (example "(Decimal pow 1.5d 2)" "2.25d"))
       (%dec-pow (ensure-dec x) n))
@@ -1227,12 +1243,15 @@
         (sample "(Decimal ->str (Decimal exp 0d))" "\"1\""))
       (%dec-exp-of (ensure-dec x)))
     (method ln (self (param x NUMBER "Positive decimal"))
-      (doc "The natural logarithm of a decimal, to the current precision. Raises a label 'value for zero or a negative."
+      (doc "The natural logarithm of a decimal, to the current precision.
+            Raises a label `'value` for zero or a negative."
         (returns DECIMAL "Natural logarithm of x")
         (sample "(Decimal ->str (Decimal ln 1d))" "\"0\""))
       (%dec-ln (ensure-dec x)))
     (method log10 (self (param x NUMBER "Positive decimal"))
-      (doc "The base-10 logarithm of a decimal, to the current precision. An exact power of ten answers its exponent exactly. Raises a label 'value for zero or a negative."
+      (doc "The base-10 logarithm of a decimal, to the current precision. An
+            exact power of ten answers its exponent exactly. Raises a label
+            `'value` for zero or a negative."
         (returns DECIMAL "log10(x)")
         (sample "(Decimal ->str (Decimal log10 1000d))" "\"3\""))
       (%dec-log10 (ensure-dec x)))
@@ -1240,12 +1259,15 @@
     ; Series in fixed point at the current precision plus guard digits,
     ; rounded once, as the logarithms are.  Angles are in radians.
     (method pi (self)
-      (doc "pi, to the current precision: Machin's formula, 16 atan(1/5) - 4 atan(1/239)."
+      (doc "pi, to the current precision: Machin's formula, 16 atan(1/5) - 4
+            atan(1/239)."
         (returns DECIMAL "pi")
         (sample "(Decimal ->str (do (Decimal precision! 10) (Decimal pi)))" "\"3.141592654\""))
       (%dec-pi))
     (method sin (self (param x NUMBER "An angle in radians"))
-      (doc "The sine of an angle, to the current precision. The angle is reduced by the nearest multiple of pi/2, pi worked to as many more digits as the angle has before its point."
+      (doc "The sine of an angle, to the current precision. The angle is
+            reduced by the nearest multiple of pi/2, pi worked to as many more
+            digits as the angle has before its point."
         (returns DECIMAL "sin x")
         (sample "(Decimal ->str (Decimal sin 0d))" "\"0\""))
       (%dec-sin (ensure-dec x)))
@@ -1255,17 +1277,20 @@
         (sample "(Decimal ->str (Decimal cos 0d))" "\"1\""))
       (%dec-cos (ensure-dec x)))
     (method tan (self (param x NUMBER "An angle in radians"))
-      (doc "The tangent of an angle, to the current precision: sin over cos, divided once."
+      (doc "The tangent of an angle, to the current precision: sin over cos,
+            divided once."
         (returns DECIMAL "tan x")
         (sample "(Decimal ->str (Decimal tan 0d))" "\"0\""))
       (%dec-tan (ensure-dec x)))
     (method asin (self (param x NUMBER "A value from -1 to 1"))
-      (doc "The angle whose sine is x, from -pi/2 to pi/2, to the current precision. Raises a label 'value past one."
+      (doc "The angle whose sine is x, from -pi/2 to pi/2, to the current
+            precision. Raises a label `'value` past one."
         (returns DECIMAL "asin x")
         (sample "(Decimal ->str (Decimal asin 0d))" "\"0\""))
       (%dec-asin (ensure-dec x)))
     (method acos (self (param x NUMBER "A value from -1 to 1"))
-      (doc "The angle whose cosine is x, from 0 to pi, to the current precision. Raises a label 'value past one."
+      (doc "The angle whose cosine is x, from 0 to pi, to the current
+            precision. Raises a label `'value` past one."
         (returns DECIMAL "acos x")
         (sample "(Decimal ->str (Decimal acos 1d))" "\"0\""))
       (%dec-acos (ensure-dec x)))
@@ -1275,7 +1300,8 @@
         (sample "(Decimal ->str (Decimal atan 0d))" "\"0\""))
       (%dec-atan (ensure-dec x)))
     (method atan2 (self (param y NUMBER "The point's y") (param x NUMBER "The point's x"))
-      (doc "The angle of the point (x, y) from the x axis, from -pi to pi, to the current precision; 0 for the origin."
+      (doc "The angle of the point (x, y) from the x axis, from -pi to pi, to
+            the current precision; 0 for the origin."
         (returns DECIMAL "atan2(y, x)")
         (sample "(Decimal ->str (Decimal atan2 0d 1d))" "\"0\""))
       (%dec-atan2 (ensure-dec y) (ensure-dec x)))))

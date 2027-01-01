@@ -27,7 +27,8 @@
       ((if (eq? (type-of v) %int-t) (int< v 0) #f) (+ v %span))
       (#t v))))
   (param v INTEGER "A word whose low 32 bits are the value, or the value itself")
-  (returns INTEGER|BIGINT "The value, 0 to 4294967295: a bigint from 2^31 up on a 4-byte word")
+  (returns INTEGER|BIGINT "The value, 0 to 4294967295: a bigint from 2^31 up on
+                           a 4-byte word")
   (example "(do (import x/num/u32 u32) (u32 -1))" "4294967295")
   "The unsigned value of a word's low 32 bits.")
 
@@ -38,9 +39,11 @@
       ((eq? (type-of v) %int-t) v)
       (#t (- v %span)))))
   (param v INTEGER "A value, 0 to 4294967295")
-  (returns INTEGER "The value's 32 bits as the word holds them: negative from 2^31 up on a 4-byte word")
+  (returns INTEGER "The value's 32 bits as the word holds them: negative from
+                    2^31 up on a 4-byte word")
   (example "(do (import x/num/u32 u32 u32-bits) (u32 (u32-bits 4294967295)))" "4294967295")
-  "The word holding a 32-bit value's bits, the form a computation in the word's bits takes.")
+  "The word holding a 32-bit value's bits, the form a computation in the word's
+   bits takes.")
 
 ; An 8-byte word holds the bits non-negative, so its arithmetic shift is
 ; already logical and is the door itself; on a 4-byte word the top bit is
@@ -50,7 +53,8 @@
     (fn (_ x n) (int& (int>> x n) (int- (int<< 1 (int- 32 n)) 1)))))
   (param x INTEGER "32 bits as u32-bits holds them")
   (param n INTEGER "The shift, 1 to 31")
-  (returns INTEGER "x shifted right n places, zeros in from the top, as u32-bits holds it")
+  (returns INTEGER "x shifted right n places, zeros in from the top, as
+                    u32-bits holds it")
   (example "(do (import x/num/u32 u32 u32-bits u32-srl) (u32 (u32-srl (u32-bits 4294967295) 4)))" "268435455")
   "The logical right shift of 32 bits held in a word.")
 
