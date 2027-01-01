@@ -267,24 +267,34 @@
                                   (go lo hi next (+ i 1)))))))))))))))))))
 
 (def-class Distribution ()
-  (doc "A probability distribution as a value. A constructor makes one from its parameters, and it answers its density, cumulative, survival and quantile, and its mean, variance and deviation, each a Float."
-    (note "Distribution holds what every distribution shares; each constructor answers a value of a subclass that supplies its own density, cumulative, mean and variance.")
+  (doc "A probability distribution as a value. A constructor makes one from its
+        parameters, and it answers its density, cumulative, survival and
+        quantile, and its mean, variance and deviation, each a Float."
+    (note "Distribution holds what every distribution shares; each constructor
+           answers a value of a subclass that supplies its own density,
+           cumulative, mean and variance.")
     (example "((Distribution normal 0 1) cumulative 1.96)" "0.97500210485178")
     (example "((Distribution exponential 2) mean)" "0.5")
     (see normal) (see uniform) (see exponential) (see gamma) (see chi-squared) (see standardized-mean) (see variance-ratio)
     (see density) (see cumulative) (see survival) (see quantile))
 
   (static
-    (method normal (self . (param parameters NUMBER "Optional (MEAN DEVIATION); 0 and 1 by default, the standard normal"))
-      (doc "The normal distribution of a mean and a deviation greater than 0: density e^(-z^2/2) over the deviation times the root of 2 pi, z being x's distance from the mean in deviations."
+    (method normal (self . (param parameters NUMBER "Optional (MEAN DEVIATION); 0 and
+                                                     1 by default, the standard
+                                                     normal"))
+      (doc "The normal distribution of a mean and a deviation greater than 0:
+            density e^(-z^2/2) over the deviation times the root of 2 pi, z
+            being x's distance from the mean in deviations."
         (returns Distribution "The distribution")
         (example "((Distribution normal 10 2) quantile 0.5)" "10.0"))
       (new-from Normal
         (list (lit mean) (if (null? parameters) %zero (float-of (first parameters)))
               (lit deviation) (if (null? parameters) %one (%positive "normal" "the deviation" (List ref 1 parameters))))))
 
-    (method uniform (self . (param parameters NUMBER "Optional (LOWER UPPER); 0 and 1 by default"))
-      (doc "The uniform distribution from a lower bound to a greater upper one: every value between them equally likely."
+    (method uniform (self . (param parameters NUMBER "Optional (LOWER UPPER); 0 and 1
+                                                      by default"))
+      (doc "The uniform distribution from a lower bound to a greater upper one:
+            every value between them equally likely."
         (returns Distribution "The distribution")
         (example "((Distribution uniform 2 6) mean)" "4.0"))
       (let ((a (if (null? parameters) %zero (float-of (first parameters))))
@@ -294,38 +304,61 @@
         (new-from Uniform (list (lit lower) a (lit upper) b))))
 
     (method exponential (self . (param parameters NUMBER "Optional (RATE); 1 by default"))
-      (doc "The exponential distribution of a rate greater than 0: the waiting time to an event that comes at that rate, density rate times e^(-rate x) from 0 on. Its mean is 1 over the rate."
+      (doc "The exponential distribution of a rate greater than 0: the waiting
+            time to an event that comes at that rate, density rate times
+            e^(-rate x) from 0 on. Its mean is 1 over the rate."
         (returns Distribution "The distribution")
         (example "((Distribution exponential 4) variance)" "0.0625"))
       (new-from Exponential
         (list (lit rate) (if (null? parameters) %one (%positive "exponential" "the rate" (first parameters))))))
 
     (method gamma (self (param shape NUMBER "The shape, greater than 0") . (param parameters NUMBER "Optional (RATE); 1 by default"))
-      (doc "The gamma distribution of a shape and a rate, both greater than 0: density rate^shape x^(shape - 1) e^(-rate x) over Gamma(shape), from 0 on. With a whole shape it is the waiting time to that many events at the rate, and shape 1 is the exponential."
+      (doc "The gamma distribution of a shape and a rate, both greater than 0:
+            density rate^shape x^(shape - 1) e^(-rate x) over Gamma(shape),
+            from 0 on.
+
+            With a whole shape it is the waiting time to that many events at
+            the rate, and shape 1 is the exponential."
         (returns Distribution "The distribution")
         (example "((Distribution gamma 2 4) mean)" "0.5"))
       (new-from Gamma
         (list (lit shape) (%positive "gamma" "the shape" shape)
               (lit rate) (if (null? parameters) %one (%positive "gamma" "the rate" (first parameters))))))
 
-    (method chi-squared (self (param freedom NUMBER "The degrees of freedom, greater than 0"))
-      (doc "The chi-squared distribution of its degrees of freedom: with a whole number n, the sum of the squares of n independent standard normals. It is the gamma of shape freedom / 2 and rate 1/2."
+    (method chi-squared (self (param freedom NUMBER "The degrees of freedom, greater
+                                                     than 0"))
+      (doc "The chi-squared distribution of its degrees of freedom: with a
+            whole number n, the sum of the squares of n independent standard
+            normals. It is the gamma of shape freedom / 2 and rate 1/2."
         (returns Distribution "The distribution")
         (example "((Distribution chi-squared 3) mean)" "3.0"))
       (new-from Gamma
         (list (lit shape) (f-mul %half (%positive "chi-squared" "the degrees of freedom" freedom))
               (lit rate) %half)))
 
-    (method standardized-mean (self (param freedom NUMBER "The degrees of freedom, greater than 0"))
-      (doc "The distribution of a standardized mean, of its degrees of freedom: the distance of a sample's mean from the true mean, in the standard errors the sample itself estimates, with freedom one less than the sample's size. It is a standard normal over the root of an independent chi-squared divided by its freedom, and nears the standard normal as the freedom grows."
+    (method standardized-mean (self (param freedom NUMBER "The degrees of freedom, greater
+                                                           than 0"))
+      (doc "The distribution of a standardized mean, of its degrees of freedom:
+            the distance of a sample's mean from the true mean, in the standard
+            errors the sample itself estimates, with freedom one less than the
+            sample's size.
+
+            It is a standard normal over the root of an independent chi-squared
+            divided by its freedom, and nears the standard normal as the
+            freedom grows."
         (known-as "t distribution" "Student's t")
         (returns Distribution "The distribution")
         (example "((Distribution standardized-mean 5) cumulative 0)" "0.5"))
       (new-from StandardizedMean (list (lit freedom) (%positive "standardized-mean" "the degrees of freedom" freedom))))
 
-    (method variance-ratio (self (param upper NUMBER "The degrees of freedom of the variance above, greater than 0")
-                                 (param lower NUMBER "The degrees of freedom of the variance below, greater than 0"))
-      (doc "The distribution of a variance ratio, of two degrees of freedom: the ratio of two independent chi-squareds, each divided by its freedom, which is the ratio of two sample variances of normals with one true variance."
+    (method variance-ratio (self (param upper NUMBER "The degrees of freedom of the
+                                                      variance above, greater than 0")
+                                 (param lower NUMBER "The degrees of freedom of the
+                                                      variance below, greater than 0"))
+      (doc "The distribution of a variance ratio, of two degrees of freedom:
+            the ratio of two independent chi-squareds, each divided by its
+            freedom, which is the ratio of two sample variances of normals with
+            one true variance."
         (known-as "F distribution")
         (returns Distribution "The distribution")
         (example "((Distribution variance-ratio 4 10) mean)" "1.25"))
@@ -354,14 +387,18 @@
     (Err raise (lit value) "Distribution cumulative: this distribution supplies none" self))
 
   (method survival (self (param x NUMBER "Where"))
-    (doc "The probability of a value above x: 1 less the cumulative, worked out directly where that keeps its digits far out in the upper tail."
+    (doc "The probability of a value above x: 1 less the cumulative, worked out
+          directly where that keeps its digits far out in the upper tail."
       (returns FLOAT "A probability from 0 to 1")
       (example "((Distribution normal 0 1) survival 1.96)" "0.0249978951482204")
       (example "((Distribution exponential 1) survival 0)" "1.0"))
     (f-sub %one (self cumulative x)))
 
   (method quantile (self (param p NUMBER "A probability from 0 to 1"))
-    (doc "The x at which the cumulative is p, so (d cumulative (d quantile p)) is p. p 0 and 1 answer the ends of the values the distribution takes, which may be infinite; a p outside 0 to 1 is refused."
+    (doc "The x at which the cumulative is p, so
+          `(d cumulative (d quantile p))` is p. p 0 and 1 answer the ends of
+          the values the distribution takes, which may be infinite; a p outside
+          0 to 1 is refused."
       (known-as "inverse CDF" "ppf")
       (returns FLOAT "The quantile")
       (example "((Distribution normal 0 1) quantile 0.975)" "1.95996398454005")
@@ -373,14 +410,16 @@
         (#t (%invert self p (f-sub %one p))))))
 
   (method mean (self)
-    (doc "The mean, the distribution's centre of mass. It is infinite where the distribution has none."
+    (doc "The mean, the distribution's centre of mass. It is infinite where the
+          distribution has none."
       (returns FLOAT "The mean")
       (example "((Distribution normal 3 2) mean)" "3.0")
       (example "((Distribution uniform 2 6) mean)" "4.0"))
     (Err raise (lit value) "Distribution mean: this distribution supplies none" self))
 
   (method variance (self)
-    (doc "The variance, the mean squared distance from the mean. It is infinite or not a number where the distribution has none."
+    (doc "The variance, the mean squared distance from the mean. It is infinite
+          or not a number where the distribution has none."
       (returns FLOAT "The variance")
       (example "((Distribution normal 3 2) variance)" "4.0")
       (example "((Distribution exponential 2) variance)" "0.25"))
@@ -398,11 +437,17 @@
   ; low end of the values, which may be infinite.  With a count the values
   ; stand in the order they were made, so a count of n answers what n
   ; single variates from the same source would.
-  (method variate (self (param random Random "The source of the randomness, as (Random sw 7) or (Random hw)")
+  (method variate (self (param random Random "The source of the randomness, as
+                                              `(Random sw 7)` or `(Random hw)`")
                         . (param count INTEGER "Optional: how many values, at least 1"))
-    (doc "A random value that follows the distribution: a uniform value above 0 and below 1 from random, passed through the quantile. With a count it answers that many as an f64 Tensor. A seeded source answers the same values each time."
+    (doc "A random value that follows the distribution: a uniform value above 0
+          and below 1 from random, passed through the quantile.
+
+          With a count it answers that many as an f64 Tensor. A seeded source
+          answers the same values each time."
       (known-as "rvs" "sample" "draw" "simulate")
-      (returns FLOAT|Tensor "One value, or a Tensor of count values in the order they were made")
+      (returns FLOAT|Tensor "One value, or a Tensor of count values in the
+                             order they were made")
       (sample "((Distribution normal 10 2) variate (Random sw 7))" "a value near 10, the same for every (Random sw 7)")
       (sample "((Distribution exponential 2) variate (Random hw) 1000)" "a Tensor of 1000 waiting times")
       (see quantile))
@@ -613,5 +658,9 @@
         (#t %infinity)))))
 
 (doc (provide x/num/distribution Distribution)
-  "Probability distributions as values: the Distribution class makes the normal, uniform, exponential, gamma, chi-squared, standardized-mean and variance-ratio distributions from their parameters, each answering its density, cumulative, survival and quantile, its mean, variance and deviation, and random variates."
+  "Probability distributions as values: the Distribution class makes the
+   normal, uniform, exponential, gamma, chi-squared, standardized-mean and
+   variance-ratio distributions from their parameters, each answering its
+   density, cumulative, survival and quantile, its mean, variance and
+   deviation, and random variates."
   (example "((Distribution normal 0 1) quantile 0.5)" "0.0"))

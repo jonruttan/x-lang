@@ -1400,13 +1400,29 @@
               () ids 0 n)))))))
 
 (def-class Transformer ()
-  (doc "A language model's forward pass, in the layout GPT-2 is published in: from a list of ids, a score for every vocabulary item at every position, and the ids predicted to follow."
-    (note "from-file reads a safetensors file with GPT-2's tensor names. The file does not say how many heads the attention has, so the caller does.")
-    (note "The products run on the GPU where there is one and through Matrix's kernels otherwise, so logits differ in their last places from one host to another.")
-    (note "generate, each and the draws on Metal read the layers' and the items' weights from copies made of 16-bit floats, which take half the bytes and about half as much GPU memory again as the weights. Their scores differ a little from those logits and predict work out on 32-bit floats, so where two items score almost equal the id taken can differ.")
-    (note "generate keeps each block's queries, keys and values from one prediction to the next, and works out one new position for each id.")
-    (note "On a host with a GPU, generate works out each position, the prompt's as well, as one run of GPU kernels over buffers made once. The GPU works in single precision throughout, so a score differs in its last places from logits' and predict's.")
-    (note "On a host with a GPU the weights are held there; (m release) gives the buffers back.")
+  (doc "A language model's forward pass, in the layout GPT-2 is published in:
+        from a list of ids, a score for every vocabulary item at every
+        position, and the ids predicted to follow."
+    (note "`from-file` reads a safetensors file with GPT-2's tensor names. The
+           file does not say how many heads the attention has, so the caller
+           does.")
+    (note "The products run on the GPU where there is one and through Matrix's
+           kernels otherwise, so logits differ in their last places from one
+           host to another.")
+    (note "`generate` keeps each block's queries, keys and values from one
+           prediction to the next, and works out one new position for each id.")
+    (note "On a host with a GPU, `generate` works out each position, the
+           prompt's as well, as one run of GPU kernels over buffers made once.
+           The GPU works in single precision throughout, so a score differs in
+           its last places from logits' and predict's.")
+    (note "On Metal, `generate`, `each` and the draws read the layers' and the
+           items' weights from copies made of 16-bit floats, which take half
+           the bytes and about half as much GPU memory again as the weights.
+           Their scores differ a little from those `logits` and `predict` work
+           out on 32-bit floats, so where two items score almost equal the id
+           taken can differ.")
+    (note "On a host with a GPU the weights are held there; `(m release)` gives
+           the buffers back.")
     (sample "((Transformer from-file \"model.safetensors\" 12) generate (list 15496 11 995 0) 8)" "the four ids and the eight GPT-2 predicts after them")
     (known-as "GPT" "decoder-only transformer")
     (see from-file) (see logits) (see predict) (see variate) (see generate) (see release))
@@ -1425,9 +1441,16 @@
   halves      ; a cell: the weights' copies as halves, each (BUFFER . COPY), where the device takes them
 
   (static
-    (method from-file (self (param path STRING "A safetensors file with GPT-2's tensor names")
-                            (param heads INTEGER "How many heads each block's attention has: 12 for GPT-2"))
-      (doc "A model from a safetensors file. The tensors are read into f32; the blocks are counted, and the width, the positions and the vocabulary are taken from the tensors' extents. A file that lacks a tensor, or a width the heads do not divide, raises a label 'value."
+    (method from-file (self (param path STRING "A safetensors file with GPT-2's
+                                                tensor names")
+                            (param heads INTEGER "How many heads each block's
+                                                  attention has: 12 for GPT-2"))
+      (doc "A model from a safetensors file.
+
+            The tensors are read into f32; the blocks are counted, and the
+            width, the positions and the vocabulary are taken from the tensors'
+            extents. A file that lacks a tensor, or a width the heads do not
+            divide, raises a label `'value`."
         (returns Transformer "The model")
         (sample "(Transformer from-file \"model.safetensors\" 12)" "GPT-2, from its published weights"))
       (let ((f (Safetensors open path)))
@@ -1467,22 +1490,39 @@
                             (lit held) held (lit work) (pair () ()) (lit turned) (pair () ())
                             (lit halves) (pair () ())))))))))))
 
-    (method %layout (self (param choice LIST|NIL "a count, 4 or 8, and 'adjacent or 'spread; or nil to measure"))
-      (doc "Set the layout the layer steps of work made from now on take: a layer's thread takes the count's columns, side by side ('adjacent) or spread across the layer ('spread). nil, the default, times each layout the device may take, once for each extent of weight, and takes the fastest. Metal takes 4 only. A count other than 4 or 8, or one the device may not take, raises a label 'value when work is made."
+    (method %layout (self (param choice LIST|NIL "a count, 4 or 8, and 'adjacent
+                                                  or 'spread; or nil to measure"))
+      (doc "Set the layout the layer steps of work made from now on take: a
+            layer's thread takes the count's columns, side by side
+            (`'adjacent`) or spread across the layer (`'spread`). nil, the
+            default, times each layout the device may take, once for each
+            extent of weight, and takes the fastest.
+
+            Metal takes 4 only. A count other than 4 or 8, or one the device
+            may not take, raises a label `'value` when work is made."
         (returns ANY "nil")
         (sample "(Transformer %layout (list 4 (lit spread)))" "nil"))
       (%set-first! %tf-layout choice)
       ())
 
     (method %layouts (self)
-      (doc "The layouts %layout may set on this host's device, each a count and 'adjacent or 'spread. The specs run each."
+      (doc "The layouts %layout may set on this host's device, each a count and
+            `'adjacent` or `'spread`. The specs run each."
         (returns LIST "The layouts; on Metal those of 4 columns")
         (sample "(Transformer %layouts)" "((4 adjacent) (4 spread)) on Metal"))
       (List flat-map (fn (_ e) (list (list (first e) (lit adjacent)) (list (first e) (lit spread))))
         (%tf-layer-counts-here)))
 
-    (method %score-way (self (param choice SYMBOL|NIL "'score, 'score-row, 'score-rows, 'score-layer, or nil to measure"))
-      (doc "Set the way the score step of work made from now on works a score out: a row to a team ('score), a row to a thread ('score-row), four rows to a thread ('score-rows), or as a layer of a turned copy of the items ('score-layer), which takes as much memory again as the items. nil, the default, times the four on the device, once for each extent of the items, and takes the fastest. A name not among them raises a label 'value when work is made."
+    (method %score-way (self (param choice SYMBOL|NIL "'score, 'score-row, 'score-rows,
+                                                       'score-layer, or nil to measure"))
+      (doc "Set the way the score step of work made from now on works a score
+            out: a row to a team (`'score`), a row to a thread (`'score-row`),
+            four rows to a thread (`'score-rows`), or as a layer of a turned
+            copy of the items (`'score-layer`), which takes as much memory
+            again as the items. nil, the default, times the four on the device,
+            once for each extent of the items, and takes the fastest.
+
+            A name not among them raises a label `'value` when work is made."
         (returns ANY "nil")
         (sample "(Transformer %score-way (lit score-row))" "nil"))
       (%set-first! %tf-score-choice choice)
@@ -1500,9 +1540,15 @@
   (method %turned (self) (field (lit turned)))
   (method %halves (self) (field (lit halves)))
 
-  (method logits (self (param ids LIST "Ids, at least one and no more than the model has positions"))
-    (doc "Every position's score for every vocabulary item: row i is the model's scores for the item after ids 0 to i. No ids, more than the model has positions, or an id it has no item for raises a label 'value."
-      (returns Matrix "A fresh f32 Matrix, a row for each id and a column for each item")
+  (method logits (self (param ids LIST "Ids, at least one and no more than the
+                                        model has positions"))
+    (doc "Every position's score for every vocabulary item: row i is the
+          model's scores for the item after ids 0 to i.
+
+          No ids, more than the model has positions, or an id it has no item
+          for raises a label `'value`."
+      (returns Matrix "A fresh f32 Matrix, a row for each id and a column for
+                       each item")
       (sample "((m logits (list 15496 11 995 0)) extent)" "(4 50257)"))
     ; items times the hidden rows as columns is a column of scores for each
     ; position; its transpose is a row for each
@@ -1512,7 +1558,8 @@
         (%tf-done p)
         r)))
 
-  (method predict (self (param ids LIST "Ids, at least one and no more than the model has positions"))
+  (method predict (self (param ids LIST "Ids, at least one and no more than the
+                                         model has positions"))
     (doc "The id the model scores highest after the ids; of equal scores, the least id."
       (returns INTEGER "An id")
       (sample "(m predict (list 15496 11 995 0))" "the id of the item most likely to follow"))
@@ -1520,15 +1567,30 @@
 
   (method generate (self (param ids LIST "Ids to begin from, at least one")
                          (param n INTEGER "How many ids to add"))
-    (doc "The ids and n more, each the prediction from all those before it. Each block keeps its queries, keys and values from one prediction to the next, so a prediction works out the one new position. The ids and the n less one fed back must be no more than the model has positions, or a label 'value is raised."
+    (doc "The ids and n more, each the prediction from all those before it.
+
+          Each block keeps its queries, keys and values from one prediction to
+          the next, so a prediction works out the one new position. The ids and
+          the n less one fed back must be no more than the model has positions,
+          or a label `'value` is raised."
       (returns LIST "The ids, n longer")
       (sample "(m generate (list 15496 11 995 0) 8)" "the four ids and eight that follow"))
     (%tf-generate self ids n %tf-max-at (fn (_ id) ())))
 
-  (method variate (self (param ids LIST "Ids, at least one and no more than the model has positions")
-                        (param random Random "The source of the randomness, as (Random sw 7) or (Random hw)")
-                        . (param options NUMBER "Optional (TEMPERATURE MAX): 1 and no limit by default"))
-    (doc "An id drawn at random after the ids: each item's chance is in proportion to the exponential of its score over the temperature. A temperature below 1 favours the items scored highest and one above 1 evens the chances. With max, the draw is among that many of the highest scores, and every item scored equal to the last of them. A temperature not above 0, or a max that is not an integer above 0, raises a label 'value."
+  (method variate (self (param ids LIST "Ids, at least one and no more than the
+                                         model has positions")
+                        (param random Random "The source of the randomness, as
+                                              `(Random sw 7)` or `(Random hw)`")
+                        . (param options NUMBER "Optional (TEMPERATURE MAX): 1
+                                                 and no limit by default"))
+    (doc "An id drawn at random after the ids: each item's chance is in
+          proportion to the exponential of its score over the temperature.
+
+          A temperature below 1 favours the items scored highest and one above
+          1 evens the chances. With max, the draw is among that many of the
+          highest scores, and every item scored equal to the last of them. A
+          temperature not above 0, or a max that is not an integer above 0,
+          raises a label `'value`."
       (returns INTEGER "An id")
       (sample "(m variate (list 15496 11 995 0) (Random sw 7) 0.8 40)" "an id among the 40 scored highest")
       (known-as "sample" "temperature sampling" "top-k sampling")
@@ -1541,7 +1603,11 @@
   (method %generate (self ids n pick each) (%tf-generate self ids n pick each))
 
   (method release (self)
-    (doc "Give back the GPU buffers that hold the model's weights. The model is finished: using it afterwards raises a label 'state. A model whose weights are not held, on a host with no GPU, has nothing to give back; releasing twice does nothing."
+    (doc "Give back the GPU buffers that hold the model's weights.
+
+          The model is finished: using it afterwards raises a label `'state`. A
+          model whose weights are not held, on a host with no GPU, has nothing
+          to give back; releasing twice does nothing."
       (returns ANY "nil")
       (sample "(m release)" "the weights' buffers given back"))
     (if (field (lit held))
@@ -1559,4 +1625,6 @@
 
 (doc (provide x/num/transformer Transformer)
   (sample "((Transformer from-file \"model.safetensors\" 12) predict (list 15496 11 995 0))" "the id GPT-2 scores highest after the four")
-  "Transformer: a language model's forward pass in GPT-2's layout, from a safetensors file: logits for every position, the id predicted next, and the ids generated from a beginning.")
+  "Transformer: a language model's forward pass in GPT-2's layout, from a
+   safetensors file: logits for every position, the id predicted next, and the
+   ids generated from a beginning.")

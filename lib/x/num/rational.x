@@ -288,7 +288,8 @@
         (sample "(Type ? 3/4 (Rational type))" "#t"))
       rational)
     (method make (self (param n INTEGER "Numerator") (param d INTEGER "Denominator, not zero"))
-      (doc "Make the rational n/d in lowest terms; a whole result is the integer it equals."
+      (doc "Make the rational n/d in lowest terms; a whole result is the
+            integer it equals."
         (returns RATIONAL|INTEGER "n/d reduced")
         (sample "(Rational make 6 4)" "3/2"))
       (make-rational n d))
@@ -313,24 +314,29 @@
         (example "(list (Rational denominator 6/4) (Rational denominator 7))" "(2 1)"))
       (%denom-of x))
     (method + (self (param a RATIONAL|INTEGER "First operand") (param b RATIONAL|INTEGER "Second operand"))
-      (doc "Add two rationals (ints promote)." (returns RATIONAL|INTEGER "Sum, reduced to lowest terms")
+      (doc "Add two rationals (ints promote)."
+        (returns RATIONAL|INTEGER "Sum, reduced to lowest terms")
         (example "(Rational + 1/3 1/6)" "1/2")
         (example "(Rational + 1/2 1/2)" "1"))
       (rat-add (ensure-rat a) (ensure-rat b)))
     (method - (self (param a RATIONAL|INTEGER "First operand") (param b RATIONAL|INTEGER "Second operand"))
-      (doc "Subtract two rationals (ints promote)." (returns RATIONAL|INTEGER "Difference, reduced to lowest terms")
+      (doc "Subtract two rationals (ints promote)."
+        (returns RATIONAL|INTEGER "Difference, reduced to lowest terms")
         (example "(Rational - 1/2 1/3)" "1/6"))
       (rat-sub (ensure-rat a) (ensure-rat b)))
     (method * (self (param a RATIONAL|INTEGER "First operand") (param b RATIONAL|INTEGER "Second operand"))
-      (doc "Multiply two rationals (ints promote)." (returns RATIONAL|INTEGER "Product, reduced to lowest terms")
+      (doc "Multiply two rationals (ints promote)."
+        (returns RATIONAL|INTEGER "Product, reduced to lowest terms")
         (example "(Rational * 2/3 3/4)" "1/2"))
       (rat-mul (ensure-rat a) (ensure-rat b)))
     (method / (self (param a RATIONAL|INTEGER "Dividend") (param b RATIONAL|INTEGER "Divisor"))
-      (doc "Divide two rationals (ints promote)." (returns RATIONAL|INTEGER "Quotient, reduced to lowest terms")
+      (doc "Divide two rationals (ints promote)."
+        (returns RATIONAL|INTEGER "Quotient, reduced to lowest terms")
         (example "(Rational / 1/2 1/4)" "2"))
       (rat-div (ensure-rat a) (ensure-rat b)))
     (method < (self (param a RATIONAL|INTEGER "Left operand") (param b RATIONAL|INTEGER "Right operand"))
-      (doc "Test whether a is less than b (ints promote)." (returns BOOL "True if a < b")
+      (doc "Test whether a is less than b (ints promote)."
+        (returns BOOL "True if a < b")
         (example "(Rational < 1/3 1/2)" "#t"))
       (rat-lt (ensure-rat a) (ensure-rat b)))
     (method = (self (param a RATIONAL|INTEGER "Left operand") (param b RATIONAL|INTEGER "Right operand"))
@@ -359,7 +365,9 @@
 (doc (provide x/num/rational Rational
   rational rational-type rat? ensure-rat make-rational
   rat-add rat-sub rat-mul rat-div rat-mod rat-eq rat-lt)
-  (note "The literal 1/3 is x/num/rational/literal's: this module installs no reader syntax.")
-  (note "The generic operators dispatch rational operands through the type ops; / promotes inexact int division.")
+  (note "The literal 1/3 is x/num/rational/literal's: this module installs no
+         reader syntax.")
+  (note "The generic operators dispatch rational operands through the type ops;
+         / promotes inexact int division.")
   (example "(+ 1/3 1/6)" "1/2")
   "Exact rational number arithmetic, homed on the Rational class.")

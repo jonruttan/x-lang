@@ -748,27 +748,33 @@
         (example "(list (Bigint bigint? 18446744073709551616) (Bigint bigint? 5))" "(#t #f)"))
       (bigint? x))
     (method + (self (param a INTEGER|BIGINT "First operand") (param b INTEGER|BIGINT "Second operand"))
-      (doc "Add two bigints (ints promote)." (returns INTEGER|BIGINT "Sum, demoted to integer if it fits")
+      (doc "Add two bigints (ints promote)."
+        (returns INTEGER|BIGINT "Sum, demoted to integer if it fits")
         (example "(Bigint + 18446744073709551615 1)" "18446744073709551616"))
       (big-add (ensure-big a) (ensure-big b)))
     (method - (self (param a INTEGER|BIGINT "First operand") (param b INTEGER|BIGINT "Second operand"))
-      (doc "Subtract two bigints (ints promote)." (returns INTEGER|BIGINT "Difference, demoted to integer if it fits")
+      (doc "Subtract two bigints (ints promote)."
+        (returns INTEGER|BIGINT "Difference, demoted to integer if it fits")
         (example "(Bigint - 18446744073709551616 1)" "18446744073709551615"))
       (big-sub (ensure-big a) (ensure-big b)))
     (method * (self (param a INTEGER|BIGINT "First operand") (param b INTEGER|BIGINT "Second operand"))
-      (doc "Multiply two bigints (ints promote)." (returns INTEGER|BIGINT "Product, demoted to integer if it fits")
+      (doc "Multiply two bigints (ints promote)."
+        (returns INTEGER|BIGINT "Product, demoted to integer if it fits")
         (example "(Bigint * 4294967296 4294967296)" "18446744073709551616"))
       (big-mul (ensure-big a) (ensure-big b)))
     (method / (self (param a INTEGER|BIGINT "Dividend") (param b INTEGER|BIGINT "Divisor"))
-      (doc "Divide two bigints (truncating; ints promote)." (returns INTEGER|BIGINT "Quotient, demoted to integer if it fits")
+      (doc "Divide two bigints (truncating; ints promote)."
+        (returns INTEGER|BIGINT "Quotient, demoted to integer if it fits")
         (example "(Bigint / 18446744073709551616 4294967296)" "4294967296"))
       (big-div (ensure-big a) (ensure-big b)))
     (method % (self (param a INTEGER|BIGINT "Dividend") (param b INTEGER|BIGINT "Divisor"))
-      (doc "Remainder of bigint division (ints promote)." (returns INTEGER|BIGINT "Remainder, demoted to integer if it fits")
+      (doc "Remainder of bigint division (ints promote)."
+        (returns INTEGER|BIGINT "Remainder, demoted to integer if it fits")
         (example "(Bigint % 18446744073709551617 4294967296)" "1"))
       (big-mod (ensure-big a) (ensure-big b)))
     (method < (self (param a INTEGER|BIGINT "Left operand") (param b INTEGER|BIGINT "Right operand"))
-      (doc "Test whether a is less than b (ints promote)." (returns BOOL "True if a < b")
+      (doc "Test whether a is less than b (ints promote)."
+        (returns BOOL "True if a < b")
         (example "(Bigint < 4294967296 18446744073709551616)" "#t"))
       (big-lt (ensure-big a) (ensure-big b)))
     (method = (self (param a INTEGER|BIGINT "Left operand") (param b INTEGER|BIGINT "Right operand"))
@@ -778,13 +784,15 @@
     (method would-overflow-add? (self (param a INTEGER "First operand") (param b INTEGER "Second operand"))
       (doc "Test whether addition of two native integers would overflow."
         (returns BOOL "True if a + b would overflow native integer")
-        (note "The native range is the word's: 0x7FFFFFFF + 1 overflows a 4-byte word only.")
+        (note "The native range is the word's: 0x7FFFFFFF + 1 overflows a
+               4-byte word only.")
         (example "(list (Bigint would-overflow-add? 1 2) (eq? (Bigint would-overflow-add? 0x7FFFFFFF 1) (= %word-size 4)))" "(#f #t)"))
       (%would-overflow-add? a b))
     (method would-overflow-mul? (self (param a INTEGER "First operand") (param b INTEGER "Second operand"))
       (doc "Test whether multiplication of two native integers would overflow."
         (returns BOOL "True if a * b would overflow native integer")
-        (note "The native range is the word's: 65536 * 65536 overflows a 4-byte word only.")
+        (note "The native range is the word's: 65536 * 65536 overflows a 4-byte
+               word only.")
         (example "(list (Bigint would-overflow-mul? 3 4) (eq? (Bigint would-overflow-mul? 65536 65536) (= %word-size 4)))" "(#f #t)"))
       (%would-overflow-mul? a b))))
 
@@ -810,7 +818,8 @@
   bigint bigint? bigint-type ensure-big
   big-add big-sub big-mul big-div big-mod big-eq big-lt
   big-limbs bigint-digits-per-limb bigint-base)
-  (note "A literal past the native range is x/num/bigint/literal's: this module installs no reader syntax.")
+  (note "A literal past the native range is x/num/bigint/literal's: this module
+         installs no reader syntax.")
   (note "Auto-promotes when integers exceed native range; the generic operators")
   (note "dispatch bigint operands through the type ops. API: (Bigint + a b), ...")
   (example "(* 18446744073709551616 2)" "36893488147419103232")

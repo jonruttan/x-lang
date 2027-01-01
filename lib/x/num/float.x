@@ -957,7 +957,8 @@
         (example "(list (Float float? 2.5) (Float float? 2))" "(#t #f)"))
       (float? x))
     (method inexact? (self (param x ANY "Value to test"))
-      (doc "Test whether a value is inexact. Equivalent to float?." (returns BOOL "True if x is a float")
+      (doc "Test whether a value is inexact. Equivalent to `float?`."
+        (returns BOOL "True if x is a float")
         (example "(Float inexact? 0.5)" "#t"))
       (float? x))
     (method integer? (self (param x ANY "Value to test"))
@@ -973,31 +974,55 @@
     ; --- Conversions ---
     ; The bit pattern is an INTEGER where the word holds all 64 bits, and a
     ; VECTOR of two words, the low word first, on a 4-byte word.
-    (method bits->str (self (param bits ANY "IEEE 754 double bit pattern: an INTEGER, or a VECTOR of two words on a 4-byte word"))
-      (doc "Render a raw IEEE 754 bit pattern as its decimal string -- FFI plumbing; value-level work wants (Float from) / the printer." (returns STRING "Decimal string representation")
+    (method bits->str (self (param bits ANY "IEEE 754 double bit pattern: an
+                                             INTEGER, or a VECTOR of two words
+                                             on a 4-byte word"))
+      (doc "Render a raw IEEE 754 bit pattern as its decimal string -- FFI
+            plumbing; value-level work wants `(Float from)` / the printer."
+        (returns STRING "Decimal string representation")
         (example "(Float bits->str (Float int->bits 3))" "\"3.0\""))
       (%float->str bits))
-    (method bits->int (self (param bits ANY "IEEE 754 double bit pattern: an INTEGER, or a VECTOR of two words on a 4-byte word"))
-      (doc "Truncate a raw IEEE 754 bit pattern to a machine integer -- FFI plumbing; value-level work wants (Float ->int)." (returns INTEGER "Truncated integer value")
+    (method bits->int (self (param bits ANY "IEEE 754 double bit pattern: an
+                                             INTEGER, or a VECTOR of two words
+                                             on a 4-byte word"))
+      (doc "Truncate a raw IEEE 754 bit pattern to a machine integer -- FFI
+            plumbing; value-level work wants `(Float ->int)`."
+        (returns INTEGER "Truncated integer value")
         (example "(Float bits->int (Float str->bits \"2.5\"))" "2"))
       (%float->int bits))
     (method int->bits (self (param n INTEGER "Integer value"))
-      (doc "The IEEE 754 bit pattern of an integer's double value -- FFI plumbing, NOT a float constructor; (Float from) builds instances." (returns ANY "IEEE 754 double bit pattern: an INTEGER, or a VECTOR of two words on a 4-byte word")
+      (doc "The IEEE 754 bit pattern of an integer's double value -- FFI
+            plumbing, NOT a float constructor; `(Float from)` builds instances."
+        (returns ANY "IEEE 754 double bit pattern: an INTEGER, or a VECTOR of
+                      two words on a 4-byte word")
         (example "(Float bits->str (Float int->bits 1))" "\"1.0\"")
         (sample "(Float int->bits 1)" "4607182418800017408"))
       (int->float n))
     (method str->bits (self (param s STRING "Decimal string to parse"))
-      (doc "The IEEE 754 bit pattern of a decimal string's double value -- FFI plumbing, NOT a parser-to-instance; (Float from) builds instances (the old from-str name claimed FLOAT and returned bits, #66)." (returns ANY "IEEE 754 double bit pattern: an INTEGER, or a VECTOR of two words on a 4-byte word")
+      (doc "The IEEE 754 bit pattern of a decimal string's double value -- FFI
+            plumbing, NOT a parser-to-instance; `(Float from)` builds instances
+            (the old from-str name claimed FLOAT and returned bits, #66)."
+        (returns ANY "IEEE 754 double bit pattern: an INTEGER, or a VECTOR of
+                      two words on a 4-byte word")
         (example "(= (Float str->bits \"1.0\") (Float int->bits 1))" "#t"))
       (str->float s))
-    (method from (self (param x ANY "An exact number (int, bigint, rational), a numeric string, or a float (identity)"))
-      (doc "Construct a float from any convertible value, through the conversion catalogue -- the generic value door (was exact->inexact, #357). A string converts when the reader reads the whole of it as one number, a float or an integer literal. Raises a label 'type when nothing converts." (returns FLOAT "Float instance")
+    (method from (self (param x ANY "An exact number (int, bigint, rational), a
+                                     numeric string, or a float (identity)"))
+      (doc "Construct a float from any convertible value, through the
+            conversion catalogue -- the generic value door (was exact->inexact,
+            #357).
+
+            A string converts when the reader reads the whole of it as one
+            number, a float or an integer literal. Raises a label `'type` when
+            nothing converts."
+        (returns FLOAT "Float instance")
         (example "(Float from 3)" "3.0")
         (example "(Float from \"-2.5e3\")" "-2500.0")
         (example "(guard (e (Err label e)) (Float from \"2.5x\"))" "'type"))
       (float-of x))
     (method ->int (self (param x FLOAT "Float value (machine ints pass through)"))
-      (doc "Convert an inexact float to an exact integer by truncation." (returns INTEGER "Truncated integer value")
+      (doc "Convert an inexact float to an exact integer by truncation."
+        (returns INTEGER "Truncated integer value")
         (example "(Float ->int -2.7)" "-2"))
       (%int-of x))
     ; --- Arithmetic / comparison (operands promote via the from-alist) ---
@@ -1018,11 +1043,13 @@
         (example "(Float / 1 4)" "0.25"))
       (f-div (ensure-float a) (ensure-float b)))
     (method < (self (param a NUMBER "Left operand") (param b NUMBER "Right operand"))
-      (doc "Test whether a is less than b (other numerics promote)." (returns BOOL "True if a < b")
+      (doc "Test whether a is less than b (other numerics promote)."
+        (returns BOOL "True if a < b")
         (example "(Float < 1 1.5)" "#t"))
       (f-lt (ensure-float a) (ensure-float b)))
     (method = (self (param a NUMBER "Left operand") (param b NUMBER "Right operand"))
-      (doc "Test whether a equals b (other numerics promote)." (returns BOOL "True if a equals b")
+      (doc "Test whether a equals b (other numerics promote)."
+        (returns BOOL "True if a equals b")
         (example "(Float = 2 2.0)" "#t"))
       (f-eq (ensure-float a) (ensure-float b)))
     ; --- libm ---
@@ -1047,23 +1074,28 @@
         (example "(Float exp 0.0)" "1.0"))
       (%fexp x))
     (method log (self (param x FLOAT "Positive float"))
-      (doc "Compute the natural logarithm of a float." (returns FLOAT "Natural logarithm of x")
+      (doc "Compute the natural logarithm of a float."
+        (returns FLOAT "Natural logarithm of x")
         (example "(Float log 1.0)" "0.0"))
       (%flog x))
     (method abs (self (param x FLOAT "Float value"))
-      (doc "Compute the absolute value of a float." (returns FLOAT "Absolute value of x")
+      (doc "Compute the absolute value of a float."
+        (returns FLOAT "Absolute value of x")
         (example "(Float abs -2.5)" "2.5"))
       (%fabs x))
     (method floor (self (param x FLOAT "Float value"))
-      (doc "Round a float down to the nearest integer." (returns FLOAT "Largest integer not greater than x")
+      (doc "Round a float down to the nearest integer."
+        (returns FLOAT "Largest integer not greater than x")
         (example "(Float floor -2.5)" "-3.0"))
       (%ffloor x))
     (method ceil (self (param x FLOAT "Float value"))
-      (doc "Round a float up to the nearest integer." (returns FLOAT "Smallest integer not less than x")
+      (doc "Round a float up to the nearest integer."
+        (returns FLOAT "Smallest integer not less than x")
         (example "(Float ceil 2.1)" "3.0"))
       (%fceil x))
     (method round (self (param x FLOAT "Float value"))
-      (doc "Round a float to the nearest integer." (returns FLOAT "Nearest integer, ties away from zero")
+      (doc "Round a float to the nearest integer."
+        (returns FLOAT "Nearest integer, ties away from zero")
         (example "(Float round 2.5)" "3.0"))
       (%fround x))
     (method trunc (self (param x FLOAT "Float value"))
@@ -1071,7 +1103,9 @@
         (example "(Float trunc -2.7)" "-2.0"))
       (%ftrunc x))
     (method rint (self (param x FLOAT "Float value"))
-      (doc "Round a float to the nearest integer using the current rounding mode." (returns FLOAT "Nearest integer")
+      (doc "Round a float to the nearest integer using the current rounding
+            mode."
+        (returns FLOAT "Nearest integer")
         (example "(Float rint 2.5)" "2.0"))
       (%frint x))
     (method asin (self (param x FLOAT "Value in [-1, 1]"))
@@ -1083,15 +1117,19 @@
         (example "(Float acos 1.0)" "0.0"))
       (%facos x))
     (method atan (self (param x FLOAT "Float value"))
-      (doc "Compute the arc tangent of a float." (returns FLOAT "Arc tangent in radians")
+      (doc "Compute the arc tangent of a float."
+        (returns FLOAT "Arc tangent in radians")
         (example "(Float atan 0.0)" "0.0"))
       (%fatan x))
     (method pow (self (param base FLOAT "Base") (param exponent FLOAT "Exponent"))
-      (doc "Raise a float to a power." (returns FLOAT "base raised to the power exponent")
+      (doc "Raise a float to a power."
+        (returns FLOAT "base raised to the power exponent")
         (example "(Float pow 2.0 10.0)" "1024.0"))
       (%fpow base exponent))
     (method atan2 (self (param y FLOAT "Y coordinate") (param x FLOAT "X coordinate"))
-      (doc "Compute the arc tangent of y/x, using signs to determine the quadrant." (returns FLOAT "Angle in radians")
+      (doc "Compute the arc tangent of y/x, using signs to determine the
+            quadrant."
+        (returns FLOAT "Angle in radians")
         (example "(Float atan2 0.0 1.0)" "0.0"))
       (fatan2 y x))
 
@@ -1162,7 +1200,9 @@
             #f))
         #f))
     (method finite? (self (param x ANY "Value to test"))
-      (doc "Is x a finite number? #t for machine INTs and finite floats; #f for float inf/NaN and for everything else (rational/bigint instances answer through their own classes)."
+      (doc "Is x a finite number? #t for machine INTs and finite floats; #f for
+            float inf/NaN and for everything else (rational/bigint instances
+            answer through their own classes)."
         (returns BOOL "#t for machine ints and finite floats")
         (sample "(Float finite? 42)" "#t"))
       (match
@@ -1182,7 +1222,10 @@
   float float? float-of float-type ensure-float
   f-add f-sub f-mul f-div f-mod f-eq f-lt fsin fcos fsqrt fatan2 str->float int->float pi
   float-frac float-first-frac float-int-digits float-neg-int float-split libm-fn)
-  (note "The literal 3.14 is x/num/float/literal's: this module installs no reader syntax, and (float-of \"3.14\") reads text wherever it is imported.")
-  (note "The generic operators dispatch float operands through the type ops; mixed operands resolve by the from-relation.")
+  (note "The literal 3.14 is x/num/float/literal's: this module installs no
+         reader syntax, and (float-of \"3.14\") reads text wherever it is
+         imported.")
+  (note "The generic operators dispatch float operands through the type ops;
+         mixed operands resolve by the from-relation.")
   (example "(+ 1 3.14)" "4.14")
   "IEEE 754 floating-point arithmetic, homed on the Float class.")

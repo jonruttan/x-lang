@@ -79,8 +79,17 @@
   ptr-ref-word ptr-set-word! str->ptr str->sym str-make type-make-instance type-of type?)
 
 (def-class Tensor ()
-  (doc "An n-dimensional array of numbers packed in bytes, each element an f64 (an IEEE double), an f32 (an IEEE single), an i64 (a 64-bit integer) or a c128 (a complex number, two doubles). Transpose, slice and reshape answer views that share the bytes; the element-wise operations broadcast, an axis of length 1 stretching to the other operand's; the arithmetic runs in kernels that compile once they have run long enough."
-    (note "The extent is the length of each axis, (2 3) for two rows of three; rank is its length. Indexes are 0-based and a negative one counts from the end.")
+  (doc "An n-dimensional array of numbers packed in bytes, each element an f64
+        (an IEEE double), an f32 (an IEEE single), an i64 (a 64-bit integer) or
+        a c128 (a complex number, two doubles).
+
+        Transpose, slice and reshape answer views that share the bytes; the
+        element-wise operations broadcast, an axis of length 1 stretching to
+        the other operand's; the arithmetic runs in kernels that compile once
+        they have run long enough."
+    (note "The extent is the length of each axis, `(2 3)` for two rows of
+           three; rank is its length. Indexes are 0-based and a negative one
+           counts from the end.")
     (example "((Tensor from '((1 2) (3 4)) 'f64) ->list)" "((1.0 2.0) (3.0 4.0))")
     (example "(((Tensor from '((1 2) (3 4.5))) add (Tensor from '(10 20))) ->list)" "((11.0 22.0) (13.0 24.5))")
     (see from) (see zeros) (see add) (see sum) (see slice) (see jit!))
@@ -89,17 +98,21 @@
 
   (static
     ; --- making tensors -----------------------------------------------------
-    (method zeros (self (param extent INTEGER|LIST "Axis lengths, or one length for rank 1")
-                        . (param enc SYMBOL "Optional encoding: f64 (the default), f32, i64 or c128"))
+    (method zeros (self (param extent INTEGER|LIST "Axis lengths, or one length for
+                                                    rank 1")
+                        . (param enc SYMBOL "Optional encoding: f64 (the
+                                             default), f32, i64 or c128"))
       (doc "A tensor of the given extent, every element 0."
         (returns Tensor "A fresh row-major tensor")
         (example "((Tensor zeros '(2 2)) ->list)" "((0.0 0.0) (0.0 0.0))")
         (sample "((Tensor zeros 3 'i64) ->list)" "(0 0 0) on an 8-byte word; i64 is refused on a 4-byte word"))
       (self fill extent 0 (self %enc-or enc (lit f64))))
 
-    (method fill (self (param extent INTEGER|LIST "Axis lengths, or one length for rank 1")
+    (method fill (self (param extent INTEGER|LIST "Axis lengths, or one length for
+                                                   rank 1")
                        (param x NUMBER "The value of every element")
-                       . (param enc SYMBOL "Optional encoding; by default i64 for an integer, else f64"))
+                       . (param enc SYMBOL "Optional encoding; by default i64
+                                            for an integer, else f64"))
       (doc "A tensor of the given extent, every element x."
         (returns Tensor "A fresh row-major tensor")
         (example "((Tensor fill '(2 3) 7.5) ->list)" "((7.5 7.5 7.5) (7.5 7.5 7.5))")
@@ -109,9 +122,14 @@
           ((obj-ref f 9) st x)
           (self %make st))))
 
-    (method from (self (param x LIST|VECTOR|NUMBER "Numbers, nested as lists or vectors, one level per axis")
-                       . (param enc SYMBOL "Optional encoding; by default c128 when an element is complex, i64 when every element is an integer, else f64"))
-      (doc "A tensor holding the numbers of x, its extent read off the nesting. Every list at one depth must have the same length."
+    (method from (self (param x LIST|VECTOR|NUMBER "Numbers, nested as lists or
+                                                    vectors, one level per axis")
+                       . (param enc SYMBOL "Optional encoding; by default c128
+                                            when an element is complex, i64
+                                            when every element is an integer,
+                                            else f64"))
+      (doc "A tensor holding the numbers of x, its extent read off the nesting.
+            Every list at one depth must have the same length."
         (returns Tensor "A fresh row-major tensor")
         (example "((Tensor from '((1 2 3) (4 5 6))) extent)" "(2 3)")
         (example "((Tensor from '(1 2.5)) ->list)" "(1.0 2.5)")
@@ -120,7 +138,8 @@
       (self %make ((obj-ref (self %fast) 20) x (if (null? enc) () (self %enc-or enc ())))))
 
     (method range (self (param n INTEGER "The count, at least 0")
-                        . (param enc SYMBOL "Optional encoding: i64 (the default) or f64"))
+                        . (param enc SYMBOL "Optional encoding: i64 (the
+                                             default) or f64"))
       (doc "The rank-1 tensor 0, 1, ..., n - 1."
         (returns Tensor "A fresh tensor of extent (n)")
         (example "((Tensor range 3 'f64) ->list)" "(0.0 1.0 2.0)")
@@ -132,8 +151,15 @@
             (go 0))
           (self %make st))))
 
-    (method append (self . (param tensors Tensor "Tensors of one encoding, each of rank 1 or more, alike in every axis but the first"))
-      (doc "One tensor of the tensors given, end to end along the first axis, in the order given: the elements of rank-1 tensors one after another, the rows of matrices, and so on up. Every tensor has the first's encoding and its extent after the first axis; another is refused, as are none and a rank-0 tensor."
+    (method append (self . (param tensors Tensor "Tensors of one encoding, each of
+                                                  rank 1 or more, alike in every
+                                                  axis but the first"))
+      (doc "One tensor of the tensors given, end to end along the first axis,
+            in the order given: the elements of rank-1 tensors one after
+            another, the rows of matrices, and so on up.
+
+            Every tensor has the first's encoding and its extent after the
+            first axis; another is refused, as are none and a rank-0 tensor."
         (known-as "concatenate" "concat" "vstack")
         (returns Tensor "A fresh row-major tensor, its first axis the sum of theirs")
         (example "((Tensor append (Tensor from '(1.0 2.0)) (Tensor from '(3.0))) ->list)" "(1.0 2.0 3.0)")
@@ -175,8 +201,10 @@
       (list (lit f64) (lit f32) (lit i64) (lit c128)))
 
     (method complex (self (param re Tensor|NUMBER "The real parts")
-                          (param im Tensor|NUMBER "The imaginary parts, broadcasting with re"))
-      (doc "The c128 tensor whose real parts are re and imaginary parts im, broadcast as add is."
+                          (param im Tensor|NUMBER "The imaginary parts,
+                                                   broadcasting with re"))
+      (doc "The c128 tensor whose real parts are re and imaginary parts im,
+            broadcast as add is."
         (returns Tensor "A fresh c128 tensor of the broadcast extent")
         (example "((Tensor complex (Tensor from '(1 2)) (Tensor from '(3 -4))) ->list)" "(1.0+3.0i 2.0-4.0i)"))
       (let ((f (self %fast))
@@ -194,8 +222,15 @@
 
     ; --- the kernels' lane --------------------------------------------------
     (method jit! (self)
-      (doc "Build every kernel's compiled version (JIT; ARM64 and x86-64) now, adopting each one that writes the bytes its pure version does on the check inputs. Answers the names of the compiled kernels in use; the results are the same either way. A kernel does this on its own once it has run about as long as compiling it takes."
-        (returns LIST "The names of the kernels running compiled, () where none can be built")
+      (doc "Build every kernel's compiled version (JIT; ARM64 and x86-64) now,
+            adopting each one that writes the bytes its pure version does on
+            the check inputs.
+
+            Answers the names of the compiled kernels in use; the results are
+            the same either way. A kernel does this on its own once it has run
+            about as long as compiling it takes."
+        (returns LIST "The names of the kernels running compiled, () where none
+                       can be built")
         (sample "(Tensor jit!)" "every kernel's name where a JIT backend is, () elsewhere"))
       (List map (fn (_ k) (self %jit (first k))) (self %kernel-specs))
       (self %jit (lit gather))
@@ -1822,20 +1857,24 @@
     ((obj-ref (Tensor %fast) 1) (first (rest (field (lit st))))))
 
   (method strides (self)
-    (doc "The elements stepped along each axis: row-major for a fresh tensor, otherwise whatever its view says. A broadcast axis steps 0."
+    (doc "The elements stepped along each axis: row-major for a fresh tensor,
+          otherwise whatever its view says. A broadcast axis steps 0."
       (returns LIST "One stride per axis")
       (example "((Tensor zeros '(2 3)) strides)" "(3 1)")
       (example "(((Tensor zeros '(2 3)) transpose) strides)" "(1 3)"))
     (first (rest (rest (field (lit st))))))
 
   (method contiguous? (self)
-    (doc "Whether the elements lie row-major with nothing between them, so the tensor is one run of memory."
-      (returns BOOL "#t for a fresh tensor, a reshape of one, or a slice of the outermost axis")
+    (doc "Whether the elements lie row-major with nothing between them, so the
+          tensor is one run of memory."
+      (returns BOOL "#t for a fresh tensor, a reshape of one, or a slice of the
+                     outermost axis")
       (example "((Tensor zeros '(2 3)) contiguous?)" "#t")
       (example "(((Tensor zeros '(2 3)) transpose) contiguous?)" "#f"))
     ((obj-ref (Tensor %fast) 3) (field (lit st))))
 
-  (method ref (self . (param idx INTEGER "One index per axis; negative counts from the end"))
+  (method ref (self . (param idx INTEGER "One index per axis; negative counts
+                                          from the end"))
     (doc "The element at the given indexes."
       (returns NUMBER "A Float for f64 or f32, an integer for i64, a Complex for c128")
       (example "((Tensor from '((1 2) (3 4.5))) ref 1 0)" "3.0")
@@ -1844,7 +1883,8 @@
       (((obj-ref f 5) (first st)) ((obj-ref f 18) st) ((obj-ref f 12) st idx))))
 
   (method set! (self . (param args NUMBER "One index per axis, then the value"))
-    (doc "Store a value at the given indexes. A view shares its bytes, so the change shows through every tensor over them."
+    (doc "Store a value at the given indexes. A view shares its bytes, so the
+          change shows through every tensor over them."
       (returns Tensor "self")
       (example "(((Tensor zeros 3) set! 1 9) ->list)" "(0.0 9.0 0.0)"))
     (let ((f (Tensor %fast)) (st (field (lit st)))
@@ -1853,7 +1893,8 @@
       self))
 
   (method ->list (self)
-    (doc "The elements as lists nested one level per axis; a rank-0 tensor answers its one element."
+    (doc "The elements as lists nested one level per axis; a rank-0 tensor
+          answers its one element."
       (returns LIST "Nested lists of numbers")
       (example "((Tensor range 4 'f64) ->list)" "(0.0 1.0 2.0 3.0)"))
     (let ((st (field (lit st))))
@@ -1873,15 +1914,19 @@
 
   ; --- views ------------------------------------------------------------------
   (method transpose (self)
-    (doc "The view with the axes in reverse order: element (i j) of a matrix's transpose is element (j i) of the matrix."
+    (doc "The view with the axes in reverse order: element (i j) of a matrix's
+          transpose is element (j i) of the matrix."
       (returns Tensor "A view sharing self's bytes")
       (example "(((Tensor from '((1 2 3) (4 5 6)) 'f64) transpose) ->list)" "((1.0 4.0) (2.0 5.0) (3.0 6.0))"))
     (let ((st (field (lit st))))
       (self %wrap ((obj-ref (Tensor %fast) 11) st (List reverse (List ref 1 st)) (List reverse (List ref 2 st)) (List ref 3 st)))))
 
-  (method slice (self (param axis INTEGER "The axis to cut; negative counts from the end")
-                      (param start INTEGER "The first index kept; negative counts from the end")
-                      (param end INTEGER "The index after the last kept; negative counts from the end"))
+  (method slice (self (param axis INTEGER "The axis to cut; negative counts
+                                           from the end")
+                      (param start INTEGER "The first index kept; negative
+                                            counts from the end")
+                      (param end INTEGER "The index after the last kept;
+                                          negative counts from the end"))
     (doc "The view of indexes start up to end along one axis, every other axis whole."
       (returns Tensor "A view sharing self's bytes")
       (example "(((Tensor range 6 'f64) slice 0 1 4) ->list)" "(1.0 2.0 3.0)")
@@ -1905,8 +1950,10 @@
                 (self %wrap
                   ((obj-ref (Tensor %fast) 11) st (cut 0 ext) str (int+ off (int* s (nth ax str))))))))))))
 
-  (method reshape (self (param extent INTEGER|LIST "The new axis lengths; their product must be the size"))
-    (doc "The same elements in row-major order under another extent: a view when self is contiguous, else a view of a copy."
+  (method reshape (self (param extent INTEGER|LIST "The new axis lengths; their
+                                                    product must be the size"))
+    (doc "The same elements in row-major order under another extent: a view
+          when self is contiguous, else a view of a copy."
       (returns Tensor "A tensor of the new extent")
       (example "(((Tensor range 6 'f64) reshape '(2 3)) ->list)" "((0.0 1.0 2.0) (3.0 4.0 5.0))"))
     (let ((f (Tensor %fast)) (ext (Tensor %extent extent)) (st (field (lit st))))
@@ -1925,10 +1972,17 @@
   ; costs one copy of that run whatever the rank.  A tensor that is not
   ; contiguous is copied to one first, and held to the end so its
   ; address stays good.
-  (method gather (self (param indexes LIST "Indexes along the first axis; a negative one counts from the end"))
-    (doc "The entries along the first axis the indexes pick, in the indexes' order: the elements of a rank-1 tensor, the rows of a matrix, and so on up. An index may come more than once. An index outside the axis is refused."
+  (method gather (self (param indexes LIST "Indexes along the first axis; a
+                                            negative one counts from the end"))
+    (doc "The entries along the first axis the indexes pick, in the indexes'
+          order: the elements of a rank-1 tensor, the rows of a matrix, and so
+          on up.
+
+          An index may come more than once. An index outside the axis is
+          refused."
       (known-as "take" "fancy indexing")
-      (returns Tensor "A fresh tensor in self's encoding: an entry for each index, each of self's extent after the first axis")
+      (returns Tensor "A fresh tensor in self's encoding: an entry for each
+                       index, each of self's extent after the first axis")
       (example "(((Tensor from '(10 20 30) 'f64) gather '(2 0 2)) ->list)" "(30.0 10.0 30.0)")
       (example "(((Tensor from '((1 2) (3 4) (5 6)) 'f64) gather '(-1 0)) ->list)" "((5.0 6.0) (1.0 2.0))"))
     (let ((ext (List ref 1 (field (lit st)))))
@@ -2082,7 +2136,12 @@
                           (first (rest (rest (rest (rest st))))))))))
 
   (method as (self (param enc SYMBOL "The encoding: f64, f32, i64 or c128"))
-    (doc "A contiguous copy in another encoding. f64 to f32 rounds each element to the nearest single, and f32 to f64 is exact; f64 or f32 to i64 truncates toward zero; a real encoding to c128 gives each element a 0 imaginary part. A c128 tensor is refused: take its real or imaginary part."
+    (doc "A contiguous copy in another encoding. f64 to f32 rounds each element
+          to the nearest single, and f32 to f64 is exact; f64 or f32 to i64
+          truncates toward zero; a real encoding to c128 gives each element a 0
+          imaginary part.
+
+          A c128 tensor is refused: take its real or imaginary part."
       (returns Tensor "A fresh tensor of the same extent")
       (example "(((Tensor from '(1 2)) as 'f64) ->list)" "(1.0 2.0)")
       (example "(((Tensor from '(0.1 2.5)) as 'f32) ->list)" "(0.100000001490116 2.5)")
@@ -2091,14 +2150,16 @@
 
   ; --- complex parts ----------------------------------------------------------
   (method real (self)
-    (doc "The real parts: for c128 an f64 view sharing self's bytes, so writing through it changes self; for any other encoding, self."
+    (doc "The real parts: for c128 an f64 view sharing self's bytes, so writing
+          through it changes self; for any other encoding, self."
       (returns Tensor "An f64 view for c128, else self")
       (example "(((Tensor complex (Tensor from '(1 2)) 5) real) ->list)" "(1.0 2.0)"))
     (let ((st (field (lit st))))
       (if (eq? (first st) (lit c128)) (self %wrap (Tensor %part st 0)) self)))
 
   (method imaginary (self)
-    (doc "The imaginary parts: for c128 an f64 view sharing self's bytes; for any other encoding, a fresh tensor of zeros."
+    (doc "The imaginary parts: for c128 an f64 view sharing self's bytes; for
+          any other encoding, a fresh tensor of zeros."
       (returns Tensor "An f64 view for c128, else zeros of self's extent and encoding")
       (example "(((Tensor complex (Tensor from '(1 2)) 5) imaginary) ->list)" "(5.0 5.0)"))
     (let ((st (field (lit st))) (f (Tensor %fast)))
@@ -2106,7 +2167,8 @@
         (self %wrap ((obj-ref f 9) ((obj-ref f 4) (first st) (List ref 1 st)) 0)))))
 
   (method conjugate (self)
-    (doc "The complex conjugates, each imaginary part negated: a fresh c128 tensor for c128, a copy of self otherwise."
+    (doc "The complex conjugates, each imaginary part negated: a fresh c128
+          tensor for c128, a copy of self otherwise."
       (returns Tensor "A fresh tensor of self's extent and encoding")
       (example "(((Tensor complex (Tensor from '(1 2)) (Tensor from '(3 -4))) conjugate) ->list)" "(1.0-3.0i 2.0+4.0i)"))
     (if (eq? (first (field (lit st))) (lit c128))
@@ -2114,44 +2176,70 @@
       (self copy)))
 
   ; --- arithmetic -------------------------------------------------------------
-  (method add (self (param other Tensor|NUMBER "A tensor that broadcasts with self, or a number"))
-    (doc "The element-wise sum. Extents broadcast from the last axis, an axis of length 1 stretching; a c128 operand makes the result c128, else an f64 operand makes it f64, else an f32 operand makes it f32. A number takes the tensor's encoding where that holds it: an f32 tensor and a number make f32."
+  (method add (self (param other Tensor|NUMBER "A tensor that broadcasts with
+                                                self, or a number"))
+    (doc "The element-wise sum.
+
+          Extents broadcast from the last axis, an axis of length 1 stretching;
+          a c128 operand makes the result c128, else an f64 operand makes it
+          f64, else an f32 operand makes it f32. A number takes the tensor's
+          encoding where that holds it: an f32 tensor and a number make f32."
       (returns Tensor "A fresh tensor of the broadcast extent")
       (example "(((Tensor from '(1 2 3) 'f64) add 10) ->list)" "(11.0 12.0 13.0)")
       (example "(((Tensor from '((1 2) (3 4))) add (Tensor from '(0.5 1))) ->list)" "((1.5 3.0) (3.5 5.0))")
       (example "(((Tensor from '(1 2) 'f32) add 0.5) encoding)" "'f32"))
     (self %zip (lit add) other))
 
-  (method sub (self (param other Tensor|NUMBER "A tensor that broadcasts with self, or a number"))
+  (method sub (self (param other Tensor|NUMBER "A tensor that broadcasts with
+                                                self, or a number"))
     (doc "The element-wise difference, self minus other, broadcast as add is."
       (returns Tensor "A fresh tensor of the broadcast extent")
       (example "(((Tensor from '(5 7) 'f64) sub 2) ->list)" "(3.0 5.0)"))
     (self %zip (lit sub) other))
 
-  (method mul (self (param other Tensor|NUMBER "A tensor that broadcasts with self, or a number"))
-    (doc "The element-wise product, broadcast as add is. An i64 product wraps at 64 bits."
+  (method mul (self (param other Tensor|NUMBER "A tensor that broadcasts with
+                                                self, or a number"))
+    (doc "The element-wise product, broadcast as add is. An i64 product wraps
+          at 64 bits."
       (returns Tensor "A fresh tensor of the broadcast extent")
       (example "(((Tensor from '(1 2 3) 'f64) mul (Tensor from '(4 5 6))) ->list)" "(4.0 10.0 18.0)"))
     (self %zip (lit mul) other))
 
-  (method div (self (param other Tensor|NUMBER "A tensor that broadcasts with self, or a number"))
-    (doc "The element-wise quotient, self over other, broadcast as add is: c128 when either operand is, else f64 when either is, else f32 when either is, and f64 for two i64 operands."
+  (method div (self (param other Tensor|NUMBER "A tensor that broadcasts with
+                                                self, or a number"))
+    (doc "The element-wise quotient, self over other, broadcast as add is: c128
+          when either operand is, else f64 when either is, else f32 when either
+          is, and f64 for two i64 operands."
       (returns Tensor "A fresh f64, f32 or c128 tensor of the broadcast extent")
       (example "(((Tensor from '(1 2 3)) div 2) ->list)" "(0.5 1.0 1.5)"))
     (self %zip (lit div) other))
 
-  (method min (self . (param other Tensor|NUMBER "Optional: a tensor that broadcasts with self, or a number"))
-    (doc "Given other, the element-wise lesser, broadcast as add is; against a NaN the other operand is kept. Given nothing, the least element, or a NaN where an element is one. c128 is refused: complex numbers have no order."
-      (returns Tensor|NUMBER "A fresh tensor of the broadcast extent; or the least element, a raise for no elements")
+  (method min (self . (param other Tensor|NUMBER "Optional: a tensor that
+                                                  broadcasts with self, or a
+                                                  number"))
+    (doc "Given other, the element-wise lesser, broadcast as add is; against a
+          NaN the other operand is kept.
+
+          Given nothing, the least element, or a NaN where an element is one.
+          c128 is refused: complex numbers have no order."
+      (returns Tensor|NUMBER "A fresh tensor of the broadcast extent; or the
+                              least element, a raise for no elements")
       (example "(((Tensor from '(1 5 3) 'f64) min 2) ->list)" "(1.0 2.0 2.0)")
       (example "((Tensor from '(3 -1 2) 'f64) min)" "-1.0"))
     (if (null? other)
       ((obj-ref (Tensor %fast) 8) (lit fold-min) (field (lit st)))
       (self %zip (lit min) (first other))))
 
-  (method max (self . (param other Tensor|NUMBER "Optional: a tensor that broadcasts with self, or a number"))
-    (doc "Given other, the element-wise greater, broadcast as add is; against a NaN the other operand is kept. Given nothing, the greatest element, or a NaN where an element is one. c128 is refused: complex numbers have no order."
-      (returns Tensor|NUMBER "A fresh tensor of the broadcast extent; or the greatest element, a raise for no elements")
+  (method max (self . (param other Tensor|NUMBER "Optional: a tensor that
+                                                  broadcasts with self, or a
+                                                  number"))
+    (doc "Given other, the element-wise greater, broadcast as add is; against a
+          NaN the other operand is kept.
+
+          Given nothing, the greatest element, or a NaN where an element is
+          one. c128 is refused: complex numbers have no order."
+      (returns Tensor|NUMBER "A fresh tensor of the broadcast extent; or the
+                              greatest element, a raise for no elements")
       (example "(((Tensor from '(1 5 3) 'f64) max 2) ->list)" "(2.0 5.0 3.0)")
       (example "((Tensor from '(3 -1 2) 'f64) max)" "3.0"))
     (if (null? other)
@@ -2159,43 +2247,56 @@
       (self %zip (lit max) (first other))))
 
   ; --- comparisons ------------------------------------------------------------
-  (method less (self (param other Tensor|NUMBER "A tensor that broadcasts with self, or a number"))
-    (doc "A mask: 1.0 where self's element is less than other's and 0.0 where it is not, broadcast as add is. The mask is f64 whatever the operands' encodings. A NaN is less than nothing. c128 is refused."
+  (method less (self (param other Tensor|NUMBER "A tensor that broadcasts with
+                                                 self, or a number"))
+    (doc "A mask: 1.0 where self's element is less than other's and 0.0 where
+          it is not, broadcast as add is. The mask is f64 whatever the
+          operands' encodings. A NaN is less than nothing. c128 is refused."
       (known-as "lt" "less than")
       (returns Tensor "A fresh f64 tensor of the broadcast extent")
       (example "(((Tensor from '(1 5 3)) less 3) ->list)" "(1.0 0.0 0.0)"))
     (self %compare (lit less) other #f))
 
-  (method greater (self (param other Tensor|NUMBER "A tensor that broadcasts with self, or a number"))
-    (doc "A mask: 1.0 where self's element is greater than other's and 0.0 where it is not, as less answers."
+  (method greater (self (param other Tensor|NUMBER "A tensor that broadcasts with
+                                                    self, or a number"))
+    (doc "A mask: 1.0 where self's element is greater than other's and 0.0
+          where it is not, as less answers."
       (known-as "gt" "greater than")
       (returns Tensor "A fresh f64 tensor of the broadcast extent")
       (example "(((Tensor from '(1 5 3)) greater 3) ->list)" "(0.0 1.0 0.0)"))
     (self %compare (lit less) other #t))
 
-  (method at-most (self (param other Tensor|NUMBER "A tensor that broadcasts with self, or a number"))
-    (doc "A mask: 1.0 where self's element is less than other's or equal to it and 0.0 where it is not, as less answers."
+  (method at-most (self (param other Tensor|NUMBER "A tensor that broadcasts with
+                                                    self, or a number"))
+    (doc "A mask: 1.0 where self's element is less than other's or equal to it
+          and 0.0 where it is not, as less answers."
       (known-as "le" "lte" "less than or equal")
       (returns Tensor "A fresh f64 tensor of the broadcast extent")
       (example "(((Tensor from '(1 5 3)) at-most 3) ->list)" "(1.0 0.0 1.0)"))
     (self %compare (lit at-most) other #f))
 
-  (method at-least (self (param other Tensor|NUMBER "A tensor that broadcasts with self, or a number"))
-    (doc "A mask: 1.0 where self's element is greater than other's or equal to it and 0.0 where it is not, as less answers."
+  (method at-least (self (param other Tensor|NUMBER "A tensor that broadcasts with
+                                                     self, or a number"))
+    (doc "A mask: 1.0 where self's element is greater than other's or equal to
+          it and 0.0 where it is not, as less answers."
       (known-as "ge" "gte" "greater than or equal")
       (returns Tensor "A fresh f64 tensor of the broadcast extent")
       (example "(((Tensor from '(1 5 3)) at-least 3) ->list)" "(0.0 1.0 1.0)"))
     (self %compare (lit at-most) other #t))
 
-  (method equal (self (param other Tensor|NUMBER "A tensor that broadcasts with self, or a number"))
-    (doc "A mask: 1.0 where self's element equals other's and 0.0 where it does not, as less answers. A NaN equals nothing."
+  (method equal (self (param other Tensor|NUMBER "A tensor that broadcasts with
+                                                  self, or a number"))
+    (doc "A mask: 1.0 where self's element equals other's and 0.0 where it does
+          not, as less answers. A NaN equals nothing."
       (known-as "eq" "equal to")
       (returns Tensor "A fresh f64 tensor of the broadcast extent")
       (example "(((Tensor from '(1 5 3)) equal 3) ->list)" "(0.0 0.0 1.0)"))
     (self %compare (lit equal) other #f))
 
-  (method differ (self (param other Tensor|NUMBER "A tensor that broadcasts with self, or a number"))
-    (doc "A mask: 1.0 where self's element does not equal other's and 0.0 where it does, as less answers. A NaN differs from everything."
+  (method differ (self (param other Tensor|NUMBER "A tensor that broadcasts with
+                                                   self, or a number"))
+    (doc "A mask: 1.0 where self's element does not equal other's and 0.0 where
+          it does, as less answers. A NaN differs from everything."
       (known-as "ne" "neq" "not equal")
       (returns Tensor "A fresh f64 tensor of the broadcast extent")
       (example "(((Tensor from '(1 5 3)) differ 3) ->list)" "(1.0 1.0 0.0)"))
@@ -2203,7 +2304,9 @@
 
   ; --- reductions -------------------------------------------------------------
   (method sum (self)
-    (doc "The sum of every element: a Float for f64 or f32, an integer (wrapping at 64 bits) for i64, a Complex for c128. An f32 sum is added up in a double."
+    (doc "The sum of every element: a Float for f64 or f32, an integer
+          (wrapping at 64 bits) for i64, a Complex for c128. An f32 sum is
+          added up in a double."
       (returns NUMBER "The sum; 0 for no elements")
       (example "((Tensor from '((1 2) (3 4)) 'f64) sum)" "10.0")
       (example "((Tensor range 4 'f64) sum)" "6.0"))
@@ -2219,9 +2322,17 @@
           (Tensor %make-complex (f-div ((self real) sum) (float-of n)) (f-div ((self imaginary) sum) (float-of n)))
           (f-div (float-of (self sum)) (float-of n))))))
 
-  (method variance (self . (param correction INTEGER "Optional, taken from the count before dividing: 1 by default, 0 for the population variance"))
-    (doc "The variance of every element: the sum of the squares of their differences from the mean, over the count less the correction. The default correction, 1, gives the sample variance; 0 gives the population variance. For c128 a difference's square is its squared magnitude."
-      (returns FLOAT "The variance; a raise unless the count is greater than the correction")
+  (method variance (self . (param correction INTEGER "Optional, taken from the count
+                                                      before dividing: 1 by default, 0
+                                                      for the population variance"))
+    (doc "The variance of every element: the sum of the squares of their
+          differences from the mean, over the count less the correction.
+
+          The default correction, 1, gives the sample variance; 0 gives the
+          population variance. For c128 a difference's square is its squared
+          magnitude."
+      (returns FLOAT "The variance; a raise unless the count is greater than
+                      the correction")
       (example "((Tensor from '(1 2 3 4) 'f64) variance)" "1.66666666666667")
       (example "((Tensor from '(1 2 3 4) 'f64) variance 0)" "1.25")
       (see deviation))
@@ -2233,8 +2344,10 @@
         (f-div (if (eq? (self encoding) (lit c128)) (f-add (squares (d real)) (squares (d imaginary))) (squares d))
                (float-of (int- n c))))))
 
-  (method deviation (self . (param correction INTEGER "Optional, as for variance: 1 by default, 0 for the population"))
-    (doc "The standard deviation of every element: the square root of the variance, with the same correction."
+  (method deviation (self . (param correction INTEGER "Optional, as for variance: 1 by
+                                                       default, 0 for the population"))
+    (doc "The standard deviation of every element: the square root of the
+          variance, with the same correction."
       (known-as "standard deviation" "std")
       (returns FLOAT "The standard deviation")
       (example "((Tensor from '(2 4 4 4 5 5 7 9) 'f64) deviation 0)" "2.0")
@@ -2242,7 +2355,13 @@
     (fsqrt (if (null? correction) (self variance) (self variance (first correction)))))
 
   (method quantile (self (param q NUMBER "The fraction, from 0 to 1"))
-    (doc "The value with the fraction q of the elements at or below it, interpolated linearly: at position (n - 1) q among the sorted elements, the element there, or between the two either side of it in proportion. This is Hyndman and Fan's seventh method, the default in numpy and R. c128 is refused: complex numbers have no order."
+    (doc "The value with the fraction q of the elements at or below it,
+          interpolated linearly: at position `(n - 1) q` among the sorted
+          elements, the element there, or between the two either side of it in
+          proportion.
+
+          This is Hyndman and Fan's seventh method, the default in numpy and R.
+          c128 is refused: complex numbers have no order."
       (returns FLOAT "The quantile; a raise for no elements or a q outside 0 to 1")
       (example "((Tensor from '(1 2 3 4) 'f64) quantile 0.25)" "1.75")
       (see median))
@@ -2258,7 +2377,8 @@
               (f-add x (f-mul (f-sub h (float-of lo)) (f-sub (List ref (int+ lo 1) xs) x)))))))))
 
   (method median (self)
-    (doc "The middle element once sorted, or the mean of the middle two for an even count: the quantile at 1/2. c128 is refused."
+    (doc "The middle element once sorted, or the mean of the middle two for an
+          even count: the quantile at 1/2. c128 is refused."
       (returns FLOAT "The median; a raise for no elements")
       (example "((Tensor from '(3 1 4 1 5) 'f64) median)" "3.0")
       (example "((Tensor from '(1 2 3 4) 'f64) median)" "2.5")
@@ -2288,5 +2408,7 @@
 (Tensor %register! (lit group-folds) (Tensor %group-folds-form) (fn (_ compiled) (Tensor %group-folds-agrees? compiled)))
 
 (doc (provide x/num/tensor Tensor)
-  "Tensor: n-dimensional arrays of f64, f32, i64 or c128 packed in bytes, with views that share them, broadcasting element-wise arithmetic and reductions run in kernels that compile once they have run long enough."
+  "Tensor: n-dimensional arrays of f64, f32, i64 or c128 packed in bytes, with
+   views that share them, broadcasting element-wise arithmetic and reductions
+   run in kernels that compile once they have run long enough."
   (example "(((Tensor range 6 'f64) reshape '(2 3)) sum)" "15.0"))

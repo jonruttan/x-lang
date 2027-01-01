@@ -170,7 +170,8 @@
 
 (note "Predicates")
 
-(doc number? "Test whether a value is any numeric type (integer, rational, float, or complex)."
+(doc number? "Test whether a value is any numeric type (integer, rational,
+              float, or complex)."
   (param x ANY "Value to test")
   (returns BOOL "True if x is a number")
   (example "(number? 3+4i)" "#t"))
@@ -186,7 +187,8 @@
 ; after this one (decimal), and a copy taken here would stop at this moment.
 (def complex? (fn (_ x) (number? x)))
 
-(doc real? "Test whether a value is a real number (integer, rational, or float, but not complex)."
+(doc real? "Test whether a value is a real number (integer, rational, or float,
+            but not complex)."
   (param x ANY "Value to test")
   (returns BOOL "True if x is a real number")
   (example "(list (real? 1.5) (real? 3+4i))" "(#t #f)"))
@@ -242,19 +244,27 @@
         (example "(Complex angle 0+1i)" "1.5707963267949"))
       (%cx-angle z))
     (method + (self (param a COMPLEX|NUMBER "First operand") (param b COMPLEX|NUMBER "Second operand"))
-      (doc "Add two complex numbers (reals promote)." (returns COMPLEX|NUMBER "Sum, collapsed to real if imaginary part is zero")
+      (doc "Add two complex numbers (reals promote)."
+        (returns COMPLEX|NUMBER "Sum, collapsed to real if imaginary part is
+                                 zero")
         (example "(Complex + 1+2i 3-1i)" "4+1i"))
       (cx-add (ensure-complex a) (ensure-complex b)))
     (method - (self (param a COMPLEX|NUMBER "First operand") (param b COMPLEX|NUMBER "Second operand"))
-      (doc "Subtract two complex numbers (reals promote)." (returns COMPLEX|NUMBER "Difference, collapsed to real if imaginary part is zero")
+      (doc "Subtract two complex numbers (reals promote)."
+        (returns COMPLEX|NUMBER "Difference, collapsed to real if imaginary
+                                 part is zero")
         (example "(Complex - 3+4i 3)" "0+4i"))
       (cx-sub (ensure-complex a) (ensure-complex b)))
     (method * (self (param a COMPLEX|NUMBER "First operand") (param b COMPLEX|NUMBER "Second operand"))
-      (doc "Multiply two complex numbers (reals promote)." (returns COMPLEX|NUMBER "Product, collapsed to real if imaginary part is zero")
+      (doc "Multiply two complex numbers (reals promote)."
+        (returns COMPLEX|NUMBER "Product, collapsed to real if imaginary part
+                                 is zero")
         (example "(Complex * 2i 2i)" "-4"))
       (cx-mul (ensure-complex a) (ensure-complex b)))
     (method / (self (param a COMPLEX|NUMBER "Dividend") (param b COMPLEX|NUMBER "Divisor"))
-      (doc "Divide two complex numbers (reals promote)." (returns COMPLEX|NUMBER "Quotient, collapsed to real if imaginary part is zero")
+      (doc "Divide two complex numbers (reals promote)."
+        (returns COMPLEX|NUMBER "Quotient, collapsed to real if imaginary part
+                                 is zero")
         (example "(Complex / 4+2i 2)" "2+1i"))
       (cx-div (ensure-complex a) (ensure-complex b)))
     (method = (self (param a COMPLEX|NUMBER "Left operand") (param b COMPLEX|NUMBER "Right operand"))
@@ -274,7 +284,8 @@
 (doc (provide x/num/complex Complex (global complex?)
   complex-type ensure-complex make-complex
   cx-add cx-sub cx-mul cx-div cx-eq)
-  (note "The literal a+bi (3+4i, 0+1i, 2-3i) is x/num/complex/literal's: this module installs no reader syntax.")
+  (note "The literal a+bi (3+4i, 0+1i, 2-3i) is x/num/complex/literal's: this
+         module installs no reader syntax.")
   (note "Extends arithmetic operators (+, -, *, /, =) with complex promotion.")
   (example "3+4i" "3+4i")
   (example "(+ 1 2i)" "1+2i")
