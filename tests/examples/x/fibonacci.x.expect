@@ -18,3 +18,7 @@ fib(16) = 987
 fib(17) = 1597
 fib(18) = 2584
 fib(19) = 4181
+iteration: fib(40) = 102334155
+generator: (0 1 1 2 3 5 8 13 21 34 55 89)
+generator: fib(40) = 102334155
+even sum: 4613732
