@@ -1,0 +1,4 @@
+(name "bundle")
+(release "v0.1.0")
+(bundle "sha256:a22626acd64a9d4d21199a4272dde80cc432a441993bb4bc540231f3b42d87c5" "https://github.com/jonruttan/x-bundle/releases/download/v0.1.0/x-bundle-v0.1.0.tar.gz")
+(source "https://github.com/jonruttan/x-bundle.git")

@@ -20,6 +20,11 @@ name: Bundle bump
 # bump/x-lang, by x-bundle's `bump`, and a pull request is opened for it.
 # Nothing is merged.
 #
+# A repository may ship more bundles, each in a directory of its own with a
+# bundle.xon, DIR/bundle.xon.  Every row that is behind moves in the one pull
+# request.  A bundle.xon deeper than that, such as a test's, is not read, and
+# neither is one in a directory that has no (requires-release ...) row.
+#
 # GitHub holds the workflows of a pull request a workflow opens until they
 # are approved.  The run approves them, so the bundle's own CI runs on the
 # pull request as it does on any other.
@@ -34,8 +39,8 @@ name: Bundle bump
 #
 #   - a bundle on the latest release, and one whose row names no published
 #     release (a tag not yet released);
-#   - a bundle with an open pull request, any, whose bundle.xon already
-#     requires the latest;
+#   - a bundle with an open pull request, any, that already requires the
+#     latest in every bundle.xon that is behind;
 #   - a release whose bump pull request was closed unmerged: closing it
 #     declines that release, and the next release opens another.
 #
@@ -80,34 +85,57 @@ jobs:
       - id: find
         name: Is the bundle behind?
         run: |
-          # bundle.xon's release as a commit or branch has it.
+          # The release a bundle.xon names, as a commit or branch has it:
+          # at REF PATH.
           at() {
-            gh api "repos/$GH_REPO/contents/bundle.xon?ref=$1" \
+            gh api "repos/$GH_REPO/contents/$2?ref=$1" \
               -H 'Accept: application/vnd.github.raw' 2>/dev/null | sed -n "$ROW"
+          }
+          # Whether REF requires the latest in every bundle.xon behind.
+          moved() {
+            while read -r path; do
+              if [ "$(at "$1" "$path")" != "$latest" ]; then
+                return 1
+              fi
+            done < "$RUNNER_TEMP/behind"
           }
           base=$(gh api "repos/$GH_REPO" --jq .default_branch)
           echo "base=$base" >> "$GITHUB_OUTPUT"
-          declared=$(at "$base")
-          if [ -z "$declared" ]; then
+          if [ -z "$(at "$base" bundle.xon)" ]; then
             echo "bundle.xon on $base declares no (requires-release ...)" >&2
             exit 1
           fi
           latest=$(gh api repos/jonruttan/x-lang/releases/latest --jq .tag_name)
-          echo "bundle.xon requires $declared; x-lang's latest release is $latest"
-          if [ "$declared" = "$latest" ]; then
-            exit 0
-          fi
+          echo "x-lang's latest release is $latest"
           gh api --paginate 'repos/jonruttan/x-lang/releases?per_page=100' \
             --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' > "$RUNNER_TEMP/releases"
-          if ! grep -qxF "$declared" "$RUNNER_TEMP/releases"; then
-            echo "$declared is no published release: left alone"
+
+          # The bundle.xon files behind, a path a line, for the last step too.
+          gh api "repos/$GH_REPO/git/trees/$base?recursive=1" \
+            --jq '.tree[] | select(.type == "blob") | .path | select(test("^([^/]+/)?bundle[.]xon$"))' \
+            > "$RUNNER_TEMP/paths"
+          : > "$RUNNER_TEMP/behind"
+          while read -r path; do
+            declared=$(at "$base" "$path")
+            if [ -z "$declared" ]; then
+              echo "$path declares no release: left alone"
+            elif [ "$declared" = "$latest" ]; then
+              echo "$path requires $declared"
+            elif ! grep -qxF "$declared" "$RUNNER_TEMP/releases"; then
+              echo "$path requires $declared, no published release: left alone"
+            else
+              echo "$path requires $declared: behind"
+              echo "$path" >> "$RUNNER_TEMP/behind"
+            fi
+          done < "$RUNNER_TEMP/paths"
+          if [ ! -s "$RUNNER_TEMP/behind" ]; then
             exit 0
           fi
 
           gh pr list --state open --limit 100 --json number,headRefOid \
             --jq '.[] | "\(.number) \(.headRefOid)"' > "$RUNNER_TEMP/open"
           while read -r number oid; do
-            if [ "$(at "$oid")" = "$latest" ]; then
+            if moved "$oid"; then
               echo "pull request #$number already requires $latest"
               exit 0
             fi
@@ -121,7 +149,7 @@ jobs:
           if [ "${2:-}" = OPEN ]; then
             mode=move
             echo "number=$1" >> "$GITHUB_OUTPUT"
-          elif [ "${2:-}" = CLOSED ] && [ "$(at "$3")" = "$latest" ]; then
+          elif [ "${2:-}" = CLOSED ] && moved "$3"; then
             echo "pull request #$1 for $latest was closed unmerged: not opened again"
             exit 0
           fi
@@ -198,15 +226,30 @@ jobs:
           # away first: the install runs without them.
           rm -rf .x-lang
 
-          was=$(sed -n "$ROW" bundle.xon)
-          X_BUNDLE_DIR="$RUNNER_TEMP/bundles" "$RUNNER_TEMP/x/bin/x" -l bundle -- bump "$RELEASE"
-          if git diff --quiet -- bundle.xon; then
-            echo "bundle.xon is as it was: nothing to push" >&2
+          # Each bundle.xon behind, moved from its own directory.  On an open
+          # bump branch one may be moved already, or, where the merge
+          # conflicted, not be there yet.
+          : > "$RUNNER_TEMP/moved"
+          while read -r path; do
+            was=$(sed -n "$ROW" "$path" 2>/dev/null || true)
+            if [ -z "$was" ] || [ "$was" = "$RELEASE" ]; then
+              continue
+            fi
+            (cd "$(dirname "$path")" &&
+              X_BUNDLE_DIR="$RUNNER_TEMP/bundles" "$RUNNER_TEMP/x/bin/x" -l bundle -- bump "$RELEASE" < /dev/null)
+            if git diff --quiet -- "$path"; then
+              echo "$path is as it was after the bump" >&2
+              exit 1
+            fi
+            echo "$path required $was." >> "$RUNNER_TEMP/moved"
+          done < "$RUNNER_TEMP/behind"
+          if [ ! -s "$RUNNER_TEMP/moved" ]; then
+            echo "every bundle.xon is as it was: nothing to push" >&2
             exit 1
           fi
-          # The row, and each tracked file whose mention of the release
+          # The rows, and each tracked file whose mention of the release
           # `bump` moved with it.
-          git commit --quiet -a -m "Require x-lang $RELEASE" -m "bundle.xon required $was."
+          git commit --quiet -a -m "Require x-lang $RELEASE" -m "$(cat "$RUNNER_TEMP/moved")"
 
           # A branch whose pull request is merged or closed is replaced.
           if [ "$MODE" = move ]; then
@@ -217,8 +260,11 @@ jobs:
 
           title="Require x-lang $RELEASE"
           {
-            echo "x-lang's latest release is $RELEASE; \`bundle.xon\` required $was."
-            echo "The row was moved by \`x -l bundle -- bump $RELEASE\`."
+            echo "x-lang's latest release is $RELEASE. Moved to it by \`x -l bundle -- bump $RELEASE\`:"
+            echo
+            while read -r path _ was; do
+              echo "- \`$path\`, which required ${was%.}"
+            done < "$RUNNER_TEMP/moved"
             echo
             echo "Its checks were held for approval, as those of any pull request a workflow opens are;"
             echo "the [bump run]($RUN) approved them."

@@ -30,6 +30,8 @@ fail() { echo "image-smoke: FAIL: $1" >&2; [ -f "$T/log" ] && sed 's/^/  /' "$T/
 if [ -n "${X_IMAGE_SMOKE_X:-}" ]; then
 	X="$X_IMAGE_SMOKE_X"
 else
+	# An install fails on a pinned official bundle that was not acquired.
+	make -s bundles > "$T/log" 2>&1 || fail "make bundles exited nonzero"
 	make -s install PREFIX="$T/prefix" > "$T/log" 2>&1 || fail "make install exited nonzero"
 	X="$T/prefix/bin/x"
 fi

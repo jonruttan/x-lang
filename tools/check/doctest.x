@@ -154,6 +154,9 @@
 (%emit "## boot surface")
 (%emit-entries (%new-entries %boot-head ()) () ())
 
+; The boot's garbage goes before the walk: the first import can be the
+; largest, and would be made on top of it.
+((prim-ref 'heap 'collect))
 ; Each module from argv, one import at a time.
 (List for-each
   (fn (_ m)
@@ -162,17 +165,20 @@
     ; An entry is the walk's when it documents a walked module, or its
     ; subject -- what comes before the first slash of its name, or all of
     ; it -- is a name a walked module exports.
+    ; EXPORTS is every walked module's, read once the import is done: an
+    ; import can add thousands of entries, and nothing collects while they
+    ; are asked about.
+    (def has? (fn (self name names) (if (null? names) #f (if (eq? (first names) name) #t (self name (rest names))))))
     (def owned?
-      (fn (_ e)
+      (fn (_ e exports)
         (let ((name (let ((n (%doc-entry-name e))) (if (symbol? n) (symbol->str n) n))))
-          (match
-            ((List includes? (%str->sym name) walk-names) #t)
-            (#t
-              (let ((at (Str8 index-of "/" name)))
-                (let ((head (%str->sym (if (null? at) name (Str8 sub 0 at name)))))
-                  (List any?
-                    (fn (_ w) (List includes? head (Module exports w)))
-                    walk-names))))))))
+          (if (has? (%str->sym name) walk-names) #t
+            (let ((at (Str8 index-of "/" name)))
+              (has? (%str->sym (if (null? at) name (Str8 sub 0 at name))) exports))))))
+    (def owned
+      (fn (_ entries)
+        (def exports (List fold (fn (_ acc w) (List append (Module exports w) acc)) () walk-names))
+        (List filter (fn (_ e) (owned? e exports)) entries)))
     ; The classes the module provides as (own NAME): its exports that are
     ; classes the root does not bind.  The platform's walk marks none.
     (def own-classes
@@ -196,8 +202,9 @@
     (when (first %ok)
       (do
         (%doc-commit!)
+        ((prim-ref 'heap 'collect))
         (let ((new (if own-only?
-                       (List filter owned? (%new-entries (first %doc-registry-cell) %before))
+                       (owned (%new-entries (first %doc-registry-cell) %before))
                        (%new-entries (first %doc-registry-cell) %before))))
           (unless (null? new)
             (do
