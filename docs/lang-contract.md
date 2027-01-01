@@ -467,7 +467,9 @@ a bundle to call on a schedule. When `(requires-release ...)` names a
 published release that is not the latest, it moves the row on the branch
 `bump/x-lang` with `x -l bundle -- bump`, opens a pull request, and approves
 the checks GitHub holds on a pull request a workflow opens, so the bundle's
-CI runs on it. It merges nothing. Its header has the caller, the repository setting it
+CI runs on it. A repository's other bundles, each with its `bundle.xon` one
+directory down, are moved in the same pull request. It merges nothing. Its
+header has the caller, the repository setting it
 needs, and what a run leaves alone.
 
 ### Official bundles: what a release carries
