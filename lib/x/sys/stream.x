@@ -1,17 +1,19 @@
-; stream.x -- Stream: output redirection as first-class streams (pure X).
+; stream.x -- Stream: the base's output and error streams (pure X).
 ; One of the four I/O profiles -- Io holds the verbs, Stream redirects
 ; output, File is the filesystem, Buf is the reader's side; the full
 ; statement lives in x/type/io.x's header (#365).
 ;
-; display/write emit to the base's `fileout` fd -- an integer ATOM among the io
-; `files` fields (filein fileout fileerr write-buf buffer), whose rows the
-; layout contract names.  The base is just a pair tree, so redirection is
-; first/set-first! on the fileout cell -- no C primitive needed. A Stream wraps
-; a target fd; write to it directly, or redirect the current output through it.
+; THE OUTPUT AND THE ERROR STREAM ARE STACKS, as the input is.  Among the
+; base's io `files` fields (filein fileout fileerr write-buf buffer, whose
+; rows the layout contract names) each of the three is a list of descriptors,
+; and the engine reads or writes the one on top: display and write go to the
+; top of fileout, and the engine's error report to the top of fileerr.  The
+; base is a pair tree, so a stream is put in place by pushing its descriptor
+; and taken off by popping it -- no C primitive.  A thunk that pushes another
+; is back on the one beneath when it ends.
 ;
-; NOTE the accessors: the fd is an ATOM at (first cell) -- read with `first`,
-; set with `set-first!`. NOT first-int/set-first-int! (those read/write a raw
-; stack-int and corrupt the atom cell -- that is intrinsics.x's stale %stderr).
+; A pushed descriptor is a FRESH integer, as the loader's pushed input is
+; (x/boot/module): a frame on the stack is no other value's.
 ;
 ; File-backed streams go through File (x/sys/file), which this module imports,
 ; so they work in every dialect.
@@ -19,37 +21,39 @@
 
 (import x/sys/file)
 (import x/type/class)
+(import x/core/doors int+)
 
-; --- the fileout cell: the fd display/write currently target ---
-; The committed `files` route, then its 2nd cell.  This walked the base by
-; literal first/rest steps until 2026-08-23, which assumed one engine's layout.
+; --- the stacks -----------------------------------------------------------
+; The `files` row, then the node whose first slot holds each stack: a stack
+; is pushed by replacing that slot, as the engine replaces the field.
 (def %files (fn (_) (%reflect-base-cell (lit files))))
-(def %fileout-cell (fn (_) (first (rest (%files)))))
+(def %out-holder (fn (_) (rest (%files))))
+(def %err-holder (fn (_) (rest (rest (%files)))))
 
-; Read the current output fd.
-(def %output-fd (fn (_) (first (%fileout-cell))))
+; The descriptor on top of a stack, as an integer of its own.  The frame
+; itself is the engine's: the one a base starts with is not a value a caller
+; can compute with or hand to File write, so its word is read out.
+(def %top-fd (fn (_ holder) (%cell-int (first (first holder)))))
 
-; Point output at FD; return the previous fd (pass it back to restore).
-(def %set-output-fd!
-  (fn (_ fd)
-    (let ((cell (%fileout-cell)))
-      (let ((prev (first cell)))
-        (%set-first! cell fd)
-        prev))))
-
-; Run THUNK with output redirected to FD, restoring the prior fd afterward --
-; even if THUNK errors (guard restores, then re-raises via (error e)).
-(def %with-fd
-  (fn (_ fd thunk)
-    (let ((prev (%set-output-fd! fd)))
-      (guard (e (%set-output-fd! prev) (error e))
+; Run THUNK with FD pushed on the stack HOLDER holds, and the stack put back
+; as it was afterward -- even if THUNK errors (guard restores, then re-raises
+; via (error e)), and whatever THUNK left pushed.
+(def %with-pushed
+  (fn (_ holder fd thunk)
+    (let ((was (first holder)))
+      (%set-first! holder (pair (int+ fd 0) was))
+      (guard (e (%set-first! holder was) (error e))
         (let ((result (thunk)))
-          (%set-output-fd! prev)
+          (%set-first! holder was)
           result)))))
 
+(def %output-fd (fn (_) (%top-fd (%out-holder))))
+(def %with-fd (fn (_ fd thunk) (%with-pushed (%out-holder) fd thunk)))
+
 (def-class Stream ()
-  (doc "A first-class output stream over a file descriptor: write to it, or redirect display/write output through it for the duration of a thunk."
-    (note "Pure X: display/write target the base's fileout fd (an atom among the io `files` fields, whose rows the layout contract names); a Stream just pushes/pops that fd.")
+  (doc "A first-class output stream over a file descriptor: write to it, or push it onto the base's output or error stream for the length of a thunk. The output and the error stream are stacks, as the input is: display and write go to the descriptor on top of the output stack, the engine's error report to the one on top of the error stack, and a thunk that pushes another is back on the one beneath when it ends."
+    (note "Pure X: the stacks are the base's fileout and fileerr fields (among the io `files` fields, whose rows the layout contract names); a Stream pushes its descriptor and pops it.")
+    (note "What a program prints is captured by pushing a descriptor for the length of its run: a file's, or a pipe's. None of the output is held in memory.")
     (note "(Stream to-fd fd) wraps an existing fd (not owned). (Stream to-file path) opens path for writing and OWNS it -- (close) closes it. (Stream stdout)/(Stream stderr) are conveniences.")
     (note "File-backed streams (to-file, write, with-file) go through File, which this module imports; they work in every dialect.")
     (sample "(Stream with-file \"grid.svg\" (fn (_) (grid ->svg)))" "saves whatever (grid ->svg) displays into grid.svg")
@@ -86,15 +90,21 @@
 
     ; --- introspection ---
     (method output-fd (self)
-      (doc "The file descriptor display/write currently emit to."
+      (doc "The file descriptor on top of the output stack: the one display/write emit to. A program that writes its output itself writes to this one, so that a stream pushed around it takes what it prints."
         (returns INTEGER "the current output fd")
         (sample "(Stream output-fd)" "1 (stdout), normally"))
       (%output-fd))
+    (method error-fd (self)
+      (doc "The file descriptor on top of the error stack: the one the engine's error report goes to. A program that writes its diagnostics itself writes to this one."
+        (returns INTEGER "the current error fd")
+        (sample "(Stream error-fd)" "2 (stderr), normally")
+        (see with-error-fd))
+      (%top-fd (%err-holder)))
 
     ; --- thunk redirect helpers ---
     (method with-fd (self (param fd INTEGER "Target file descriptor")
                                     (param thunk CALLABLE "Zero-arg thunk to run"))
-      (doc "Run THUNK with display/write redirected to FD, restoring the previous target afterward (even if THUNK errors)."
+      (doc "Push FD onto the output stack, run THUNK, and pop it: display/write go to FD for the length of THUNK, and the stack is as it was afterward (even if THUNK errors)."
         (returns ANY "THUNK's result")
         (sample "(Stream with-fd 2 (fn (_) (display \"to stderr\")))" "displays to stderr, returns nil"))
       (%with-fd fd thunk))
@@ -108,6 +118,26 @@
         (guard (e (s close) (error e))
           (let ((result (s with thunk)))
             (s close)
+            result))))
+
+    (method with-error-fd (self (param fd INTEGER "Target file descriptor")
+                                (param thunk CALLABLE "Zero-arg thunk to run"))
+      (doc "Push FD onto the error stack, run THUNK, and pop it: the engine's error report, and what a program writes to (Stream error-fd), go to FD for the length of THUNK, and the stack is as it was afterward (even if THUNK errors)."
+        (returns ANY "THUNK's result")
+        (sample "(Stream with-error-fd fd (fn (_) (run-block)))" "run-block's diagnostics on fd")
+        (see error-fd) (see with-fd))
+      (%with-pushed (%err-holder) fd thunk))
+
+    (method with-error-file (self (param path STRING "File path to write")
+                                  (param thunk CALLABLE "Zero-arg thunk to run"))
+      (doc "Open PATH for writing, run THUNK with PATH's descriptor pushed on the error stack, then pop it and close PATH (even if THUNK errors)."
+        (returns ANY "THUNK's result")
+        (sample "(Stream with-error-file \"errors.txt\" (fn (_) (run-block)))" "run-block's diagnostics in errors.txt")
+        (see with-error-fd) (see with-file))
+      (let ((s (Stream to-file path)))
+        (guard (e (s close) (error e))
+          (let ((result (s with-error thunk)))
+            (s close)
             result)))))
 
   ; --- instance methods ---
@@ -117,10 +147,16 @@
     (field 'fd))
 
   (method with (self (param thunk CALLABLE "Zero-arg thunk to run"))
-    (doc "Run THUNK with the current display/write output redirected to this stream, restoring afterward (even if THUNK errors)."
+    (doc "Push this stream onto the output stack, run THUNK, and pop it (even if THUNK errors)."
       (returns ANY "THUNK's result")
       (sample "(s with (fn (_) (display x)))" "displays x to the stream s"))
     (%with-fd (field 'fd) thunk))
+
+  (method with-error (self (param thunk CALLABLE "Zero-arg thunk to run"))
+    (doc "Push this stream onto the error stack, run THUNK, and pop it (even if THUNK errors)."
+      (returns ANY "THUNK's result")
+      (sample "(s with-error (fn (_) (run-block)))" "run-block's diagnostics on the stream s"))
+    (%with-pushed (%err-holder) (field 'fd) thunk))
 
   (method write (self (param data STRING "Bytes to write")
                       (param size INTEGER "Number of bytes"))
@@ -144,7 +180,7 @@
     (if (field 'owned?) (File close (field 'fd)) ())))
 
 (doc (provide x/sys/stream Stream)
-  (note "Redirection is pure X -- push/pop the base's fileout fd (an atom among the io `files` fields); no C primitive. File targets go through File, imported here.")
+  (note "Pure X -- a descriptor is pushed on the base's fileout or fileerr stack and popped (the io `files` fields); no C primitive. File targets go through File, imported here.")
   (example "((Stream stderr) fd)" "2")
   (sample "(Stream with-file \"out.txt\" (fn (_) (display \"hi\")))" "writes hi to out.txt")
-  "Output redirection as first-class Streams: to-fd/to-file/stdout/stderr, (s with thunk)/write/display/close, plus the with-fd / with-file helpers.")
+  "The output and error streams as stacks of first-class Streams: to-fd/to-file/stdout/stderr, (s with thunk)/(s with-error thunk)/write/display/close, output-fd/error-fd, plus the with-fd / with-file / with-error-fd / with-error-file helpers.")
