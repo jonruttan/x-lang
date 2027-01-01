@@ -1270,7 +1270,8 @@
     (self solve (Matrix identity (Matrix %square (self %st) "inverse"))))
 
   (method determinant (self)
-    (doc "The determinant, from the lower-upper factorization. 0.0 for a singular matrix."
+    (doc "The determinant, from the lower-upper factorization. 0.0 for a
+          singular matrix."
       (returns FLOAT "The determinant")
       (example "((Matrix from '((4 1) (2 3))) determinant)" "10.0")
       (see factor-lower-upper))

@@ -260,14 +260,24 @@
       (Err raise (lit type) (Str8 append "Neural " who ": not a tensor") t))))
 
 (def-class Neural ()
-  (doc "The operations a transformer is made of, on tensors: softmax, gelu and layer-norm along the last axis, the rows of an embedding table, and the causal mask."
-    (note "Each answers a fresh tensor. softmax, gelu and layer-norm answer f32 for an f32 operand and f64 for any other; embed and causal-mask keep the operand's encoding.")
-    (note "softmax, gelu and layer-norm run as kernels on Tensor's lanes, compiled where a JIT backend is.")
+  (doc "The operations a transformer is made of, on tensors: softmax, gelu and
+        layer-norm along the last axis, the rows of an embedding table, and the
+        causal mask."
+    (note "Each answers a fresh tensor. softmax, gelu and layer-norm answer f32
+           for an f32 operand and f64 for any other; embed and causal-mask keep
+           the operand's encoding.")
+    (note "softmax, gelu and layer-norm run as kernels on Tensor's lanes,
+           compiled where a JIT backend is.")
     (example "((Neural softmax (Tensor from '(0 0))) ->list)" "(0.5 0.5)")
     (see softmax) (see gelu) (see layer-norm) (see embed) (see causal-mask) (see jit!))
   (static
     (method jit! (self)
-      (doc "Build the compiled version of every Neural kernel now (JIT; ARM64 and x86-64), adopting each one that writes what its pure version does on the check problem. Answers the names of the Neural kernels running compiled; the results are the same either way."
+      (doc "Build the compiled version of every Neural kernel now (JIT; ARM64
+            and x86-64), adopting each one that writes what its pure version
+            does on the check problem.
+
+            Answers the names of the Neural kernels running compiled; the
+            results are the same either way."
         (returns LIST "Kernel names, () where none can be built")
         (sample "(Neural jit!)" "every Neural kernel's name where a JIT backend is, () elsewhere"))
       (List for-each (fn (_ k) (Tensor %jit (first k))) %nn-kernels)
@@ -275,7 +285,9 @@
         (List filter (fn (_ name) (List includes? name mine)) (Tensor compiled))))
 
     (method softmax (self (param t Tensor "A real tensor of rank 1 or more"))
-      (doc "Each run of the last axis as shares that sum to 1: every element's exponential over the sum of the run's. The run's greatest element is taken from each first, so a large element does not overflow."
+      (doc "Each run of the last axis as shares that sum to 1: every element's
+            exponential over the sum of the run's. The run's greatest element
+            is taken from each first, so a large element does not overflow."
         (returns Tensor "A fresh tensor of t's extent")
         (example "((Neural softmax (Tensor from '((0 0) (0 0)))) ->list)" "((0.5 0.5) (0.5 0.5))"))
       (%nn-tensor! "softmax" t)
@@ -284,8 +296,12 @@
         (t %wrap (%nn-run! "softmax" out (%nn-last (List ref 1 out)) (%nn-epsilon) ()))))
 
     (method gelu (self (param t Tensor "A real tensor")
-                       . (param form SYMBOL "Optional: tanh, for the tanh approximation"))
-      (doc "Each element x as x times the standard normal's cumulative at x, x/2 (1 + erf(x / sqrt 2)); with tanh, x/2 (1 + tanh(sqrt(2/pi) (x + 0.044715 x^3))), the approximation some published models were trained with."
+                       . (param form SYMBOL "Optional: tanh, for the tanh
+                                             approximation"))
+      (doc "Each element x as x times the standard normal's cumulative at x,
+            `x/2 (1 + erf(x / sqrt 2))`; with tanh,
+            `x/2 (1 + tanh(sqrt(2/pi) (x + 0.044715 x^3)))`, the approximation
+            some published models were trained with."
         (known-as "Gaussian error linear unit")
         (returns Tensor "A fresh tensor of t's extent")
         (example "((Neural gelu (Tensor from '(0 0))) ->list)" "(0.0 0.0)"))
@@ -296,10 +312,15 @@
         (t %wrap (%nn-run! which out (%nn-size (List ref 1 out)) (%nn-epsilon) ()))))
 
     (method layer-norm (self (param t Tensor "A real tensor of rank 1 or more")
-                             (param gain Tensor "A rank-1 tensor as long as t's last axis")
-                             (param bias Tensor "A rank-1 tensor as long as t's last axis")
-                             . (param epsilon FLOAT "Optional, added to the variance: 1/100000 by default"))
-      (doc "Each run of the last axis less its mean and over its deviation, then times gain and plus bias, element by element. The variance divides by the count, and epsilon is added to it under the root."
+                             (param gain Tensor "A rank-1 tensor as long as t's
+                                                 last axis")
+                             (param bias Tensor "A rank-1 tensor as long as t's
+                                                 last axis")
+                             . (param epsilon FLOAT "Optional, added to the variance:
+                                                     1/100000 by default"))
+      (doc "Each run of the last axis less its mean and over its deviation,
+            then times gain and plus bias, element by element. The variance
+            divides by the count, and epsilon is added to it under the root."
         (returns Tensor "A fresh tensor of t's extent")
         (example "((Neural layer-norm (Tensor from '(1 1 1)) (Tensor from '(2 2 2)) (Tensor from '(5 6 7))) ->list)" "(5.0 6.0 7.0)"))
       (%nn-tensor! "layer-norm" t) (%nn-tensor! "layer-norm" gain) (%nn-tensor! "layer-norm" bias)
@@ -316,9 +337,12 @@
           (do g b (t %wrap out)))))
 
     (method embed (self (param table Tensor "A rank-2 tensor, a row for each index")
-                        (param indexes LIST "Row indexes; a negative one counts from the end"))
-      (doc "The table's rows the indexes pick, in the indexes' order, a row of the result for each."
-        (returns Tensor "A fresh tensor of as many rows as indexes, in table's encoding")
+                        (param indexes LIST "Row indexes; a negative one counts
+                                             from the end"))
+      (doc "The table's rows the indexes pick, in the indexes' order, a row of
+            the result for each."
+        (returns Tensor "A fresh tensor of as many rows as indexes, in table's
+                         encoding")
         (example "((Neural embed (Tensor from '((1 2) (3 4) (5 6)) 'f64) '(2 0 2)) ->list)" "((5.0 6.0) (1.0 2.0) (5.0 6.0))"))
       (if (if (object? table) (instance-of? table Tensor) #f) ()
         (Err raise (lit type) "Neural embed: not a tensor" table))
@@ -346,7 +370,9 @@
               (do src (Tensor %make out)))))))
 
     (method causal-mask (self (param t Tensor "A real tensor of rank 2 or more"))
-      (doc "t with every element above the diagonal of its last two axes negative infinity, so that a softmax along the last axis gives a row's later columns no share."
+      (doc "t with every element above the diagonal of its last two axes
+            negative infinity, so that a softmax along the last axis gives a
+            row's later columns no share."
         (returns Tensor "A fresh tensor of t's extent and encoding")
         (example "((Neural softmax (Neural causal-mask (Tensor from '((0 0) (0 0)) 'f64))) ->list)" "((1.0 0.0) (0.5 0.5))"))
       (%nn-tensor! "causal-mask" t)
@@ -376,4 +402,6 @@
 
 (doc (provide x/num/neural Neural)
   (example "((Neural softmax (Tensor from '(0 0))) ->list)" "(0.5 0.5)")
-  "Neural: the operations a transformer is made of, on tensors: softmax, gelu and layer-norm along the last axis, an embedding table's rows, and the causal mask.")
+  "Neural: the operations a transformer is made of, on tensors: softmax, gelu
+   and layer-norm along the last axis, an embedding table's rows, and the
+   causal mask.")

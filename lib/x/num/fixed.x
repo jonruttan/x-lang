@@ -229,9 +229,11 @@
       ((if %wide %wide-sqrt %narrow-sqrt) v k))))
   (param v INTEGER "A fixed-point value, 32 bits, at or above zero")
   (param k INTEGER "Its fraction bits, 0 to 32; the root has as many")
-  (returns INTEGER "The root of v at k fraction bits, rounded down: the largest r with r^2 at most v * 2^k, and at most 2^31 - 1")
+  (returns INTEGER "The root of v at k fraction bits, rounded down: the largest
+                    r with r^2 at most v * 2^k, and at most 2^31 - 1")
   (example "(do (import x/num/fixed fixed-sqrt) (list (fixed-sqrt 131072 16) (fixed-sqrt 9 0) (fixed-sqrt 10 0)))" "(92681 3 3)")
-  "The square root of a fixed-point value, exact: rounded down from the true root, the same on any word.")
+  "The square root of a fixed-point value, exact: rounded down from the true
+   root, the same on any word.")
 
 (doc (def fixed-atan2
   (fn (_ y x k)
@@ -241,16 +243,20 @@
   (param y INTEGER "The point's y, 32 bits signed")
   (param x INTEGER "The point's x, on the same scale as y")
   (param k INTEGER "The answer's fraction bits, 0 to 29")
-  (returns INTEGER "The angle of the point from the x axis, in radians at k fraction bits, from -pi to pi; 0 for the origin")
+  (returns INTEGER "The angle of the point from the x axis, in radians at k
+                    fraction bits, from -pi to pi; 0 for the origin")
   (example "(do (import x/num/fixed fixed-atan2) (list (fixed-atan2 1 1 16) (fixed-atan2 1 0 16) (fixed-atan2 0 -1 16)))" "(51472 102944 205887)")
-  "The angle of a point, by 29 turns of CORDIC: shifts and adds, with its table of angles written in the module, the same on any word.")
+  "The angle of a point, by 29 turns of CORDIC: shifts and adds, with its table
+   of angles written in the module, the same on any word.")
 
 (doc (def fixed*
   (if %wide %wide* %narrow*))
   (param a INTEGER "A fixed-point value, 32 bits signed")
   (param b INTEGER "A fixed-point value, 32 bits signed")
-  (param k INTEGER "Places to shift the product down, 0 to 32: the fraction bits one operand gives up")
-  (returns INTEGER "a times b over 2^k, rounded down; the caller keeps it within 32 bits")
+  (param k INTEGER "Places to shift the product down, 0 to 32: the fraction
+                    bits one operand gives up")
+  (returns INTEGER "a times b over 2^k, rounded down; the caller keeps it
+                    within 32 bits")
   (example "(do (import x/num/fixed fixed*) (fixed* 98304 163840 16))" "245760")
   "The product of two fixed-point values, exact through its 64 bits and shifted down.")
 
@@ -258,17 +264,21 @@
   (if %wide %wide/ %narrow/))
   (param a INTEGER "A fixed-point value, 32 bits signed")
   (param b INTEGER "The divisor, not zero")
-  (param k INTEGER "Places to shift a up before dividing, 0 to 32: the fraction bits the quotient gains")
-  (returns INTEGER "a times 2^k over b, rounded toward zero; the caller keeps it within 32 bits")
+  (param k INTEGER "Places to shift a up before dividing, 0 to 32: the fraction
+                    bits the quotient gains")
+  (returns INTEGER "a times 2^k over b, rounded toward zero; the caller keeps
+                    it within 32 bits")
   (example "(do (import x/num/fixed fixed/) (fixed/ 98304 163840 16))" "39321")
-  "The quotient of two fixed-point values, the dividend shifted up through 64 bits first.")
+  "The quotient of two fixed-point values, the dividend shifted up through 64
+   bits first.")
 
 (doc (def fixed*/
   (if %wide %wide*/ %narrow*/))
   (param a INTEGER "A value, 32 bits signed")
   (param b INTEGER "A value, 32 bits signed")
   (param c INTEGER "The divisor, not zero")
-  (returns INTEGER "a times b over c, rounded toward zero; the caller keeps it within 32 bits")
+  (returns INTEGER "a times b over c, rounded toward zero; the caller keeps it
+                    within 32 bits")
   (example "(do (import x/num/fixed fixed*/) (fixed*/ 1000000 44100 1000))" "44100000")
   "A value scaled by a ratio, the product exact through its 64 bits.")
 
@@ -277,7 +287,8 @@
   (param n INTEGER "The numerator, 32 bits signed")
   (param d INTEGER "The denominator, not zero")
   (param k INTEGER "The fraction bits, 0 to 32")
-  (returns INTEGER "n over d as a fixed-point value of k fraction bits, rounded to the nearest")
+  (returns INTEGER "n over d as a fixed-point value of k fraction bits, rounded
+                    to the nearest")
   (example "(do (import x/num/fixed fixed-ratio) (fixed-ratio 3 4 16))" "49152")
   "A ratio as a fixed-point value.")
 
@@ -316,5 +327,8 @@
 
 (doc (provide x/num/fixed fixed fixed* fixed/ fixed*/ fixed-ratio fixed-floor fixed-round fixed-clamp fixed-sqrt fixed-atan2)
   (example "(do (import x/num/fixed fixed-ratio fixed*) (fixed* (fixed-ratio 3 4 16) (fixed-ratio 1 2 16) 16))" "24576")
-  (note "The literal 0.75q16 is x/num/fixed/literal's: this module installs no reader syntax.")
-  "Fixed-point arithmetic on plain integers: a value is a number times 2^k, k stated at each call, and products and quotients are exact through 64 bits on any word.")
+  (note "The literal 0.75q16 is x/num/fixed/literal's: this module installs no
+         reader syntax.")
+  "Fixed-point arithmetic on plain integers: a value is a number times 2^k, k
+   stated at each call, and products and quotients are exact through 64 bits on
+   any word.")

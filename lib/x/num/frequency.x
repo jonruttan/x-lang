@@ -63,9 +63,18 @@
   mem-cmp mem-set int->ptr ptr->int ptr-ref-word ptr-set! ptr-set-word! str->ptr str-make type-make-instance type-of type?)
 
 (def-class Frequency ()
-  (doc "A discrete Fourier transform plan for one length n: forward and inverse transforms in O(n log n) for every n (radix-2 for a power of two, Bluestein's algorithm otherwise). Make one with (Frequency plan n) and reuse it; (Frequency fft v) makes one per call. The plan keeps its tables and data in buffers of its own, its kernels run compiled where the JIT can build them, and it collects its own garbage."
+  (doc "A discrete Fourier transform plan for one length n: forward and inverse
+        transforms in O(n log n) for every n (radix-2 for a power of two,
+        Bluestein's algorithm otherwise).
+
+        Make one with `(Frequency plan n)` and reuse it; `(Frequency fft v)`
+        makes one per call. The plan keeps its tables and data in buffers of
+        its own, its kernels run compiled where the JIT can build them, and it
+        collects its own garbage."
     (known-as "Fourier transform" "FFT" "DFT")
-    (note "The forward transform is unscaled, X[k] = sum x[j] e^(-2 pi i jk/n); the inverse divides by n, so (p inverse (p forward v)) is v to rounding.")
+    (note "The forward transform is unscaled,
+           `X[k] = sum x[j] e^(-2 pi i jk/n)`; the inverse divides by n, so
+           `(p inverse (p forward v))` is v to rounding.")
     (example "(Frequency fft #(1 2 3 4))" "#(10.0+0.0i -2.0+2.0i -2.0+0.0i -2.0-2.0i)")
     (see plan) (see forward) (see forward!) (see spectrum!) (see convolver) (see jit!) (see dft))
 
@@ -99,16 +108,30 @@
   (static
     ; --- the plan ---------------------------------------------------------
     (method plan (self (param n INTEGER "Transform length, at least 1"))
-      (doc "A plan for transforms of length n. A power of two runs radix-2; any other n runs Bluestein's algorithm on a power-of-two plan of at least 2n-1 points."
+      (doc "A plan for transforms of length n. A power of two runs radix-2; any
+            other n runs Bluestein's algorithm on a power-of-two plan of at
+            least 2n-1 points."
         (returns Frequency "A reusable plan")
         (example "((Frequency plan 6) size)" "6"))
       (if (int< n 1) (Err raise 'value "Frequency plan: n must be at least 1" n) ())
       (self %make n))
 
-    (method convolver (self (param impulse STRING|INTEGER "The impulse response, one machine word a frame: a region or its address")
+    (method convolver (self (param impulse STRING|INTEGER "The impulse response, one
+                                                           machine word a frame: a region
+                                                           or its address")
                             (param count INTEGER "The impulse's frames, at least 1")
-                            (param block INTEGER "Frames a block, a power of two: what each convolve! takes"))
-      (doc "A convolver: a plan of 2 BLOCK points holding the impulse cut into pieces of BLOCK frames, each transformed once, for uniformly partitioned convolution. convolve! then takes one channel of a stereo word buffer a block at a time and adds in the block convolved with the impulse, the tail running on through the blocks after it. It adds no latency of its own: a block's convolution starts in that block. The impulse is read when the convolver is made and not after; twin makes the convolver for a second channel over the same pieces."
+                            (param block INTEGER "Frames a block, a power of two:
+                                                  what each convolve! takes"))
+      (doc "A convolver: a plan of 2 BLOCK points holding the impulse cut into
+            pieces of BLOCK frames, each transformed once, for uniformly
+            partitioned convolution.
+
+            `convolve!` then takes one channel of a stereo word buffer a block
+            at a time and adds in the block convolved with the impulse, the
+            tail running on through the blocks after it. It adds no latency of
+            its own: a block's convolution starts in that block. The impulse is
+            read when the convolver is made and not after; twin makes the
+            convolver for a second channel over the same pieces."
         (returns Frequency "A convolver")
         (sample "(Frequency convolver ir 88200 1024)" "a convolver of a 2 s impulse at 44100 Hz, 87 pieces of 1024 frames"))
       (if (if (int< block 1) #t (not (self %pow2? block)))
@@ -124,14 +147,17 @@
         ((self plan (Vector length w)) forward w)))
 
     (method ifft (self (param v VECTOR|LIST "Numbers: Complex values or reals"))
-      (doc "The inverse transform of v, scaled by 1/n, through a plan made for its length."
-        (returns VECTOR "A vector of Complex values, x[j] = (1/n) sum v[k] e^(2 pi i jk/n)")
+      (doc "The inverse transform of v, scaled by 1/n, through a plan made for
+            its length."
+        (returns VECTOR "A vector of Complex values,
+                         `x[j] = (1/n) sum v[k] e^(2 pi i jk/n)`")
         (example "(Frequency ifft #(4 0 0 0))" "#(1.0+0.0i 1.0+0.0i 1.0+0.0i 1.0+0.0i)"))
       (let ((w (self %vec v)))
         ((self plan (Vector length w)) inverse w)))
 
     (method dft (self (param v VECTOR|LIST "Numbers: Complex values or reals"))
-      (doc "The forward transform by its definition, O(n^2) in Float arithmetic: the reference fft is checked against."
+      (doc "The forward transform by its definition, O(n^2) in Float
+            arithmetic: the reference fft is checked against."
         (returns VECTOR "A vector of Complex values, the same transform as fft")
         (example "(Frequency dft #(1 2 3 4))" "#(10.0+0.0i -2.0+2.0i -2.0+0.0i -2.0-2.0i)"))
       (self %direct (self %vec v) #f))
@@ -144,7 +170,14 @@
 
     ; --- the kernels' lane --------------------------------------------------
     (method jit! (self)
-      (doc "Build and adopt the compiled kernels (JIT; ARM64 and x86-64) now, if they transform the check inputs to exactly the bits the pure kernels do. Idempotent. Answers #t when the compiled kernels are active, #f where none can be built; the transforms are the same either way. The transforms call this on their own once the pure kernels have run about as long as building the compiled ones takes."
+      (doc "Build and adopt the compiled kernels (JIT; ARM64 and x86-64) now,
+            if they transform the check inputs to exactly the bits the pure
+            kernels do.
+
+            Idempotent. Answers #t when the compiled kernels are active, #f
+            where none can be built; the transforms are the same either way.
+            The transforms call this on their own once the pure kernels have
+            run about as long as building the compiled ones takes."
         (returns BOOL "#t when the compiled kernels are active")
         (sample "(Frequency jit!)" "#t once the compiled kernels have proved themselves on this host, #f elsewhere"))
       ; The cell is marked first: the check's own plans run kernels, and a
@@ -766,7 +799,9 @@
     (self %unload))
 
   (method forward! (self (param re VECTOR "n floats, the real parts") (param im VECTOR "n floats, the imaginary parts"))
-    (doc "The forward transform in place on split form: re and im are overwritten with the real and imaginary parts of X. The vectors are reused, so a stream of transforms keeps its buffers."
+    (doc "The forward transform in place on split form: re and im are
+          overwritten with the real and imaginary parts of X. The vectors are
+          reused, so a stream of transforms keeps its buffers."
       (returns Frequency "self, for chaining")
       (example "(let ((re (Vector of 1.0 2.0)) (im (Vector of 0.0 0.0))) ((Frequency plan 2) forward! re im) re)" "#(3.0 -1.0)"))
     (self %split-in! re im)
@@ -783,11 +818,25 @@
     (self %split-out! re im)
     self)
 
-  (method spectrum! (self (param frames STRING|INTEGER "Signed 16-bit little-endian stereo frames, left then right: a region, as (Mixer block! m) answers, or its address")
-                          (param count INTEGER "Frames to read, 1 to n; fewer than n are padded with zeros")
+  (method spectrum! (self (param frames STRING|INTEGER "Signed 16-bit little-endian
+                                                        stereo frames, left then right:
+                                                        a region, as `(Mixer block! m)`
+                                                        answers, or its address")
+                          (param count INTEGER "Frames to read, 1 to n; fewer
+                                                than n are padded with zeros")
                           (param channel SYMBOL "left, right, or both, the two added")
-                          (param out VECTOR "1 to n/2 elements, one a band: overwritten"))
-    (doc "The power of the sound in FRAMES, band by band, into OUT: COUNT frames of CHANNEL through a Hann window of COUNT points, the forward transform, and for each band the sum of re^2 + im^2 over its bins, a Float. The bands are spaced evenly in log frequency from bin 1 to bin n/2, at least one bin each; bin 0, the constant, is left out. The frames are read in place and only the bands become Floats, so a plan can take every block of a mixer as it plays. For decibels, 10 log10 of a band."
+                          (param out VECTOR "1 to n/2 elements, one a band:
+                                             overwritten"))
+    (doc "The power of the sound in FRAMES, band by band, into OUT: COUNT
+          frames of CHANNEL through a Hann window of COUNT points, the forward
+          transform, and for each band the sum of re^2 + im^2 over its bins, a
+          Float.
+
+          The bands are spaced evenly in log frequency from bin 1 to bin n/2,
+          at least one bin each; bin 0, the constant, is left out. The frames
+          are read in place and only the bands become Floats, so a plan can
+          take every block of a mixer as it plays. For decibels, 10 log10 of a
+          band."
       (returns VECTOR "out")
       (sample "((Frequency plan 2048) spectrum! (Mixer block! m) 1024 'both (Vector make 64 ()))" "64 Floats, the bands' power, lowest band first"))
     (let ((n (field 'n)) (nb (Vector length out)))
@@ -896,11 +945,24 @@
         (set-field! 'nb nb)
         (set-field! 'bands (Frequency %buf nb)))))
 
-  (method convolve! (self (param mix STRING|INTEGER "Machine words, as a mixer mixes into: a region or its address")
-                          (param stride INTEGER "Words from one frame's sample to the next's, at least 1: 2 for a stereo buffer")
-                          (param offset INTEGER "The channel's word in a frame, from 0: 0 left and 1 right in a stereo buffer")
-                          (param gain NUMBER "What the convolved block is scaled by before it is added"))
-    (doc "One block through the convolver: the block's frames of the channel at OFFSET, every STRIDE words from MIX, convolved with the impulse, scaled by GAIN, rounded, and added into the same words. A block's convolution runs past its end; the convolver keeps that and adds it to the blocks that follow, so a stream of blocks gets the stream convolved. Only the words read are written. The doubles are the convolver's own; the buffer stays integers."
+  (method convolve! (self (param mix STRING|INTEGER "Machine words, as a mixer mixes
+                                                     into: a region or its address")
+                          (param stride INTEGER "Words from one frame's sample to
+                                                 the next's, at least 1: 2 for a
+                                                 stereo buffer")
+                          (param offset INTEGER "The channel's word in a frame,
+                                                 from 0: 0 left and 1 right in a
+                                                 stereo buffer")
+                          (param gain NUMBER "What the convolved block is
+                                              scaled by before it is added"))
+    (doc "One block through the convolver: the block's frames of the channel at
+          OFFSET, every STRIDE words from MIX, convolved with the impulse,
+          scaled by GAIN, rounded, and added into the same words.
+
+          A block's convolution runs past its end; the convolver keeps that and
+          adds it to the blocks that follow, so a stream of blocks gets the
+          stream convolved. Only the words read are written. The doubles are
+          the convolver's own; the buffer stays integers."
       (returns Frequency "self")
       (sample "(c convolve! mix 2 0 (/ 3 10))" "the left channel of a 1024-frame stereo mix with 30% of the room added"))
     (if (null? (field 'blk)) (Err raise 'value "Frequency convolve!: the plan is not a convolver" ()) ())
@@ -909,7 +971,9 @@
     (self %convolve-at! (if (type? mix (type-of 0)) mix (ptr->int (str->ptr mix))) stride offset gain ()))
 
   (method twin (self)
-    (doc "A second convolver over the same impulse: the pieces' spectra shared, the ring of blocks, the overlap and the scratch its own. For a stereo mix's other channel."
+    (doc "A second convolver over the same impulse: the pieces' spectra shared,
+          the ring of blocks, the overlap and the scratch its own. For a stereo
+          mix's other channel."
       (returns Frequency "A new convolver")
       (sample "((Frequency convolver ir 88200 1024) twin)" "a convolver for the right channel, sharing the left one's pieces"))
     (if (null? (field 'blk)) (Err raise 'value "Frequency twin: the plan is not a convolver" ()) ())
@@ -1120,4 +1184,5 @@
 (doc (provide x/num/frequency Frequency)
   (example "(Frequency fft #(1 2 3 4))" "#(10.0+0.0i -2.0+2.0i -2.0+0.0i -2.0-2.0i)")
   (example "((Frequency plan 3) size)" "3")
-  "The discrete Fourier transform: reusable plans, O(n log n) for every length, on compiled kernels where the JIT can build them.")
+  "The discrete Fourier transform: reusable plans, O(n log n) for every length,
+   on compiled kernels where the JIT can build them.")
