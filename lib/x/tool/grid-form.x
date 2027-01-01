@@ -15,9 +15,13 @@
 ;
 ;   (f32-ref B I)  (f32-set! B I V)   the single at element I of B
 ;   (i32-ref B I)  (i32-set! B I V)   the 32-bit word at element I of B
+;   (f16-ref B I)  (f16-set! B I V)   the half at element I of B
 ;
-; A buffer holds singles or words, whichever its loads and stores say; a
-; store answers the value stored.
+; A buffer holds singles, words or halves, whichever its loads and stores
+; say; a store answers the value stored.  A half is a 16-bit float, and
+; only a buffer holds one: f16-ref answers the single it stands for, and
+; f16-set! rounds a single to the nearest half.  Metal takes a kernel
+; with halves; SPIR-V is not made for one (x/tool/spirv refuses it).
 ;
 ; An integer is a signed 32-bit word, and the operators are word-form's:
 ; + - * / >> << & and the comparisons < and =.  A float is a single: f+ f-
@@ -125,7 +129,7 @@
         (match
           ((null? kept) (%set-first! types (pair (pair (rest e) type) (first types))))
           ((eq? (rest kept) type) ())
-          (#t (%gf-fail "a buffer holds singles or words, not both" form))))
+          (#t (%gf-fail "a buffer holds singles, words or halves, one of them" form))))
       (rest e))))
 
 ; X as a variable's value: X itself when it is simple, else a fresh
@@ -307,20 +311,24 @@
             (let ((n (%gf-var ctx (lit f))))
               (pair (List append (first p) (list (list (lit team-sum) n (first (rest p)))))
                     (list (lit v) n (lit f))))))
-        ((if (eq? head (lit f32-ref)) #t (eq? head (lit i32-ref)))
-          (let ((type (if (eq? head (lit f32-ref)) (lit f) (lit i))))
-            (let ((b (%gf-buffer ctx (List ref 1 form) type form))
+        ; a buffer of halves is typed h; what is loaded from it and stored
+        ; to it is a single
+        ((if (eq? head (lit f32-ref)) #t (if (eq? head (lit i32-ref)) #t (eq? head (lit f16-ref))))
+          (let ((type (if (eq? head (lit i32-ref)) (lit i) (lit f)))
+                (held (match ((eq? head (lit i32-ref)) (lit i)) ((eq? head (lit f16-ref)) (lit h)) (#t (lit f)))))
+            (let ((b (%gf-buffer ctx (List ref 1 form) held form))
                   (p (%gf-operands ctx env (rest (rest form)))))
               (%gf-check (lit (i)) (rest p) form)
               (pair (first p) (list (lit ld) b type (first (rest p)))))))
-        ((if (eq? head (lit f32-set!)) #t (eq? head (lit i32-set!)))
-          (let ((type (if (eq? head (lit f32-set!)) (lit f) (lit i))))
-            (let ((b (%gf-buffer ctx (List ref 1 form) type form))
+        ((if (eq? head (lit f32-set!)) #t (if (eq? head (lit i32-set!)) #t (eq? head (lit f16-set!))))
+          (let ((type (if (eq? head (lit i32-set!)) (lit i) (lit f)))
+                (held (match ((eq? head (lit i32-set!)) (lit i)) ((eq? head (lit f16-set!)) (lit h)) (#t (lit f)))))
+            (let ((b (%gf-buffer ctx (List ref 1 form) held form))
                   (p (%gf-operands ctx env (rest (rest form)))))
               (%gf-check (list (lit i) type) (rest p) form)
               (let ((k (%gf-kept ctx (List ref 1 (rest p)))))
                 (pair (List append (first p) (first k)
-                        (list (list (lit store) b type (first (rest p)) (rest k))))
+                        (list (list (lit store) b held (first (rest p)) (rest k))))
                       (rest k))))))
         (#t
           (let ((op (if (symbol? head) (Assoc entry head %gf-ops) ())))
@@ -355,7 +363,8 @@
         (f-sqrt . "sqrt") (f-exp . "exp") (f-tanh . "tanh") (i->f . "float") (f->i . "int"))))
 
 (def %gf-metal-type
-  (fn (_ type) (match ((eq? type (lit f)) "float") ((eq? type (lit i)) "int") (#t "bool"))))
+  (fn (_ type)
+    (match ((eq? type (lit f)) "float") ((eq? type (lit i)) "int") ((eq? type (lit h)) "half") (#t "bool"))))
 
 (def %gf-metal-expr
   (fn (self x team)
@@ -375,6 +384,7 @@
               ((eq? name (lit member)) "int(lane)")
               (#t "32"))))
         ((eq? k (lit ld))
+          ; a half read from its buffer widens to a single where it is used
           (Str8 append "b" (io-display-to-str (List ref 1 x)) "[" (self (List ref 3 x) team) "]"))
         (#t
           (let ((text (rest (Assoc entry (List ref 1 x) %gf-metal-ops)))
@@ -393,7 +403,9 @@
               (list (Str8 append in "v" (io-display-to-str (List ref 1 s)) " = " (x (List ref 2 s)) ";")))
             ((eq? k (lit store))
               (list (Str8 append in "b" (io-display-to-str (List ref 1 s)) "[" (x (List ref 3 s)) "] = "
-                                 (x (List ref 4 s)) ";")))
+                                 (if (eq? (List ref 2 s) (lit h)) (Str8 append "half(" (x (List ref 4 s)) ")")
+                                   (x (List ref 4 s)))
+                                 ";")))
             ((eq? k (lit if))
               (List append
                 (list (Str8 append in "if (" (x (List ref 1 s)) ") {"))
@@ -439,13 +451,13 @@
     (%grid-form-metal-plan (grid-form-plan form) name)))
 
 (doc grid-form-metal "The kernel FORM means, in the Metal Shading Language: a kernel function NAME whose buffers are bound in the order of the form's parameters, the first at index 0. A form that names a team is run 32 threads across for each grid point, a simdgroup to a point."
-  (param form LIST "A grid form: (fn (_ buffer ...) body ...) over 32-bit words and singles, with word-form's operators, the loads and stores f32-ref, f32-set!, i32-ref and i32-set!, the forms if, do, let and the named let, the grid point at-x and at-y, and team, member and team-sum")
+  (param form LIST "A grid form: (fn (_ buffer ...) body ...) over 32-bit words and singles, with word-form's operators, the loads and stores f32-ref, f32-set!, i32-ref, i32-set!, f16-ref and f16-set!, the forms if, do, let and the named let, the grid point at-x and at-y, and team, member and team-sum")
   (param name STRING "The kernel function's name")
   (returns STRING "Metal Shading Language source")
   (note "Raises a label 'value for a form that is not a grid form: an unknown operator, an operand of the wrong type, a loop called where its value is.")
   (example "(do (import x/tool/grid-form grid-form-metal) (Str8 includes? \"v1 = (b0[int(at.x)] * b0[int(at.x)]);\" (grid-form-metal (lit (fn (_ a) (f32-set! a at-x (f* (f32-ref a at-x) (f32-ref a at-x))))) \"square\")))" "#t"))
 
-(doc grid-form-plan "The plan FORM lowers to, which each backend's kernel is made from: (BUFFERS TYPES VARS STMTS TEAM?), how many buffers the form has, each one's element type as (INDEX . f) or (INDEX . i), the variables as (N . TYPE), the statements, and whether a team runs it."
+(doc grid-form-plan "The plan FORM lowers to, which each backend's kernel is made from: (BUFFERS TYPES VARS STMTS TEAM?), how many buffers the form has, each one's element type as (INDEX . f), (INDEX . i) or, for halves, (INDEX . h), the variables as (N . TYPE), the statements, and whether a team runs it."
   (param form LIST "A grid form")
   (returns LIST "The plan")
   (note "Raises a label 'value for a form that is not a grid form.")

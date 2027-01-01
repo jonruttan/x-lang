@@ -124,9 +124,11 @@
     (method %kernel (self (param plan LIST "A grid form's plan, from grid-form-plan")
                           (param across INTEGER "A group's threads across, for a form with no team")
                           (param down INTEGER "A group's threads down, for a form with no team"))
-      (doc "The plan as a SPIR-V module, version 1.3: a compute shader with the entry point main. Buffer I is binding I of descriptor set 0. With no team the group is across by down and the push constants are the grid's width and height, two words; with a team the group is 32 by 1 and there are no push constants."
+      (doc "The plan as a SPIR-V module, version 1.3: a compute shader with the entry point main. Buffer I is binding I of descriptor set 0. With no team the group is across by down and the push constants are the grid's width and height, two words; with a team the group is 32 by 1 and there are no push constants. Raises a label 'value for a plan with a buffer of halves (f16-ref, f16-set!), which is not made for SPIR-V."
         (returns LIST "(BYTES . COUNT): the module's bytes in a string, and how many they are, a multiple of 4")
         (sample "(Spirv %kernel (grid-form-plan (lit (fn (_ a) (i32-set! a at-x at-y)))) 64 1)" "a module of 4-byte words, the first 0x07230203"))
+      (unless (null? (List find (fn (_ e) (eq? (rest e) (lit h))) (List ref 1 plan)))
+        (Err raise (lit value) "Spirv: a kernel with halves is not made" ()))
       (def b (%sv-new))
       (def team (List ref 4 plan))
       (def id (fn (_) (%sv-id! b)))

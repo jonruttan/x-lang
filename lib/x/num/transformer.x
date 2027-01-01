@@ -584,6 +584,33 @@
       ((symbol? form) (let ((e (Assoc entry form %tf-floats))) (if (null? e) form (rest e))))
       (#t form))))
 
+; A half is a 16-bit float.  A device that reads a weight as halves
+; reads half the bytes a weight of singles takes, and on Metal a
+; position's time follows the bytes its weights take.  So where the
+; device takes halves, a layer's first step and a score step read their
+; weight from a copy made of halves, kept with the model
+; (%tf-halves-of).  Every other buffer holds singles, and the sums are
+; singles.  A half keeps about three decimal digits of a weight, so the
+; scores differ a little from those worked out on singles.
+(def %tf-halves-here
+  (fn (_) (same? (Gpu %backend) Metal)))
+
+; FORM with its loads and stores of the buffer NAME made a half's.
+(def %tf-halved
+  (fn (self form name)
+    (if (pair? form)
+      (let ((args (List map (fn (_ x) (self x name)) (rest form))))
+        (match
+          ((not (and (pair? (rest form)) (eq? (first (rest form)) name))) (pair (self (first form) name) args))
+          ((eq? (first form) 'f32-ref) (pair 'f16-ref args))
+          ((eq? (first form) 'f32-set!) (pair 'f16-set! args))
+          (#t (pair (first form) args))))
+      form)))
+
+; A point for each single of FROM, which stores it in TO as a half.
+(def %tf-to-f16-form
+  '(fn (_ from to) (f16-set! to at-x (f32-ref from at-x))))
+
 ; A layer is two steps.  The first's grid is the layer's columns over a
 ; count across, rounded up, and 32 down: a thread takes that many columns
 ; and sums a share of their products, every 32nd, into a row of parts.
@@ -645,21 +672,28 @@
   (List map (fn (_ e) (list (first e) (rest e) (%tf-layer-form-of (first e))))
     (list (pair 4 (lit layer-4)) (pair 8 (lit layer-8)))))
 
+; The same for a weight of halves.
+(def %tf-layer-counts-halves
+  (List map (fn (_ e) (list (first e) (rest e) (%tf-halved (%tf-layer-form-of (first e)) 'w)))
+    (list (pair 4 'layer-4-f16) (pair 8 'layer-8-f16))))
+
 ; The most columns a layer's thread takes on Metal.  A pass there that
 ; runs the kernel of 8 can stop with a GPU hang error
 ; (kIOGPUCommandBufferCallbackErrorHang), and Metal runs 4 the faster, so
 ; Metal is never given the kernel of 8, to time or to run.
 (def %tf-layer-metal-most 4)
 
-; The entries of %tf-layer-counts this host's device may take.
+; The entries this host's device may take: of %tf-layer-counts-halves
+; where it reads a weight as halves, else of %tf-layer-counts.
 (def %tf-layer-counts-here
   (fn (_)
-    (if (same? (Gpu %backend) Metal)
-      (List filter (fn (_ e) (if (int< %tf-layer-metal-most (first e)) #f #t)) %tf-layer-counts)
-      %tf-layer-counts)))
+    (let ((counts (if (%tf-halves-here) %tf-layer-counts-halves %tf-layer-counts)))
+      (if (same? (Gpu %backend) Metal)
+        (List filter (fn (_ e) (if (int< %tf-layer-metal-most (first e)) #f #t)) counts)
+        counts))))
 
-; A layer's choice is (ENTRY ADJACENT): an entry of %tf-layer-counts, and
-; whether its columns are side by side.
+; A layer's choice is (ENTRY ADJACENT): an entry from
+; %tf-layer-counts-here, and whether its columns are side by side.
 
 ; The threads across a layer step of COLS columns, COUNT to a thread.
 (def %tf-layer-across
@@ -675,7 +709,8 @@
         (list rows cols 1 (%tf-layer-across cols count))))))
 
 ; The first step of a layer of COLS columns, taken as CHOICE says: A the
-; input row, W the weight, PART the parts, DIMS its dims.
+; input row, W the weight, of halves where the device takes them, PART
+; the parts, DIMS its dims.
 (def %tf-layer-step
   (fn (_ choice a w part dims cols)
     (let ((e (first choice)))
@@ -756,13 +791,14 @@
               (%set-first! %tf-layer-chosen (pair (pair (pair rows cols) choice) (first %tf-layer-chosen)))
               choice)
             (rest known)))
-        (let ((e (List find (fn (_ e) (= (first e) (first forced))) %tf-layer-counts)))
+        (let ((e (List find (fn (_ e) (= (first e) (first forced))) %tf-layer-counts))
+              (here (List find (fn (_ h) (= (first h) (first forced))) (%tf-layer-counts-here))))
           (match
             ((null? e)
              (Err raise (lit value) "Transformer: a layer's thread takes 4 or 8 columns" (first forced)))
-            ((null? (List find (fn (_ h) (= (first h) (first e))) (%tf-layer-counts-here)))
+            ((null? here)
              (Err raise (lit value) "Transformer: this device's layer threads do not take that many columns" (first forced)))
-            (#t (list e (eq? (List ref 1 forced) (lit adjacent))))))))))
+            (#t (list here (eq? (List ref 1 forced) (lit adjacent))))))))))
 
 ; The second adds a column's 32 parts up with its bias, and does with the
 ; sum v what the layer is for: BUFFERS are the kernel's own after the
@@ -918,6 +954,10 @@
                  (do (f32-set! tile (+ (* j n) at-x) (f32-ref items (+ r j)))
                      (go (+ j 1))))))))))
 
+; The same where the items and the tile are halves.
+(def %tf-items-across-halves-form
+  (%tf-halved (%tf-halved %tf-items-across-form 'items) 'tile))
+
 ; A tile's second step: a column's 32 parts added up, into its row's
 ; score.  dims: the tile's count, and its first row.
 (def %tf-score-end-form
@@ -936,14 +976,21 @@
 
 ; The turned tiles of MANY rows of ITEMS, made and copied: each ((FIRST
 ; . COUNT) . BUFFER), a tile and the buffer it is copied into, a buffer
-; from %tf-room to give back with (Gpu %words-done).
+; from %tf-room to give back with (Gpu %words-done).  Where the device
+; takes halves, ITEMS is of halves and so are the tiles.
 (def %tf-turned-tiles
   (fn (_ items width many)
-    (let ((tiles (List map (fn (_ t) (pair t (%tf-room width (rest t)))) (%tf-score-tiles many))))
+    (let ((halves (%tf-halves-here)))
+      (def tiles
+        (List map (fn (_ t) (pair t (if halves (%tf-half-room width (rest t)) (%tf-room width (rest t)))))
+          (%tf-score-tiles many)))
       (let ((dims (List map (fn (_ e) (Gpu %words (list width (first (first e)) (rest (first e))))) tiles)))
         (%tf-run-once
           (List map
-            (fn (_ e d) (Gpu %step (lit items-across) %tf-items-across-form (list items (rest e) d) (rest (first e)) 1))
+            (fn (_ e d)
+              (Gpu %step (if halves 'items-across-f16 (lit items-across))
+                (if halves %tf-items-across-halves-form %tf-items-across-form)
+                (list items (rest e) d) (rest (first e)) 1))
             tiles dims))
         (List for-each (fn (_ d) (Gpu %words-done d)) dims)
         tiles))))
@@ -962,13 +1009,14 @@
                   (Gpu %step (lit score-end) %tf-score-end-form (list part out (word (list count from))) count 1)))))
       tiles)))
 
-; M's turned tiles, for MANY rows of WIDTH: made the first time its work
-; takes the score as a layer, and kept until the model is released.
+; M's turned tiles, for MANY rows of WIDTH of ITEMS: made the first time
+; its work takes the score as a layer, and kept until the model is
+; released.
 (def %tf-turned-of
-  (fn (_ m width many)
+  (fn (_ m items width many)
     (let ((cell (m %turned)))
       (if (null? (first cell))
-        (%set-first! cell (%tf-turned-tiles (Gpu %buffer-of (m %items)) width many))
+        (%set-first! cell (%tf-turned-tiles items width many))
         ())
       (first cell))))
 
@@ -979,14 +1027,53 @@
   (fn (_ rows cols)
     ((Gpu %need-backend) buffer (int* 4 (int* rows cols)))))
 
-; The ways a score is worked out: (NAME FORM ROWS-A-POINT), the step's
-; kernel name and form, and how many rows a point of its grid takes.  The
-; layer, score-layer, has steps of its own (%tf-score-steps-of).
+; The same for ROWS by COLS halves.
+(def %tf-half-room
+  (fn (_ rows cols)
+    ((Gpu %need-backend) buffer (* 2 (* rows cols)))))
+
+; The copy of M's held buffer FROM, of COUNT singles, as halves: made the
+; first time it is asked for, and kept until the model is released.
+(def %tf-halves-of
+  (fn (_ m from count)
+    (let ((cell (m %halves)))
+      (let ((known (List find (fn (_ e) (= (first e) from)) (first cell))))
+        (if (null? known)
+          (let ((to (%tf-half-room 1 count)))
+            (%tf-run-once (list (Gpu %step 'to-f16 %tf-to-f16-form (list from to) count 1)))
+            (%set-first! cell (pair (pair from to) (first cell)))
+            to)
+          (rest known))))))
+
+; The buffer a layer's first step or a score step reads M's weight T
+; from: its copy as halves where the device takes them, else its own.
+(def %tf-weight-buffer
+  (fn (_ m t)
+    (let ((b (Gpu %buffer-of t)))
+      (if (%tf-halves-here)
+        (%tf-halves-of m b (List fold (fn (_ n e) (* n e)) 1 (t extent)))
+        b))))
+
+; The ways a score is worked out: (NAME FORM ROWS-A-POINT KERNEL), the
+; way's name, its step's form, how many rows a point of its grid takes,
+; and the name its kernel's pipeline is kept under.  The layer,
+; score-layer, has steps of its own (%tf-score-steps-of).
 (def %tf-score-ways
-  (list (list (lit score) %tf-score-form 1)
-        (list (lit score-row) %tf-score-row-form 1)
-        (list (lit score-rows) %tf-score-rows-form 4)
-        (list (lit score-layer) () 1)))
+  (list (list (lit score) %tf-score-form 1 (lit score))
+        (list (lit score-row) %tf-score-row-form 1 (lit score-row))
+        (list (lit score-rows) %tf-score-rows-form 4 (lit score-rows))
+        (list (lit score-layer) () 1 ())))
+
+; The same for items of halves.
+(def %tf-score-ways-halves
+  (list (list 'score (%tf-halved %tf-score-form 'items) 1 'score-f16)
+        (list 'score-row (%tf-halved %tf-score-row-form 'items) 1 'score-row-f16)
+        (list 'score-rows (%tf-halved %tf-score-rows-form 'items) 4 'score-rows-f16)
+        (list 'score-layer () 1 ())))
+
+; The ways for this host's device.
+(def %tf-score-ways-here
+  (fn (_) (if (%tf-halves-here) %tf-score-ways-halves %tf-score-ways)))
 
 ; The way the score step takes: nil to measure, or a way's name, as
 ; (Transformer %score-way) sets it.  The specs set it to run each.
@@ -998,10 +1085,10 @@
 (def %tf-score-trial-rows 8192)
 
 ; A score step for COUNT rows of ITEMS times the row X into OUT, worked
-; out the way WAY says.
+; out the way WAY says.  ITEMS is of halves where the device takes them.
 (def %tf-score-step
   (fn (_ way items x out dims count)
-    (Gpu %step (first way) (List ref 1 way) (list items x out dims)
+    (Gpu %step (List ref 3 way) (List ref 1 way) (list items x out dims)
       (int/ (int+ count (int- (List ref 2 way) 1)) (List ref 2 way)) 1)))
 
 ; The time of a score as a layer of the first ROWS of ITEMS, on turned
@@ -1017,7 +1104,7 @@
         (Gpu %words-done part)
         t))))
 
-; The way this device works a score out fastest, of %tf-score-ways: each
+; The way this device works a score out fastest, of its ways: each
 ; is timed on the first %tf-score-trial-rows rows (all of them, when
 ; there are fewer), and the first of the fastest is taken.
 ;
@@ -1040,7 +1127,7 @@
                                  (int+ t (int/ t %tf-score-layer-margin)))
                                (%tf-steps-time (list (%tf-score-step way items x out dims rows))))))
                       (if (if (null? best) #t (int< t (rest best))) (pair way t) best)))
-                  () %tf-score-ways)))
+                  () (%tf-score-ways-here))))
           (Gpu %words-done dims)
           (first best))))))
 
@@ -1063,7 +1150,7 @@
               (%set-first! %tf-score-chosen (pair (pair (pair width many) way) (first %tf-score-chosen)))
               way)
             (rest known)))
-        (let ((found (List find (fn (_ way) (eq? (first way) forced)) %tf-score-ways)))
+        (let ((found (List find (fn (_ way) (eq? (first way) forced)) (%tf-score-ways-here))))
           (if (null? found) (Err raise (lit value) "Transformer: no such way to work out a score" forced) found))))))
 
 ; The steps of M's score for MANY rows of ITEMS times X into OUT, the
@@ -1073,7 +1160,7 @@
   (fn (_ m items x out width many choice word)
     (let ((way (%tf-score-way items x out width many choice)))
       (if (eq? (first way) (lit score-layer))
-        (%tf-score-layer-steps choice (%tf-turned-of m width many) x (word (%tf-room 32 %tf-score-tile)) out width word)
+        (%tf-score-layer-steps choice (%tf-turned-of m items width many) x (word (%tf-room 32 %tf-score-tile)) out width word)
         (list (%tf-score-step way items x out (word (list width many)) many))))))
 
 ; A norm's grid is one point: its team sums the row, then its squared
@@ -1151,7 +1238,9 @@
             ; a list of words, or a buffer from %tf-room, kept to be given back
             (word (fn (_ values) (let ((b (if (pair? values) (Gpu %words values) values)))
                                    (%set-first! words (pair b (first words))) b)))
-            (buf (fn (_ t) (Gpu %buffer-of t))))
+            (buf (fn (_ t) (Gpu %buffer-of t)))
+            ; what a layer's first step and a score step read a weight from
+            (weight (fn (_ t) (%tf-weight-buffer m t))))
         (let ((zeros (fn (_ r c) (hold (Matrix %make ((obj-ref f 4) (lit f32) (list r c))))))
               (wide (int* 4 width)) (across (int* 3 width)))
           (let ((x (zeros 1 width)) (n (zeros 1 width)) (t (zeros 1 width))
@@ -1160,14 +1249,14 @@
                 (d-width (word (list width)))
                 (d-attend (word (list width (int/ width heads)))))
            ; how the layer steps are taken, measured on the first block's c_fc
-           (let ((choice (%tf-layer-choice (buf n) (buf (first (List ref 4 (first (m %blocks))))) (buf part)
+           (let ((choice (%tf-layer-choice (buf n) (weight (first (List ref 4 (first (m %blocks))))) (buf part)
                            width wide)))
             (let ((d-in (word (%tf-layer-dims width across choice)))
                   (d-same (word (%tf-layer-dims width width choice)))
                   (d-out (word (%tf-layer-dims width wide choice)))
                   (d-back (word (%tf-layer-dims wide width choice))))
             (let ((layer (fn (_ a l dims count name form buffers)
-                           (list (%tf-layer-step choice (buf a) (buf (first l)) (buf part) dims count)
+                           (list (%tf-layer-step choice (buf a) (weight (first l)) (buf part) dims count)
                                  (Gpu %step name form
                                    (List append (list (buf part) (buf (hold (rest l)))) buffers (list dims)) count 1))))
                   (norm (fn (_ g)
@@ -1198,7 +1287,7 @@
                       (best-dims (word (list many 256))))
                   (let ((all (List append body
                                (list (norm (m %norm)))
-                               (%tf-score-steps-of m (buf (m %items)) (buf n) (buf scores) width many choice word)
+                               (%tf-score-steps-of m (weight (m %items)) (buf n) (buf scores) width many choice word)
                                (list (Gpu %step (lit best-part) %tf-best-part-form
                                        (list (buf scores) (buf best-values) best-places best-dims) 256 1)
                                      (Gpu %step (lit best) %tf-best-form
@@ -1314,6 +1403,7 @@
   (doc "A language model's forward pass, in the layout GPT-2 is published in: from a list of ids, a score for every vocabulary item at every position, and the ids predicted to follow."
     (note "from-file reads a safetensors file with GPT-2's tensor names. The file does not say how many heads the attention has, so the caller does.")
     (note "The products run on the GPU where there is one and through Matrix's kernels otherwise, so logits differ in their last places from one host to another.")
+    (note "generate, each and the draws on Metal read the layers' and the items' weights from copies made of 16-bit floats, which take half the bytes and about half as much GPU memory again as the weights. Their scores differ a little from those logits and predict work out on 32-bit floats, so where two items score almost equal the id taken can differ.")
     (note "generate keeps each block's queries, keys and values from one prediction to the next, and works out one new position for each id.")
     (note "On a host with a GPU, generate works out each position, the prompt's as well, as one run of GPU kernels over buffers made once. The GPU works in single precision throughout, so a score differs in its last places from logits' and predict's.")
     (note "On a host with a GPU the weights are held there; (m release) gives the buffers back.")
@@ -1332,6 +1422,7 @@
   held        ; #t when the weights are held on the GPU, to be given back by release
   work        ; a cell: nil, or (ROWS . WORK), the work kept for generate
   turned      ; a cell: nil, or the items' turned tiles, for a score worked out as a layer
+  halves      ; a cell: the weights' copies as halves, each (BUFFER . COPY), where the device takes them
 
   (static
     (method from-file (self (param path STRING "A safetensors file with GPT-2's tensor names")
@@ -1373,7 +1464,8 @@
                     (new-from self
                       (list (lit heads) heads (lit width) width (lit context) (first (positions extent))
                             (lit items) items (lit positions) positions (lit blocks) blocks (lit norm) norm
-                            (lit held) held (lit work) (pair () ()) (lit turned) (pair () ())))))))))))
+                            (lit held) held (lit work) (pair () ()) (lit turned) (pair () ())
+                            (lit halves) (pair () ())))))))))))
 
     (method %layout (self (param choice LIST|NIL "a count, 4 or 8, and 'adjacent or 'spread; or nil to measure"))
       (doc "Set the layout the layer steps of work made from now on take: a layer's thread takes the count's columns, side by side ('adjacent) or spread across the layer ('spread). nil, the default, times each layout the device may take, once for each extent of weight, and takes the fastest. Metal takes 4 only. A count other than 4 or 8, or one the device may not take, raises a label 'value when work is made."
@@ -1406,6 +1498,7 @@
   (method %held (self) (field (lit held)))
   (method %work (self) (field (lit work)))
   (method %turned (self) (field (lit turned)))
+  (method %halves (self) (field (lit halves)))
 
   (method logits (self (param ids LIST "Ids, at least one and no more than the model has positions"))
     (doc "Every position's score for every vocabulary item: row i is the model's scores for the item after ids 0 to i. No ids, more than the model has positions, or an id it has no item for raises a label 'value."
@@ -1455,6 +1548,8 @@
       (do (%tf-work-done self)
           (List for-each (fn (_ e) (Gpu %words-done (rest e))) (first (field (lit turned))))
           (%set-first! (field (lit turned)) ())
+          (List for-each (fn (_ e) (Gpu %words-done (rest e))) (first (field (lit halves))))
+          (%set-first! (field (lit halves)) ())
           (Gpu release (field (lit items)))
           (List for-each
             (fn (_ b) (List for-each (fn (_ k) (Gpu release (first (List ref k b)))) (list 1 2 4 5)))

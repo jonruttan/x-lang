@@ -311,6 +311,32 @@ into a third.
 ---
     (42 40)
 
+### a kernel stores halves and reads them back as singles
+
+A half is a 16-bit float, and only a buffer holds one: `f16-set!` rounds
+a single to the nearest half and `f16-ref` answers the single a half
+stands for. 2049 has no half, so it comes back as 2048. Metal takes a
+kernel with halves; a device reached through Vulkan is not given one.
+
+```x
+(import x/num/gpu)
+(import x/sys/darwin/metal)
+(if (and (Gpu available?) (same? (Gpu %backend) Metal))
+  (let ((a (Gpu hold (Matrix from '((1.5 -2.25 2049))))) (b (Gpu hold (Matrix from '((0 0 0)))))
+        (halves (Gpu %words (list 0 0))))
+    (Gpu %steps-run
+      (list (Gpu %step 'to-halves '(fn (_ a h) (f16-set! h at-x (f32-ref a at-x))) (list (Gpu %buffer-of a) halves) 3 1)
+            (Gpu %step 'from-halves '(fn (_ h b) (f32-set! b at-x (f16-ref h at-x))) (list halves (Gpu %buffer-of b)) 3 1)))
+    (let ((r (b ->list)))
+      (Gpu %words-done halves)
+      (Gpu release a)
+      (Gpu release b)
+      r))
+  '((1.5 -2.25 2048.0)))
+```
+---
+    ((1.5 -2.25 2048.0))
+
 ### a pass runs its steps in order, again for what their buffers hold now
 
 A pass is a list of steps recorded once and run as often as asked. Here

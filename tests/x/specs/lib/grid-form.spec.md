@@ -62,12 +62,31 @@ and team-sum is the simdgroup's sum.
 ---
     #t
 
+### a buffer of halves is declared as one, and a store rounds to a half
+
+`w` is loaded with `f16-ref`, so it is a buffer of halves; what is
+loaded is a single. `f16-set!` stores a single as a half.
+
+```x
+(import x/tool/grid-form grid-form-metal grid-form-plan)
+(let ((form '(fn (_ a w out) (f16-set! out at-x (f* (f32-ref a at-x) (f16-ref w at-x))))))
+  (let ((text (grid-form-metal form "scale")))
+    (list (Str8 includes? "device float* b0 [[buffer(0)]]" text)
+          (Str8 includes? "device half* b1 [[buffer(1)]]" text)
+          (Str8 includes? "device half* b2 [[buffer(2)]]" text)
+          (Str8 includes? "b2[int(at.x)] = half(v1);" text)
+          (List sort (fn (_ x y) (< (first x) (first y))) (List ref 1 (grid-form-plan form))))))
+```
+---
+    (#t #t #t #t ((0 . 'f) (1 . 'h) (2 . 'h)))
+
 ## refusals
 
 ### what is not a grid form raises a label value
 
 An unknown operator, a float where an integer goes, a loop called where
-its value is, a buffer loaded as both, and a name that is not bound.
+its value is, a buffer loaded as both, a buffer of singles loaded as
+halves, and a name that is not bound.
 
 ```x
 (import x/tool/grid-form grid-form-metal)
@@ -77,11 +96,12 @@ its value is, a buffer loaded as both, and a name that is not bound.
         (fn (_ a) (f32-ref a (i->f 0)))
         (fn (_ a) (let go ((j 0)) (+ 1 (go j))))
         (fn (_ a) (f32-set! a 0 (i->f (i32-ref a 0))))
+        (fn (_ a) (f32-set! a 0 (f16-ref a 0)))
         (fn (_ a) (f32-set! a 0 b))
         (lambda (a) a))))
 ```
 ---
-    ('value 'value 'value 'value 'value 'value)
+    ('value 'value 'value 'value 'value 'value 'value)
 
 ## SPIR-V
 
@@ -126,3 +146,14 @@ entry point, LocalSize (17), and the group across, down and deep.
 ```
 ---
     ((8 8 1) (64 1 1) (32 1 1))
+
+### a form with halves is refused: SPIR-V is not made for one
+
+```x
+(import x/tool/grid-form grid-form-plan)
+(import x/tool/spirv)
+(guard (e (Err label e))
+  (Spirv %kernel (grid-form-plan '(fn (_ a w) (f32-set! a at-x (f16-ref w at-x)))) 64 1))
+```
+---
+    'value
