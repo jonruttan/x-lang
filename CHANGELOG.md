@@ -5,6 +5,46 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+## [0.75.0] - 2027-01-01
+
+**x carries the bundle tool.** ([#1701]) An installed x has
+`x bundle install NAME`, which installs a bundle and every bundle it
+requires. An install from a checkout runs `make bundles` before
+`make install`.
+
+**`Stream` pushes on the output stack, and the error stream has one
+too.** ([#1702]) The base's output and error streams are stacks of
+descriptors, as its input is. `Stream with-fd`, `with-file` and
+`(s with thunk)` push a descriptor for the length of a thunk and pop it;
+the new `Stream error-fd`, `with-error-fd`, `with-error-file` and
+`(s with-error thunk)` do the same on the error stack. A program's
+output is captured by pushing a file's or a pipe's descriptor around
+its run.
+
+**`(Stream output-fd)` is a descriptor `File write` takes.** ([#1702])
+With no stream pushed it answered the engine's own frame, and a write to
+it crashed the process.
+
+**The engine is x-engine-c v0.2.33.** ([#1699]) A call of a closure
+whose body is one form makes one object fewer.  A routine in the
+engine's eval-body-tco slot is no longer called for such a body
+([x-engine-c#141]).
+
+**A bundle's doctest no longer runs out of memory on a bundle that loads
+much of the platform.** ([#1703]) The walk that collects a bundle's
+documentation examples asked every walked module for its exports again
+for each entry an import added. It reads them once an import now, and
+collects before the walk and after each import. On x-mail, whose client
+loads editor-vi, it passed 5 GB and was stopped; it now peaks at
+3163 MB. On x-lib-editor-vi the peak goes from 1757 MB to 998 MB, and
+the examples generated are the same byte for byte.
+
+[#1699]: https://github.com/jonruttan/x-lang/pull/1699
+[#1701]: https://github.com/jonruttan/x-lang/pull/1701
+[#1702]: https://github.com/jonruttan/x-lang/pull/1702
+[#1703]: https://github.com/jonruttan/x-lang/pull/1703
+[x-engine-c#141]: https://github.com/jonruttan/x-engine-c/pull/141
+
 ## [0.74.0] - 2026-12-31
 
 **`compile-fn!` compiles calls of `bytes->str`, `%base` and `eval` with
