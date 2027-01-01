@@ -42,9 +42,9 @@
 ; The two platforms x-engine-c publishes for.  Digests are the release's own
 ; .sha256 sidecars, not something computed here: a pin that hashes what it
 ; downloaded would agree with itself no matter what arrived.
-(release "v0.2.32")
-(artifact darwin arm64  "sha256:758365aecf06ca6f2d342c463c8a8d0445ec66f09723e8579e0d3e65154d713a" "https://github.com/jonruttan/x-engine-c/releases/download/v0.2.32/x-engine-c-v0.2.32-darwin-arm64.tar.gz")
-(artifact linux  x86-64 "sha256:550f399d830cca3cdcf156a486de864527b615db3d550096423c7ed79f587e6e" "https://github.com/jonruttan/x-engine-c/releases/download/v0.2.32/x-engine-c-v0.2.32-linux-x86-64.tar.gz")
+(release "v0.2.33")
+(artifact darwin arm64  "sha256:7cd84aa43caf741d9702b15cbf2761d1c3b4f1f66b84d8929ea1fe4e84f35b10" "https://github.com/jonruttan/x-engine-c/releases/download/v0.2.33/x-engine-c-v0.2.33-darwin-arm64.tar.gz")
+(artifact linux  x86-64 "sha256:ecd0164196a1c9877f0668f7254c2d9ef113ef7c47f8ff3818eaecf1eec29ffe" "https://github.com/jonruttan/x-engine-c/releases/download/v0.2.33/x-engine-c-v0.2.33-linux-x86-64.tar.gz")
 
 ; EVERY OTHER PLATFORM BUILDS FROM SOURCE, and that is a decision rather than
 ; an omission.  The Pi and any 32-bit target have no published engine and will
