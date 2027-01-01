@@ -270,6 +270,7 @@ does.
 **Install from a checkout:**
 
 ```sh
+make bundles                # the bundle tool, which an install carries
 make install                # /usr/local by default
 make install PREFIX=~/.local
 ```

@@ -495,8 +495,12 @@ another pin, so a release does not ship without a bundle it names. Only the
 pinned bundles are copied. They are outside the payload fingerprint: each has
 a digest of its own in its pin.
 
-x-lang imports no bundle, so its own build, specs and gates need none of
-this. An installed x has them, and [a missed import arms
+The bundle tool, [x-bundle](https://github.com/jonruttan/x-bundle), is the
+one pinned: an installed x has `x bundle install NAME`, which installs a
+bundle and every bundle it requires.
+
+x-lang imports no bundle, so its own build and specs need none of this. An
+installed x has them, and [a missed import arms
 them](#a-missed-import-arms-a-bundle).
 
 ### Acquisition happens in x, not in shell
