@@ -127,9 +127,8 @@ jobs:
             -e PARALLEL=1 -e SPEC_HEAVY_JOBS=1 debian:bookworm sh -c '
             apt-get update -q > /dev/null
             apt-get install -y -q --no-install-recommends \
-              build-essential git curl ca-certificates cmake sudo netcat-openbsd > /dev/null
+              build-essential git curl ca-certificates netcat-openbsd > /dev/null
             getconf LONG_BIT && uname -m
-            sh tools/dev/sdl3-install.sh || echo "sdl3-install failed; the x/sys/sdl spec will say so"
             # the suite as the checkout'"'"'s owner, as the other legs run it:
             # specs compare the files'"'"' owner with the effective uid
             useradd -m -u "$(stat -c %u /w)" builder
@@ -171,16 +170,6 @@ jobs:
         run: make check-image-smoke
       - name: C specs
         run: make test-c
-      # x/sys/sdl's spec loads the host's libSDL3; Linux builds it from the
-      # tag in the script, cached on the script and the runner.
-      - name: SDL3 build cache
-        if: runner.os == 'Linux'
-        uses: actions/cache@v6
-        with:
-          path: ~/.sdl3
-          key: sdl3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/dev/sdl3-install.sh') }}
-      - name: SDL3
-        run: sh tools/dev/sdl3-install.sh
       # x/sys/vulkan's spec, and x/num/gpu's on Linux, run on a Vulkan device
       # where the host has one.  The runners have no GPU: lavapipe is Mesa's
       # software device, so the binding and the SPIR-V x writes are run here,

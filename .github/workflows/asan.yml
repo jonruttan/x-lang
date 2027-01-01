@@ -56,13 +56,6 @@ jobs:
       # CI job that exercises it, which is why it is not `make engine`.
       - name: Acquire the engine (sources)
         run: make engine-source
-      - name: SDL3 build cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.sdl3
-          key: sdl3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/dev/sdl3-install.sh') }}
-      - name: SDL3
-        run: sh tools/dev/sdl3-install.sh
       - name: Run suites under AddressSanitizer
         run: make ${{ matrix.target }}
         env:

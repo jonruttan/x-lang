@@ -1,7 +1,7 @@
 # Vulkan: buffers shared with the GPU, and grid forms run over them
 # @weight 2
 
-Vulkan loaded with dlopen, the way Sdl loads SDL3. Each case asks
+Vulkan loaded with dlopen. Each case asks
 `(Vulkan available?)` first and, on a host with no Vulkan device, answers
 what the device would have: the file passes everywhere and tests the
 device where there is one. A software device counts: where lavapipe is
