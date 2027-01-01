@@ -857,20 +857,26 @@
         (self %categories-listed values))))
 
   ; ((VALUE . ROWS) ...) for VALUES, by a hashed table or by the walk.
+  ; The table holds a cell for each distinct value, (VALUE . ROWS) with
+  ; the latest row first, and a row is put in its value's cell: the table
+  ; is read once a row and written once a distinct value.
   (method %categories-listed (self values)
     (import x/type/dict)
     (let ((key (%category-key values)))
       (if (null? key) (self %categories-walk values)
-        (let ((rows (Dict make)))
+        (let ((cells (Dict make)))
           (let go ((left values) (i 0) (seen ()))
             (if (null? left)
-              (List map (fn (_ c) (pair (rest c) (List reverse (rows get (first c)))))
-                        (List reverse seen))
+              (List map (fn (_ c) (pair (first c) (List reverse (rest c)))) (List reverse seen))
               (let ((k (key (first left))))
-                (let ((had (rows get k)))
-                  (rows set! k (pair i had))
-                  (go (rest left) (+ i 1)
-                      (if (null? had) (pair (pair k (first left)) seen) seen))))))))))
+                (let ((cell (cells get k)))
+                  (if (null? cell)
+                    (let ((made (list (first left) i)))
+                      (cells set! k made)
+                      (go (rest left) (+ i 1) (pair made seen)))
+                    (do
+                      (%set-rest! cell (pair i (rest cell)))
+                      (go (rest left) (+ i 1) seen)))))))))))
 
   ; The same by comparing values with equal?: the values are walked once
   ; to find the distinct ones and once for each of those.
@@ -910,23 +916,31 @@
       (example "(((Table from '((city (\"Ely\" \"Ayr\" \"Ely\")) (age (31.0 45.0 29.0)))) aggregate 'city (list (list 'mean-age 'age (fn (_ c) (c mean))))) ->list)" "(('city (\"Ely\" \"Ayr\")) ('mean-age (30.0 45.0)))")
       (example "(((Table from '((city (\"Ely\" \"Ayr\" \"Ely\")) (age (31.0 45.0 29.0)))) aggregate 'city '((oldest age max) (total age sum))) ->list)" "(('city (\"Ely\" \"Ayr\")) ('oldest (31.0 45.0)) ('total (60.0 45.0)))"))
     (let ((name (%name name)) (cats (self %categories name)))
-      (let ((picks (self %picks cats)))
-        (Table %of
-          (pair name (List map (fn (_ s) (%name (first s))) specs))
-          (pair (Column from (List map first (rest cats)))
-                (List map
-                  (fn (_ s) (self %aggregated (self column (List ref 1 s)) (List ref 2 s) cats picks))
-                  specs))))))
+      (let ((folds (List map (fn (_ s) (self %fold-of s cats)) specs)))
+        ; the categories are packed only where a spec reduces their Columns
+        (let ((picks (if (List any? (fn (_ f) (null? f)) folds) (self %picks cats) ())))
+          (Table %of
+            (pair name (List map (fn (_ s) (%name (first s))) specs))
+            (pair (Column from (List map first (rest cats)))
+                  (List map
+                    (fn (_ s f) (if (null? f) (self %aggregated s cats picks) f))
+                    specs folds)))))))
 
-  ; Column SOURCE worked out for each category of CATS by HOW, a spec's
-  ; function or reduction's name.
-  (method %aggregated (self source how cats picks)
-    (if (symbol? how)
-      (let ((folded (if (List includes? how (lit (sum mean min max))) (self %folded source how cats) ())))
-        (if (null? folded)
-          (Column from (List map (self %reduction how) (self %pieces source cats picks)))
-          folded))
-      (Column from (List map how (self %pieces source cats picks)))))
+  ; The Column SPEC makes, where its reduction is a name that %folded
+  ; answers over CATS; () where it is not.
+  (method %fold-of (self spec cats)
+    (let ((how (List ref 2 spec)))
+      (if (if (symbol? how) (List includes? how (lit (sum mean min max))) #f)
+        (self %folded (self column (List ref 1 spec)) how cats)
+        ())))
+
+  ; The Column SPEC makes by its function, or its reduction's name, called
+  ; with each category's Column.
+  (method %aggregated (self spec cats picks)
+    (let ((how (List ref 2 spec)))
+      (Column from
+        (List map (if (symbol? how) (self %reduction how) how)
+          (self %pieces (self column (List ref 1 spec)) cats picks)))))
 
   ; The function a spec's reduction's name stands for.
   (method %reduction (self how)

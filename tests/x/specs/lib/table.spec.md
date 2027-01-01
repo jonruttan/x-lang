@@ -504,6 +504,20 @@ word.
 ---
     ((#t #t #t) (#t #t #t) "[[\"k\",[2.0,1.0,null,3.0]],[\"s\",[null,12.0,8.0,12.0]],[\"m\",[null,6.0,4.0,6.0]],[\"lo\",[null,4.0,2.0,5.0]],[\"hi\",[null,8.0,6.0,7.0]]]")
 
+### specs named and written as functions stand together over a text key, in their order
+
+```x
+(import x/num/float/literal)
+(import x/data/table) (import x/num/tensor)
+(let ((t (Table from (list (list 'k (list "b" "a" "b" () "a" "b")) (list 'v (list 3.0 1.0 2.0 9.0 4.0 4.0)))))
+      (specs (list '(s v sum) '(m v median) (list 'hi 'v (fn (_ c) (c max))) '(lo v min))))
+  (Tensor jit!)
+  (list ((t aggregate 'k specs) write 'json)
+        (List map (fn (_ g) (((rest g) column 'v) ->list)) (t split 'k))))
+```
+---
+    ("[[\"k\",[\"b\",\"a\",null]],[\"s\",[9.0,5.0,9.0]],[\"m\",[3.0,2.5,9.0]],[\"hi\",[4.0,4.0,9.0]],[\"lo\",[2.0,1.0,9.0]]]" ((3.0 2.0 4.0) (1.0 4.0) (9.0)))
+
 ### a name that is not a reduction is refused
 
 ```x
