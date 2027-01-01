@@ -19,7 +19,7 @@ No flags needed — these run on the default dialect.
 | [`x/hello.x`](x/hello.x) | Output: `display` and `newline`. Start here. |
 | [`x/lists.x`](x/lists.x) | Pairs, list construction, and the higher-order functions (`map`, `filter`, `fold`) |
 | [`x/factorial.x`](x/factorial.x) | **Self-as-argument-0** — recursion without a global name — plus a tail-recursive accumulator and a note on where 64-bit integers run out |
-| [`x/fibonacci.x`](x/fibonacci.x) | Recursion and iteration compared |
+| [`x/fibonacci.x`](x/fibonacci.x) | Recursion, iteration and a lazy generator (`Gen`) compared |
 
 ```sh
 sh x.sh -f examples/x/hello.x
