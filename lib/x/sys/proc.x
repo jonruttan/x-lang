@@ -15,15 +15,23 @@
 (import x/sys/file)
 
 (def-class Proc ()
-  (doc "Argv-based child processes: run and wait, or run and capture stdout; and quiet!, a daemon's descriptors."
-    (note "Status convention: 0-255 = the child's exit code; 125 = the child died before exec (an error between fork and exec -- the child never escapes); 127 = exec never happened (command absent); 128+N = killed by signal N. Callers branch on = 127 for command-absent (the %pin-download! contract).")
+  (doc "Argv-based child processes: run and wait, or run and capture stdout;
+        and `quiet!`, a daemon's descriptors."
+    (note "Status convention: 0-255 = the child's exit code; 125 = the child
+           died before exec (an error between fork and exec -- the child never
+           escapes); 127 = exec never happened (command absent); `128+N` =
+           killed by signal N. Callers branch on `= 127` for command-absent
+           (the `%pin-download!` contract).")
     (see run!) (see capture) (see quiet!)
     (example "(Proc run! (list \"/bin/sh\" \"-c\" \"exit 2\"))" "2")
     (example "(rest (Proc capture (list \"/bin/sh\" \"-c\" \"printf ok\")))" "\"ok\""))
   (static
     (method quiet! (self)
-      (doc "The standard descriptors on /dev/null, as a daemon's are: what a server does once it has written its pid file, with (Sys setsid) and (Sys chdir \"/\") the rest of leaving the terminal."
-        (returns BOOL "#t; #f when /dev/null would not open, the descriptors left as they were")
+      (doc "The standard descriptors on /dev/null, as a daemon's are: what a
+            server does once it has written its pid file, with `(Sys setsid)`
+            and `(Sys chdir \"/\")` the rest of leaving the terminal."
+        (returns BOOL "`#t`; `#f` when /dev/null would not open, the
+                       descriptors left as they were")
         (sample "(do (Sys setsid) (Sys chdir \"/\") (Proc quiet!))" "#t, the process detached from its terminal"))
       (def null (File open "/dev/null" (lit rdwr)))
       (match
@@ -33,7 +41,8 @@
                 (Sys dup2 null 2)
                 (when (> null 2) (File close null))
                 #t))))
-    (method run! (self (param argv LIST "Command and arguments, e.g. (list \"curl\" \"-fsSL\" url)"))
+    (method run! (self (param argv LIST "Command and arguments, e.g.
+                                         `(list \"curl\" \"-fsSL\" url)`"))
       (doc "Fork/exec argv; wait; return how the child ended."
         (returns INTEGER "Exit status; 127 = exec failed; 128+N = signal death")
         (example "(Proc run! (list \"/bin/sh\" \"-c\" \"exit 3\"))" "3"))
@@ -56,7 +65,8 @@
     ; fork and exec, so it can only be env/cwd -- the two knobs subprocess
     ; callers actually need. A failed chdir must NOT exec in the wrong
     ; directory: exit 126 (the shell's cannot-execute convention).
-    (method %child-prep (self (param opts ALIST "Options: (cwd . PATH) and/or (env . ((NAME . VALUE) ...))"))
+    (method %child-prep (self (param opts ALIST "Options: `(cwd . PATH)` and/or
+                                                 `(env . ((NAME . VALUE) ...))`"))
       (let ((env (Assoc get 'env opts)))
         (unless (null? env)
           (List for-each (fn (_ kv) (Sys setenv (first kv) (rest kv))) env)))
@@ -64,10 +74,17 @@
         (unless (null? cwd)
           (when (< (Sys chdir cwd) 0) (Sys exit 126)))))
 
-    (method run-with! (self (param opts ALIST "Options: (cwd . PATH) working directory, (env . ((NAME . VALUE) ...)) environment overrides -- both optional")
+    (method run-with! (self (param opts ALIST "Options: `(cwd . PATH)` working
+                                               directory,
+                                               `(env . ((NAME . VALUE) ...))`
+                                               environment overrides -- both
+                                               optional")
                             (param argv LIST "Command and arguments"))
-      (doc "run! with a child-side working directory and/or environment overrides (#364). Env pairs are set on top of the inherited environment; cwd applies after them."
-        (returns INTEGER "Exit status; 126 = the cwd was unusable; 127 = exec failed; 128+N = signal death")
+      (doc "`run!` with a child-side working directory and/or environment
+            overrides (#364). Env pairs are set on top of the inherited
+            environment; cwd applies after them."
+        (returns INTEGER "Exit status; 126 = the cwd was unusable; 127 = exec
+                          failed; `128+N` = signal death")
         (example "(Proc run-with! (list (pair 'cwd \"/tmp\")) (list \"/bin/sh\" \"-c\" \"test $(pwd) = /tmp || test $(pwd) = /private/tmp\"))" "0"))
       (let ((pid (Sys fork)))
         (match
@@ -84,7 +101,8 @@
 
     (method capture-with (self (param opts ALIST "Options as in run-with!")
                                (param argv LIST "Command and arguments"))
-      (doc "capture with a child-side working directory and/or environment overrides (#364)."
+      (doc "`capture` with a child-side working directory and/or environment
+            overrides (#364)."
         (returns PAIR "(status . stdout-string); status as in run-with!")
         (example "(rest (Proc capture-with (list (pair 'env (list (pair \"X364\" \"y\")))) (list \"/bin/sh\" \"-c\" \"printf %s $X364\")))" "\"y\""))
       (let ((fds (Sys pipe)))
@@ -144,6 +162,7 @@
                           (pair (Sys wait pid) out))))))))))))
 
 (doc (provide x/sys/proc Proc)
-  (note "First consumer of Sys pipe; capture is the door callers previously lacked (curl wrote to files, cc printed to the terminal).")
+  (note "First consumer of `Sys pipe`; `capture` is the door callers previously
+         lacked (curl wrote to files, cc printed to the terminal).")
   (example "(first (Proc capture (list \"/bin/sh\" \"-c\" \"exit 0\")))" "0")
   "Proc: run argv as a child process -- wait for status, or capture stdout.")

@@ -19,7 +19,8 @@
   (static
     (method collect (self)
       (doc "Run a full, atomic garbage collection (mark + sweep in one C call)."
-        (returns ANY "nil (count freed objects via (Heap count) deltas; see x/tool/profile)")
+        (returns ANY "nil (count freed objects via `(Heap count)` deltas; see
+                      x/tool/profile)")
         (sample "(let ((before (Heap count))) (Heap collect) (- before (Heap count)))" "how many objects the collection freed"))
       ((prim-ref (lit heap) (lit collect))))
     (method count (self)
@@ -33,17 +34,20 @@
         (sample "(Heap limit! 2000000)" "nil; a collection that leaves more than two million objects then errors"))
       ((prim-ref (lit heap) (lit limit!)) n))
     (method mark (self)
-      (doc "LOW-LEVEL: run only the mark phase. Pair with sweep atomically -- prefer (Heap collect)."
+      (doc "LOW-LEVEL: run only the mark phase. Pair with sweep atomically --
+            prefer `(Heap collect)`."
         (returns ANY "nil")
         (sample "(do (Heap mark) (Heap sweep))" "nil; (Heap collect) does both in one call"))
       ((prim-ref (lit heap) (lit mark))))
     (method sweep (self)
-      (doc "LOW-LEVEL: run only the sweep phase. Pair with mark atomically -- prefer (Heap collect)."
+      (doc "LOW-LEVEL: run only the sweep phase. Pair with mark atomically --
+            prefer `(Heap collect)`."
         (returns ANY "nil")
         (sample "(do (Heap mark) (Heap sweep))" "nil; frees what the mark left unmarked"))
       ((prim-ref (lit heap) (lit sweep))))
     (method mark-hook! (self (param f CALLABLE "Hook: called during the mark phase"))
-      (doc "Install a GC mark hook (e.g. to mark objects only C can reach)." (returns ANY "nil")
+      (doc "Install a GC mark hook (e.g. to mark objects only C can reach)."
+        (returns ANY "nil")
         (sample "(Heap mark-hook! (fn (_) (Heap mark-root! cache)))" "nil; each mark phase then calls the hook"))
       ((prim-ref (lit heap) (lit mark-hook!)) f))
     (method free-hook! (self (param f CALLABLE "Hook: called as objects are freed"))
@@ -51,17 +55,21 @@
         (sample "(Heap free-hook! (fn (_ obj) (release obj)))" "nil; the sweep then calls the hook on each object it frees"))
       ((prim-ref (lit heap) (lit free-hook!)) f))
     (method mark-root! (self (param obj ANY "Object to pin as a GC root"))
-      (doc "Register an object as a GC root: it and everything it references survive collection."
+      (doc "Register an object as a GC root: it and everything it references
+            survive collection."
         (returns ANY "nil")
         (sample "(Heap mark-root! table)" "nil; table and what it holds survive every later collection"))
       ((prim-ref (lit heap) (lit mark-root!)) obj))
     (method pin! (self (param obj ANY "Object to mark as a system object"))
-      (doc "Pin an object with the system flag so the sweeper never frees it." (returns ANY "nil")
+      (doc "Pin an object with the system flag so the sweeper never frees it."
+        (returns ANY "nil")
         (sample "(Heap pin! buffer)" "nil; the sweeper never frees buffer"))
       ((prim-ref (lit heap) (lit pin!)) obj))))
 
 (doc (provide x/sys/gc Heap)
-  (note "GC control homed on the Heap class; ns `heap` is de-registered -- no bare names.")
+  (note "GC control homed on the Heap class; ns `heap` is de-registered -- no
+         bare names.")
   (example "(> (Heap count) 0)" "#t")
   (sample "(Heap collect)" "nil, with the unreachable objects freed")
-  "Garbage collection control: collect/count/limit! and the mark/free/root hooks, on the Heap class.")
+  "Garbage collection control: collect/count/limit! and the mark/free/root
+   hooks, on the Heap class.")

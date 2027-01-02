@@ -243,30 +243,60 @@
 
 (def-class File ()
   (doc "Blocking file I/O over raw POSIX syscalls (open/close/read/write/seek)."
-    (note "Lifecycle: (File open path mode) -> a file descriptor; thread it through (File read)/(File write)/(File getc)/(File seek); (File close fd) when done.")
-    (note "Return values are the raw syscall results: a negative number is an error (-errno). (File read) returns the byte count, 0 at EOF; (File getc) returns -1 at EOF.")
-    (note "read/write/getc operate on a caller-allocated string buffer -- allocate one with (str make N), fetched via (prim-ref 'str 'make): read fills it and returns how many bytes landed; write sends `size` bytes out of it.")
-    (note "(File open)'s mode is flexible: a number passes straight through; a single symbol (rdonly, wronly, ...) resolves via (File file-modes); a list of symbols is OR'd together -- (list 'wronly 'creat 'trunc) is 577. Call (File file-modes) for the full table, or (File stat-flags) for the stat S_* flags.")
-    (note "`syscall-door` is pulled in automatically (imports x/platform/syscall); `syscall` and (str make) are core primitives, so File runs under plain x-core.")
+    (note "Lifecycle: `(File open path mode)` -> a file descriptor; thread it
+           through `(File read)`/`(File write)`/`(File getc)`/`(File seek)`;
+           `(File close fd)` when done.")
+    (note "Return values are the raw syscall results: a negative number is an
+           error (-errno). `(File read)` returns the byte count, 0 at EOF;
+           `(File getc)` returns -1 at EOF.")
+    (note "read/write/getc operate on a caller-allocated string buffer --
+           allocate one with `(str make N)`, fetched via
+           `(prim-ref 'str 'make)`: read fills it and returns how many bytes
+           landed; write sends `size` bytes out of it.")
+    (note "`(File open)`'s mode is flexible: a number passes straight through;
+           a single symbol (rdonly, wronly, ...) resolves via
+           `(File file-modes)`; a list of symbols is OR'd together --
+           `(list 'wronly 'creat 'trunc)` is 577. Call `(File file-modes)` for
+           the full table, or `(File stat-flags)` for the stat `S_*` flags.")
+    (note "`syscall-door` is pulled in automatically (imports
+           x/platform/syscall); `syscall` and `(str make)` are core primitives,
+           so File runs under plain x-core.")
     (sample "(let ((fd (File open \"/etc/hostname\" 'rdonly))) (let ((buf ((prim-ref 'str 'make) 64))) (let ((n (File read fd buf 64))) (File close fd) n)))" "the byte count read into buf, with the fd closed afterward"))
   (static
     (method file-modes (self)
-      (doc "The file open-mode table: an alist mapping each symbolic O_* flag name to its numeric Linux value. Use a key as (File open)'s mode argument; OR numeric values together for combined flags."
-        (returns LIST "Alist of (symbol value) for: accmode rdonly wronly rdwr creat excl noctty trunc append nonblock dsync fasync direct largefile directory nofollow noatime cloexec sync path")
+      (doc "The file open-mode table: an alist mapping each symbolic `O_*` flag
+            name to its numeric Linux value. Use a key as `(File open)`'s mode
+            argument; OR numeric values together for combined flags."
+        (returns LIST "Alist of (symbol value) for: accmode rdonly wronly rdwr
+                       creat excl noctty trunc append nonblock dsync fasync
+                       direct largefile directory nofollow noatime cloexec sync
+                       path")
         (sample "(File file-modes)" "the full (symbol value) table")
         (sample "(first (Assoc get 'rdwr (File file-modes)))" "2"))
       file-modes)
 
     (method stat-flags (self)
-      (doc "The stat mode-flag table: an alist mapping each symbolic S_* name to its numeric Linux value, for decoding a stat result's st_mode (the ifmt bits select the file type; the rest are permission and set-id/sticky bits)."
-        (returns LIST "Alist of (symbol value) for: ifmt ifdir ifchr ifblk ifreg ififo iflnk ifsock isuid isgid isvtx iread iwrite iexec")
+      (doc "The stat mode-flag table: an alist mapping each symbolic `S_*` name
+            to its numeric Linux value, for decoding a stat result's st_mode
+            (the ifmt bits select the file type; the rest are permission and
+            set-id/sticky bits)."
+        (returns LIST "Alist of (symbol value) for: ifmt ifdir ifchr ifblk
+                       ifreg ififo iflnk ifsock isuid isgid isvtx iread iwrite
+                       iexec")
         (sample "(File stat-flags)" "the full (symbol value) table")
         (sample "(first (Assoc get 'ifdir (File stat-flags)))" "16384"))
       %stat-flags)
 
     (method open (self (param pathname STRING "File path to open")
-                       (param mode ANY "Open mode -- a number (e.g. 577), one symbol from (File file-modes) (e.g. 'rdonly), or a list of symbols OR'd together (e.g. (list 'wronly 'creat 'trunc))")
-                       . (param perm ANY "Permission bits for a newly created file when the mode includes creat; default 0644. Ignored when the file is not created."))
+                       (param mode ANY "Open mode -- a number (e.g. 577), one
+                                        symbol from `(File file-modes)` (e.g.
+                                        `'rdonly`), or a list of symbols OR'd
+                                        together (e.g.
+                                        `(list 'wronly 'creat 'trunc)`)")
+                       . (param perm ANY "Permission bits for a newly created
+                                          file when the mode includes creat;
+                                          default 0644. Ignored when the file
+                                          is not created."))
       (doc "Open a file, returning a file descriptor."
         (returns INTEGER "File descriptor, or negative on error")
         (sample "(File open \"/etc/hostname\" 'rdonly)" "a file descriptor opened read-only")
@@ -314,7 +344,12 @@
     ; syscall result comes back, negative = -errno. i386's lseek syscall
     ; takes 32-bit offsets (llseek is the 64-bit door there; not wired).
     (method %whence (self (param whence ANY "Seek origin -- symbol or number"))
-      (doc "Resolve a seek origin to its POSIX SEEK_* value (identical across Linux/macOS): 'set -> 0, 'cur -> 1, 'end -> 2; a number passes through. Raises a label 'type Err on anything else -- an unknown origin must not reach the kernel."
+      (doc "Resolve a seek origin to its POSIX `SEEK_*` value (identical across
+            Linux/macOS): `'set` -> 0, `'cur` -> 1, `'end` -> 2; a number
+            passes through.
+
+            Raises a label `'type` Err on anything else -- an unknown origin
+            must not reach the kernel."
         (returns INTEGER "0, 1, 2, or the number given")
         (example "(File %whence 'end)" "2")
         (example "(File %whence 7)" "7"))
@@ -327,9 +362,16 @@
 
     (method seek (self (param fd INTEGER "File descriptor")
                        (param offset INTEGER "Byte offset, interpreted per whence")
-                       . (param whence ANY "Origin -- 'set (absolute, the default), 'cur (relative to the current offset), 'end (relative to end of file); or the numeric 0/1/2"))
-      (doc "Reposition a file descriptor's read/write offset (lseek). Seeking past end of file is allowed; a later write there leaves a hole that reads back as zero bytes."
-        (returns INTEGER "The new offset from the start of the file, or negative on error")
+                       . (param whence ANY "Origin -- `'set` (absolute, the
+                                            default), `'cur` (relative to the
+                                            current offset), `'end` (relative
+                                            to end of file); or the numeric
+                                            0/1/2"))
+      (doc "Reposition a file descriptor's read/write offset (lseek). Seeking
+            past end of file is allowed; a later write there leaves a hole that
+            reads back as zero bytes."
+        (returns INTEGER "The new offset from the start of the file, or
+                          negative on error")
         (sample "(File seek fd 16)" "16 -- absolute seek")
         (sample "(File seek fd 0 'end)" "the file's size, with the offset now at end")
         (sample "(File seek fd -1 'cur)" "steps the offset back one byte"))
@@ -338,13 +380,17 @@
 
     (method tell (self (param fd INTEGER "File descriptor"))
       (doc "The file descriptor's current offset -- (File seek fd 0 'cur)."
-        (returns INTEGER "Current offset from the start of the file, or negative on error")
+        (returns INTEGER "Current offset from the start of the file, or
+                          negative on error")
         (sample "(File tell fd)" "the current offset"))
       (File seek fd 0 'cur))
 
     (method truncate (self (param fd INTEGER "File descriptor, opened writable")
-                           . (param size INTEGER "New size in bytes; default the current offset"))
-      (doc "Truncate (or extend) the open file to size bytes (ftruncate). The offset does not move -- seek explicitly if it now lies past the end."
+                           . (param size INTEGER "New size in bytes; default the
+                                                  current offset"))
+      (doc "Truncate (or extend) the open file to size bytes (ftruncate). The
+            offset does not move -- seek explicitly if it now lies past the
+            end."
         (returns INTEGER "0 on success, negative on error")
         (sample "(File truncate fd 3)" "0 -- the file is now 3 bytes")
         (sample "(File truncate fd)" "0 -- cut at the current offset"))
@@ -359,8 +405,15 @@
     ; ======================================================================
 
     (method stat (self (param path STRING "Path to stat"))
-      (doc "File metadata as an alist: ((size . BYTES) (mode . RAW) (file-type . SYM) (mtime . UNIX-SECONDS) (atime . UNIX-SECONDS) (uid . N) (gid . N) (nlink . N)). file-type is one of 'file 'dir 'link 'char 'block 'fifo 'socket (from the S_IFMT bits). Raises a label 'io Err on failure."
-        (returns ALIST "((size . N) (mode . M) (file-type . K) (mtime . T) (atime . T) (uid . U) (gid . G) (nlink . L))")
+      (doc "File metadata as an alist: ((size . BYTES) (mode . RAW)
+            (file-type . SYM) (mtime . UNIX-SECONDS) (atime . UNIX-SECONDS)
+            (uid . N) (gid . N) (nlink . N)). file-type is one of
+            `'file 'dir 'link 'char 'block 'fifo 'socket` (from the S_IFMT
+            bits).
+
+            Raises a label `'io` Err on failure."
+        (returns ALIST "((size . N) (mode . M) (file-type . K) (mtime . T)
+                        (atime . T) (uid . U) (gid . G) (nlink . L))")
         (sample "(File stat \"lib/x.x\")" "((size . 461) (mode . 33188) (file-type . file) (mtime . 1752861000) (atime . 1752861000) (uid . 501) (gid . 20) (nlink . 1))"))
       (%fs-path path "File stat")
       (def buf (str-make 160))
@@ -369,9 +422,12 @@
       (%stat-decode buf))
 
     (method exists? (self (param path STRING "Path to test"))
-      (doc "Does path name an existing filesystem entry? (Any file type -- file, directory, link target...)"
+      (doc "Does path name an existing filesystem entry? (Any file type --
+            file, directory, link target...)"
         (returns BOOL "True when stat succeeds")
-        (note "Deliberately duplicated across layers with (Sys file-exists?) (#361): that access(2) door is what boot/module.x can reach before this module loads. Post-boot file work belongs here.")
+        (note "Deliberately duplicated across layers with `(Sys file-exists?)`
+               (#361): that access(2) door is what boot/module.x can reach
+               before this module loads. Post-boot file work belongs here.")
         (sample "(File exists? \"lib/x.x\")" "#t"))
       ; stat(2) answers 0 on success; a miss needs no Err built and caught
       (match
@@ -379,9 +435,15 @@
         (#t #f)))
 
     (method type (self (param path ANY "Path to look at, symlinks followed"))
-      (doc "The file type of what path names: 'file 'dir 'link 'char 'block 'fifo 'socket, as (File stat) gives it under file-type -- or nil when nothing is there or path is not a string. Never raises."
+      (doc "The file type of what path names:
+            `'file 'dir 'link 'char 'block 'fifo 'socket`, as `(File stat)`
+            gives it under file-type -- or nil when nothing is there or path is
+            not a string. Never raises."
         (returns ANY "A file-type symbol, or nil")
-        (note "(File stat) decodes the whole record and raises a label 'io Err for a path that is not there; this reads the mode alone and answers nil, for the callers that ask only what kind of thing a path is -- a shell's test -e, -f and -d.")
+        (note "`(File stat)` decodes the whole record and raises a label `'io`
+               Err for a path that is not there; this reads the mode alone and
+               answers nil, for the callers that ask only what kind of thing a
+               path is -- a shell's `test -e`, -f and -d.")
         (sample "(File type \"lib\")" "dir")
         (sample "(File type \"no/such/path\")" "()"))
       (match
@@ -389,9 +451,12 @@
         (#t ())))
 
     (method ltype (self (param path ANY "Path to look at, symlinks NOT followed"))
-      (doc "The file type of path itself, as (File type) answers it, but a symbolic link reports 'link instead of its target's type -- nil when nothing is there or path is not a string. Never raises."
+      (doc "The file type of path itself, as `(File type)` answers it, but a
+            symbolic link reports `'link` instead of its target's type -- nil
+            when nothing is there or path is not a string. Never raises."
         (returns ANY "A file-type symbol, or nil")
-        (note "(File type) is to (File stat) what this is to (File lstat): a shell's test -L and -h.")
+        (note "`(File type)` is to `(File stat)` what this is to
+               `(File lstat)`: a shell's `test -L` and -h.")
         (sample "(File ltype \"some-symlink\")" "link")
         (sample "(File ltype \"no/such/path\")" "()"))
       (match
@@ -399,7 +464,8 @@
         (#t ())))
 
     (method read-all (self (param path STRING "File to read"))
-      (doc "The whole file as one string (stat for the size, one read). Raises a label 'io Err on open/read failure."
+      (doc "The whole file as one string (stat for the size, one read). Raises
+            a label `'io` Err on open/read failure."
         (returns STRING "The file's bytes")
         (sample "(File read-all \"/etc/hostname\")" "the file's contents as a string"))
       (%fs-path path "File read-all")
@@ -415,7 +481,9 @@
 
     (method write-all (self (param path STRING "File to write (created/truncated)")
                        (param s STRING "Contents"))
-      (doc "Write s as the entire contents of path (create or truncate, mode 0644). Raises a label 'io Err on failure; returns the byte count written."
+      (doc "Write s as the entire contents of path (create or truncate, mode
+            0644). Raises a label `'io` Err on failure; returns the byte count
+            written."
         (returns INTEGER "Bytes written")
         (sample "(File write-all \"out.txt\" \"hi\\n\")" "3"))
       (%fs-path path "File write-all")
@@ -430,7 +498,8 @@
       n)
 
     (method read-lines (self (param path STRING "File to read"))
-      (doc "The file as a list of lines (split on newline; a trailing final newline yields no empty last line)."
+      (doc "The file as a list of lines (split on newline; a trailing final
+            newline yields no empty last line)."
         (returns LIST "List of line strings")
         (sample "(File read-lines \"/etc/hosts\")" "(\"127.0.0.1 localhost\" ...)"))
       (%fs-path path "File read-lines")
@@ -441,7 +510,9 @@
           (if (str=? lastc "") (List init all) all))))
 
     (method list-dir (self (param path STRING "Directory to list"))
-      (doc "The directory's entry names as a list of strings, '.' and '..' excluded. Per-OS dirent decoding over getdents64 (Linux) / getdirentries64 (Darwin). Raises a label 'io Err on failure."
+      (doc "The directory's entry names as a list of strings, `'.'` and `'..'`
+            excluded. Per-OS dirent decoding over getdents64 (Linux) /
+            getdirentries64 (Darwin). Raises a label `'io` Err on failure."
         (returns LIST "Entry-name strings")
         (sample "(File list-dir \"lib\")" "(\"x-core.x\" \"x.x\" ...)"))
       (%fs-path path "File list-dir")
@@ -455,7 +526,8 @@
 
     (method mkdir (self (param path STRING "Directory to create")
                         . (param perm INTEGER "Permission bits; default 0755"))
-      (doc "Create a directory (default mode 0755). Raises a label 'io Err on failure; returns nil."
+      (doc "Create a directory (default mode 0755). Raises a label `'io` Err on
+            failure; returns nil."
         (returns ANY "nil")
         (sample "(File mkdir \"build/out\")" "creates the directory"))
       (%fs-path path "File mkdir")
@@ -464,7 +536,8 @@
       ())
 
     (method unlink (self (param path STRING "File to remove"))
-      (doc "Remove a file (not a directory -- see rmdir). Raises a label 'io Err on failure; returns nil."
+      (doc "Remove a file (not a directory -- see `rmdir`). Raises a label
+            `'io` Err on failure; returns nil."
         (returns ANY "nil")
         (sample "(File unlink \"out.txt\")" "removes the file"))
       (%fs-path path "File unlink")
@@ -481,8 +554,10 @@
       (when (< r 0) (error (Err from-errno (%fs-errno r) 'rmdir path)))
       ())
 
-    (method rename (self (param from STRING "Existing path") (param to STRING "New path"))
-      (doc "Rename/move a filesystem entry. Raises a label 'io Err on failure; returns nil."
+    (method rename (self (param from STRING "Existing path")
+                         (param to STRING "New path"))
+      (doc "Rename/move a filesystem entry. Raises a label `'io` Err on
+            failure; returns nil."
         (returns ANY "nil")
         (sample "(File rename \"a.txt\" \"b.txt\")" "moves a.txt to b.txt"))
       (%fs-path from "File rename")
@@ -501,7 +576,8 @@
 
     (method chmod (self (param path STRING "Path whose mode to set")
                         (param mode INTEGER "Permission bits, e.g. 420 for 0644"))
-      (doc "Set a path's permission bits (chmod). Raises a label 'io Err on failure; returns nil."
+      (doc "Set a path's permission bits (chmod). Raises a label `'io` Err on
+            failure; returns nil."
         (returns ANY "nil")
         (sample "(File chmod \"run.sh\" 493)" "makes it 0755"))
       (%fs-path path "File chmod")
@@ -512,7 +588,9 @@
     (method chown (self (param path STRING "Path whose owner to set")
                         (param uid INTEGER "Owning user id, or -1 to leave it")
                         (param gid INTEGER "Owning group id, or -1 to leave it"))
-      (doc "Set a path's owning user and group (chown). Either id may be -1 to leave that half alone. Raises a label 'io Err on failure; returns nil."
+      (doc "Set a path's owning user and group (chown). Either id may be -1 to
+            leave that half alone. Raises a label `'io` Err on failure; returns
+            nil."
         (returns ANY "nil")
         (sample "(File chown \"out.txt\" 501 20)" "sets both")
         (sample "(File chown \"out.txt\" -1 20)" "sets only the group"))
@@ -523,7 +601,9 @@
 
     (method link (self (param target STRING "Existing path")
                        (param path STRING "New name for it"))
-      (doc "Create a hard link: a second directory entry for the SAME inode, so both names share the file's bytes and it survives until the last one goes. Raises a label 'io Err on failure; returns nil."
+      (doc "Create a hard link: a second directory entry for the SAME inode, so
+            both names share the file's bytes and it survives until the last
+            one goes. Raises a label `'io` Err on failure; returns nil."
         (returns ANY "nil")
         (sample "(File link \"a.txt\" \"b.txt\")" "b.txt is now a.txt"))
       (%fs-path target "File link")
@@ -534,7 +614,9 @@
 
     (method symlink (self (param target STRING "What the link should point at")
                           (param path STRING "The link to create"))
-      (doc "Create a symbolic link at path pointing at target. The target is stored as WRITTEN and is never resolved here, so it need not exist. Raises a label 'io Err on failure; returns nil."
+      (doc "Create a symbolic link at path pointing at target. The target is
+            stored as WRITTEN and is never resolved here, so it need not exist.
+            Raises a label `'io` Err on failure; returns nil."
         (returns ANY "nil")
         (sample "(File symlink \"../lib/x.x\" \"here.x\")" "creates the link"))
       (%fs-path target "File symlink")
@@ -544,7 +626,9 @@
       ())
 
     (method readlink (self (param path STRING "Symbolic link to read"))
-      (doc "The text a symbolic link holds, exactly as it was written -- relative targets come back relative. Raises a label 'io Err when the path is not a link."
+      (doc "The text a symbolic link holds, exactly as it was written --
+            relative targets come back relative. Raises a label `'io` Err when
+            the path is not a link."
         (returns STRING "The link's target")
         (sample "(File readlink \"here.x\")" "\"../lib/x.x\""))
       (%fs-path path "File readlink")
@@ -555,7 +639,11 @@
       (Str8 sub 0 n buf))
 
     (method utimes (self (param path STRING "Path to stamp"))
-      (doc "Set a path's access and modification times to the current clock (utimes with a null times pointer) -- what touch(1) means for a file that already exists. Raises a label 'io Err on failure; returns nil."
+      (doc "Set a path's access and modification times to the current clock
+            (utimes with a null times pointer) -- what touch(1) means for a
+            file that already exists.
+
+            Raises a label `'io` Err on failure; returns nil."
         (returns ANY "nil")
         (note "Given times are (File set-times path atime mtime).")
         (sample "(File utimes \"out.txt\")" "bumps both stamps to now"))
@@ -566,10 +654,16 @@
 
     (method set-times (self (param path STRING "Path to stamp")
                        (param atime INTEGER "Access time, seconds since the epoch")
-                       (param mtime INTEGER "Modification time, seconds since the epoch"))
-      (doc "Set a path's access and modification times to given whole seconds (utimes with a pair of timevals) -- what touch -d and cp -p mean. Raises a label 'io Err on failure; returns nil."
+                       (param mtime INTEGER "Modification time, seconds since
+                                             the epoch"))
+      (doc "Set a path's access and modification times to given whole seconds
+            (utimes with a pair of timevals) -- what `touch -d` and `cp -p`
+            mean. Raises a label `'io` Err on failure; returns nil."
         (returns ANY "nil")
-        (note "Each time is a word of seconds then a zero word: a timeval's microseconds, or a timespec's nanoseconds where the platform stands utimensat in for utimes, which is why whole seconds are the door.")
+        (note "Each time is a word of seconds then a zero word: a timeval's
+               microseconds, or a timespec's nanoseconds where the platform
+               stands utimensat in for utimes, which is why whole seconds are
+               the door.")
         (sample "(File set-times \"out.txt\" 1700000000 1700000000)" "stamps both to 2023-11-14T22:13:20Z"))
       (%fs-path path "File set-times")
       (def times (str-make 32))
@@ -584,7 +678,8 @@
 
     (method mkfifo (self (param path STRING "FIFO to create")
                     . (param perm INTEGER "Permission bits; default 0644"))
-      (doc "Create a named pipe (mknod with the S_IFIFO bit). Raises a label 'io Err on failure; returns nil."
+      (doc "Create a named pipe (mknod with the S_IFIFO bit). Raises a label
+            `'io` Err on failure; returns nil."
         (returns ANY "nil")
         (sample "(File mkfifo \"work.pipe\")" "creates the FIFO"))
       (%fs-path path "File mkfifo")
@@ -595,8 +690,13 @@
       ())
 
     (method statfs (self (param path STRING "Any path on the filesystem to measure"))
-      (doc "The filesystem holding path, as an alist: ((bsize . BYTES) (blocks . N) (bfree . N) (bavail . N) (files . N) (ffree . N)). Multiply a block count by bsize for bytes. Raises a label 'io Err on failure."
-        (returns ALIST "((bsize . B) (blocks . N) (bfree . N) (bavail . N) (files . N) (ffree . N))")
+      (doc "The filesystem holding path, as an alist: ((bsize . BYTES)
+            (blocks . N) (bfree . N) (bavail . N) (files . N) (ffree . N)).
+
+            Multiply a block count by bsize for bytes. Raises a label `'io` Err
+            on failure."
+        (returns ALIST "((bsize . B) (blocks . N) (bfree . N) (bavail . N)
+                        (files . N) (ffree . N))")
         (sample "(File statfs \"/\")" "((bsize . 4096) (blocks . 242837545) ...)"))
       (%fs-path path "File statfs")
       ; Darwin's struct carries two 1024-byte mount names after the counts
@@ -628,8 +728,13 @@
     ; --- The coverage tail (#364) ---
 
     (method lstat (self (param path STRING "Path to stat, symlinks NOT followed"))
-      (doc "File metadata like (File stat), but a symbolic link reports itself (file-type 'link) instead of its target -- the door (File walk) uses to avoid following link cycles. Raises a label 'io Err on failure."
-        (returns ALIST "((size . N) (mode . M) (file-type . K) (mtime . T) (atime . T) (uid . U) (gid . G) (nlink . L))")
+      (doc "File metadata like `(File stat)`, but a symbolic link reports
+            itself (file-type `'link`) instead of its target -- the door
+            `(File walk)` uses to avoid following link cycles.
+
+            Raises a label `'io` Err on failure."
+        (returns ALIST "((size . N) (mode . M) (file-type . K) (mtime . T)
+                        (atime . T) (uid . U) (gid . G) (nlink . L))")
         (sample "(File lstat \"some-symlink\")" "((size . 11) (mode . 41453) (file-type . link) (mtime . ...) (atime . ...) (uid . ...) (gid . ...) (nlink . 1))"))
       (%fs-path path "File lstat")
       (def buf (str-make 160))
@@ -637,8 +742,15 @@
       (when (< r 0) (error (Err from-errno (%fs-errno r) 'lstat path)))
       (%stat-decode buf))
 
-    (method copy (self (param from STRING "Source file") (param to STRING "Destination (created/truncated, mode 0644)"))
-      (doc "Copy a file's bytes, binary-safe: a 64KB fd-level read/write loop driven by the raw byte counts, never by string length (a string's observable bytes end at the first NUL, so read-all->write-all corrupts binary). Raises a label 'io Err on failure; returns the byte count copied."
+    (method copy (self (param from STRING "Source file")
+                       (param to STRING "Destination (created/truncated, mode
+                                         0644)"))
+      (doc "Copy a file's bytes, binary-safe: a 64KB fd-level read/write loop
+            driven by the raw byte counts, never by string length (a string's
+            observable bytes end at the first NUL, so `read-all->write-all`
+            corrupts binary).
+
+            Raises a label `'io` Err on failure; returns the byte count copied."
         (returns INTEGER "Bytes copied")
         (sample "(File copy \"a.bin\" \"b.bin\")" "1048576"))
       (%fs-path from "File copy")
@@ -673,8 +785,13 @@
       (File close out)
       total)
 
-    (method temp (self . (param prefix STRING "Path prefix for the new file; default \"/tmp/x-\""))
-      (doc "Create a fresh temporary file that did not exist before the call: O_CREAT|O_EXCL|O_RDWR, mode 0600, name = prefix + random suffix (bytes from /dev/urandom), retrying on collision. Returns (fd . path); closing and unlinking are the caller's."
+    (method temp (self . (param prefix STRING "Path prefix for the new file;
+                                               default \"/tmp/x-\""))
+      (doc "Create a fresh temporary file that did not exist before the call:
+            `O_CREAT|O_EXCL|O_RDWR`, mode 0600, name = prefix + random suffix
+            (bytes from /dev/urandom), retrying on collision.
+
+            Returns `(fd . path)`; closing and unlinking are the caller's."
         (returns PAIR "(open-fd . path)")
         (sample "(File temp)" "(5 . \"/tmp/x-k29vq1x0\")")
         (sample "(File temp \"/tmp/build-\")" "(6 . \"/tmp/build-8shd02mm\")"))
@@ -699,7 +816,14 @@
             (if (< fd 0) (attempt (- left 1)) (pair fd path))))))
 
     (method walk (self (param path STRING "Directory to walk"))
-      (doc "Every non-directory entry under path, recursively, as paths RELATIVE to path (files, links, sockets, fifos alike -- filter on (File lstat) file-type for finer policy). Recursion decisions ride lstat, so a symlinked directory is REPORTED as its link, never followed (no cycle risk). Order follows the directory tables; treat it as unspecified. Raises a label 'io Err on failure."
+      (doc "Every non-directory entry under path, recursively, as paths
+            RELATIVE to path (files, links, sockets, fifos alike -- filter on
+            `(File lstat)` file-type for finer policy).
+
+            Recursion decisions ride lstat, so a symlinked directory is
+            REPORTED as its link, never followed (no cycle risk). Order follows
+            the directory tables; treat it as unspecified. Raises a label `'io`
+            Err on failure."
         (returns LIST "Relative path strings")
         (sample "(File walk \"lib/x/num\")" "(\"bigint.x\" \"complex.x\" ...)"))
       (%fs-path path "File walk")
@@ -717,7 +841,10 @@
                     (#t (go rel (rest names) (pair r acc)))))))))))))
 
 (doc (provide x/sys/file File)
-  (note "Imports x/platform/syscall for syscall-door; read buffers come from the (str make) core primitive, so File runs under plain x-core. Call (File file-modes) / (File stat-flags) for the symbolic flag tables.")
+  (note "Imports x/platform/syscall for syscall-door; read buffers come from
+         the `(str make)` core primitive, so File runs under plain x-core. Call
+         `(File file-modes)` / `(File stat-flags)` for the symbolic flag
+         tables.")
   (example "(File %whence 'cur)" "1")
   (sample "(File read-all \"notes.txt\")" "the file's contents as a string")
   "File I/O via POSIX syscalls, homed on the File class.")

@@ -48,30 +48,59 @@
 (import x/core/doors str-byte-len str-byte-ref str-byte-sub)
 
 (def-class Opts ()
-  (doc "The command line, parsed against a declaration: a list of flags that stand alone and a list that take an argument. Clusters, attached and separated values, --long, --long=value and -- are all understood, so a caller does not re-derive them. Answers a record the other methods read."
+  (doc "The command line, parsed against a declaration: a list of flags that
+        stand alone and a list that take an argument.
+
+        Clusters, attached and separated values, `--long`, `--long=value` and
+        `--` are all understood, so a caller does not re-derive them. Answers a
+        record the other methods read."
     (example "(Opts operands (Opts parse (list \"-r\") () (list \"-r\" \"f\")))" "(\"f\")")
     (example "(Opts on? (Opts parse (list \"-a\" \"-b\") () (list \"-ab\")) \"-b\")" "#t")
     (see parse) (see on?) (see value) (see operands) (see unknown))
   (static
-    (method parse (self (param decl ANY "A declaration from (Opts declare), or the list of options that stand alone, as \"-r\" or \"--verbose\"")
-                   . (param more LIST "After a declaration, the arguments; after a list of flags, the options that take an argument and then the arguments"))
-      (doc "Parse argv against the declaration. Options may appear before or after operands (as getopt permutes); a caller whose operands can look like flags -- echo(1) -- wants parse-leading instead. The flags given are listed in the order given, a cluster's letters left to right, so a caller where the later of two flags wins can read it. The first undeclared option is remembered rather than raised, so the caller chooses the wording and the exit status. Given a declaration, a row's spellings are one option: whichever was given, on? and value answer for all of them."
-        (returns ALIST "((on . LIST) (values . ALIST) (operands . LIST) (unknown . ANY))")
+    (method parse (self (param decl ANY "A declaration from `(Opts declare)`,
+                                         or the list of options that stand
+                                         alone, as `\"-r\"` or `\"--verbose\"`")
+                   . (param more LIST "After a declaration, the arguments;
+                                       after a list of flags, the options that
+                                       take an argument and then the arguments"))
+      (doc "Parse argv against the declaration.
+
+            Options may appear before or after operands (as getopt permutes); a
+            caller whose operands can look like flags -- echo(1) -- wants
+            `parse-leading` instead. The flags given are listed in the order
+            given, a cluster's letters left to right, so a caller where the
+            later of two flags wins can read it. The first undeclared option is
+            remembered rather than raised, so the caller chooses the wording
+            and the exit status. Given a declaration, a row's spellings are one
+            option: whichever was given, on? and value answer for all of them."
+        (returns ALIST "((on . LIST) (values . ALIST) (operands . LIST)
+                        (unknown . ANY))")
         (example "(Opts value (Opts parse () (list \"-k\") (list \"-k2\")) \"-k\")" "\"2\"")
         (example "(Opts unknown (Opts parse (list \"-a\") () (list \"-z\")))" "\"-z\"")
         (example "(Opts on? (Opts parse (Opts declare \"t\" \"\" () (list (Opts flag \"-q\" \"--quiet\" \"Quiet\"))) (list \"--quiet\")) \"-q\")" "#t"))
       (self %parse decl more #f))
 
-    (method parse-leading (self (param decl ANY "A declaration, or the options that stand alone")
+    (method parse-leading (self (param decl ANY "A declaration, or the options
+                                                 that stand alone")
                            . (param more LIST "As for (Opts parse)"))
-      (doc "Parse as (Opts parse) does, but STOP at the first operand: everything after it is an operand too, whatever it looks like. This is what echo(1) needs -- `echo hi -n` prints `hi -n` -- and what a guard checking only the leading tokens wants."
-        (returns ALIST "((on . LIST) (values . ALIST) (operands . LIST) (unknown . ANY))")
+      (doc "Parse as `(Opts parse)` does, but STOP at the first operand:
+            everything after it is an operand too, whatever it looks like.
+
+            This is what echo(1) needs -- `echo hi -n` prints `hi -n` -- and
+            what a guard checking only the leading tokens wants."
+        (returns ALIST "((on . LIST) (values . ALIST) (operands . LIST)
+                        (unknown . ANY))")
         (example "(Opts operands (Opts parse-leading (list \"-n\") () (list \"hi\" \"-n\")))" "(\"hi\" \"-n\")"))
       (self %parse decl more #t))
 
     (method on? (self (param opts ALIST "A parsed command line")
                       (param flag STRING "The flag to ask about"))
-      (doc "Was this flag given, in any spelling it has? True for a flag that stands alone AND for one that takes an argument -- the question is presence, not whether the flag takes an argument, and a caller that had to know which list a flag landed in would be re-deriving the declaration it already made."
+      (doc "Was this flag given, in any spelling it has? True for a flag that
+            stands alone AND for one that takes an argument -- the question is
+            presence, not whether the flag takes an argument, and a caller that
+            had to know which list a flag landed in would be re-deriving the
+            declaration it already made."
         (returns BOOL "True when the flag was present")
         (example "(Opts on? (Opts parse (list \"-v\") () (list \"-v\")) \"-v\")" "#t")
         (example "(Opts on? (Opts parse () (list \"-m\") (list \"-m\" \"700\")) \"-m\")" "#t")
@@ -81,8 +110,11 @@
 
     (method value (self (param opts ALIST "A parsed command line")
                         (param flag STRING "The value-taking flag")
-                   . (param default ANY "Answered when the flag was absent; nil when omitted"))
-      (doc "The argument this flag carried -- the LAST one, when it was given more than once. Answers the default (or nil) when the flag was absent."
+                   . (param default ANY "Answered when the flag was absent; nil
+                                         when omitted"))
+      (doc "The argument this flag carried -- the LAST one, when it was given
+            more than once. Answers the default (or nil) when the flag was
+            absent."
         (returns ANY "The argument, or the default")
         (example "(Opts value (Opts parse () (list \"-t\") (list \"-t\" \",\")) \"-t\")" "\",\"")
         (example "(Opts value (Opts parse () (list \"-w\") ()) \"-w\" \"6\")" "\"6\""))
@@ -92,7 +124,8 @@
 
     (method values (self (param opts ALIST "A parsed command line")
                          (param flag STRING "The value-taking flag"))
-      (doc "EVERY argument this flag carried, in the order given -- what `grep -e one -e two` needs. Empty when the flag was absent."
+      (doc "EVERY argument this flag carried, in the order given -- what
+            `grep -e one -e two` needs. Empty when the flag was absent."
         (returns LIST "The arguments, in order")
         (example "(Opts values (Opts parse () (list \"-e\") (list \"-e\" \"a\" \"-e\" \"b\")) \"-e\")" "(\"a\" \"b\")"))
       (let go ((es (rest (Assoc entry (lit values) opts))) (acc ()))
@@ -102,25 +135,41 @@
                 (pair (rest (first es)) acc) acc)))))
 
     (method operands (self (param opts ALIST "A parsed command line"))
-      (doc "The arguments that were not options, nor an option's argument, in the order given."
+      (doc "The arguments that were not options, nor an option's argument, in
+            the order given."
         (returns LIST "The operands")
         (example "(Opts operands (Opts parse () (list \"-o\") (list \"-o\" \"out\" \"in\")))" "(\"in\")"))
       (rest (Assoc entry (lit operands) opts)))
 
     (method unknown (self (param opts ALIST "A parsed command line"))
-      (doc "The first option the declaration did not name, or nil when every one was known. A caller refuses on this rather than letting an unread flag pass for a filename."
+      (doc "The first option the declaration did not name, or nil when every
+            one was known. A caller refuses on this rather than letting an
+            unread flag pass for a filename."
         (returns ANY "The offending token, or nil")
         (example "(Opts unknown (Opts parse (list \"-a\") () (list \"-az\")))" "\"-az\""))
       (rest (Assoc entry (lit unknown) opts)))
 
     ; --- the declaration --------------------------------------------------
 
-    (method declare (self (param name STRING "The command's name, as the Usage: line prints it")
-                          (param synopsis STRING "What follows the name on the Usage: line")
+    (method declare (self (param name STRING "The command's name, as the Usage:
+                                              line prints it")
+                          (param synopsis STRING "What follows the name on the
+                                                  Usage: line")
                           (param summary ANY "The text under the Usage: line, or nil")
-                          (param rows LIST "The rows: (Opts flag ...), (Opts arg ...), (Opts hidden ...), (Opts text ...)")
-                     . (param settings PAIR "Pairs: (column . N) sets the description column, (help . #f) turns --help off, (banner . TEXT) leads the text"))
-      (doc "A command's options and its help text as ONE declaration: parse reads the rows' spellings and usage prints the rows, so an option cannot be accepted and undocumented, nor documented and refused. The synopsis is written out rather than generated -- busybox's group and order their options by hand."
+                          (param rows LIST "The rows: `(Opts flag ...)`,
+                                            `(Opts arg ...)`,
+                                            `(Opts hidden ...)`,
+                                            `(Opts text ...)`")
+                     . (param settings PAIR "Pairs: `(column . N)` sets the
+                                             description column, `(help . #f)`
+                                             turns `--help` off,
+                                             `(banner . TEXT)` leads the text"))
+      (doc "A command's options and its help text as ONE declaration: parse
+            reads the rows' spellings and usage prints the rows, so an option
+            cannot be accepted and undocumented, nor documented and refused.
+
+            The synopsis is written out rather than generated -- busybox's
+            group and order their options by hand."
         (returns ALIST "The declaration parse, help? and usage read")
         (example "(Opts flags (Opts declare \"t\" \"\" () (list (Opts flag \"-a\" \"All\") (Opts arg \"-o\" \"FILE\" \"Out\"))))" "(\"-a\")")
         (see flag) (see arg) (see hidden) (see text) (see usage) (see help?))
@@ -132,29 +181,37 @@
             (pair (lit valued) (self %spellings rows (lit value)))
             (pair (lit settings) settings)))
 
-    (method flag (self . (param words STRING "One or more spellings, then the description"))
-      (doc "A row for an option that stands alone. Every spelling names the same option: (Opts flag \"-q\" \"--quiet\" \"Quiet\")."
+    (method flag (self . (param words STRING "One or more spellings, then the
+                                              description"))
+      (doc "A row for an option that stands alone. Every spelling names the
+            same option: `(Opts flag \"-q\" \"--quiet\" \"Quiet\")`."
         (returns LIST "The row")
         (example "(Opts usage (Opts declare \"t\" \"\" () (list (Opts flag \"-q\" \"--quiet\" \"Quiet\"))))" "\"Usage: t\\n\\n\\t-q,--quiet\\tQuiet\\n\""))
       (def r (%reverse words))
       (list (lit flag) (%reverse (rest r)) () (first r) #t))
 
-    (method arg (self . (param words STRING "One or more spellings, the argument's name, then the description"))
-      (doc "A row for an option that takes an argument: (Opts arg \"-o\" \"FILE\" \"Output to FILE\")."
+    (method arg (self . (param words STRING "One or more spellings, the
+                                             argument's name, then the
+                                             description"))
+      (doc "A row for an option that takes an argument:
+            `(Opts arg \"-o\" \"FILE\" \"Output to FILE\")`."
         (returns LIST "The row")
         (example "(Opts valued (Opts declare \"t\" \"\" () (list (Opts arg \"-o\" \"FILE\" \"Out\"))))" "(\"-o\")"))
       (def r (%reverse words))
       (list (lit value) (%reverse (rest (rest r))) (first (rest r)) (first r) #t))
 
     (method hidden (self (param row LIST "A flag or value row"))
-      (doc "The row, accepted by parse but left out of usage -- for spellings a command takes and does not advertise."
+      (doc "The row, accepted by `parse` but left out of `usage` -- for
+            spellings a command takes and does not advertise."
         (returns LIST "The row, unlisted")
         (example "(Opts flags (Opts declare \"t\" \"\" () (list (Opts hidden (Opts flag \"-x\" \"X\")))))" "(\"-x\")")
         (example "(Opts usage (Opts declare \"t\" \"\" () (list (Opts hidden (Opts flag \"-x\" \"X\")))))" "\"Usage: t\\n\""))
       (list (first row) (List ref 1 row) (List ref 2 row) (List ref 3 row) #f))
 
-    (method text (self (param line STRING "A line of the help text, printed as written"))
-      (doc "A row that is only text: a continuation line, a heading, or an option row laid out by hand. It declares nothing."
+    (method text (self (param line STRING "A line of the help text, printed as
+                                           written"))
+      (doc "A row that is only text: a continuation line, a heading, or an
+            option row laid out by hand. It declares nothing."
         (returns LIST "The row")
         (example "(Opts usage (Opts declare \"t\" \"\" () (list (Opts text \"Options:\"))))" "\"Usage: t\\n\\nOptions:\\n\""))
       (list (lit text) () () line #t))
@@ -178,7 +235,10 @@
 
     (method help? (self (param decl ALIST "A declaration")
                         (param argv LIST "The arguments"))
-      (doc "Is this a request for help: --help as the FIRST argument, and help not turned off? Busybox asks exactly this, before any option is parsed; test, true, false and echo turn it off, since POSIX gives --help no meaning there."
+      (doc "Is this a request for help: `--help` as the FIRST argument, and
+            help not turned off? Busybox asks exactly this, before any option
+            is parsed; test, true, false and echo turn it off, since POSIX
+            gives `--help` no meaning there."
         (returns BOOL "True when the caller should print usage")
         (example "(Opts help? (Opts declare \"t\" \"\" () ()) (list \"--help\"))" "#t")
         (example "(Opts help? (Opts declare \"t\" \"\" () ()) (list \"-a\" \"--help\"))" "#f")
@@ -187,7 +247,13 @@
         (if (str=? (first argv) "--help") (self %setting decl (lit help) #t) #f)))
 
     (method usage (self (param decl ALIST "A declaration"))
-      (doc "The help text, laid out as busybox lays its out: the Usage: line, the summary, then a row per listed option -- a tab, the spellings and argument, and tabs out to the description column. The column is the first tab stop past the widest option unless (column . N) sets it. The caller chooses the stream and the status."
+      (doc "The help text, laid out as busybox lays its out: the Usage: line,
+            the summary, then a row per listed option -- a tab, the spellings
+            and argument, and tabs out to the description column.
+
+            The column is the first tab stop past the widest option unless
+            `(column . N)` sets it. The caller chooses the stream and the
+            status."
         (returns STRING "The text, ending in a newline")
         (example "(Opts usage (Opts declare \"t\" \"[-a] FILE\" \"Do it\" (list (Opts flag \"-a\" \"All\"))))" "\"Usage: t [-a] FILE\\n\\nDo it\\n\\n\\t-a\\tAll\\n\"")
         (example "(Opts usage (Opts declare \"t\" \"FILE\" ()  ()))" "\"Usage: t FILE\\n\""))
@@ -226,8 +292,10 @@
       (let ((e (Assoc entry key (rest (Assoc entry (lit settings) decl)))))
         (if (null? e) default (rest e))))
 
-    (method %spellings (self (param rows LIST "Rows") (param label SYMBOL "flag or value"))
-      (doc "Every spelling of the rows with this label, in order." (returns LIST "The spellings")
+    (method %spellings (self (param rows LIST "Rows")
+                             (param label SYMBOL "flag or value"))
+      (doc "Every spelling of the rows with this label, in order."
+        (returns LIST "The spellings")
         (example "(Opts %spellings (list (Opts flag \"-a\" \"A\") (Opts arg \"-o\" \"F\" \"O\") (Opts flag \"-b\" \"--big\" \"B\")) 'flag)" "(\"-a\" \"-b\" \"--big\")"))
       (let go ((rs rows) (acc ()))
         (if (null? rs) (%reverse acc)
@@ -243,7 +311,8 @@
           (go (rest rs) (if (List ref 4 (first rs)) (pair (first rs) acc) acc)))))
 
     (method %left (self (param row LIST "A flag or value row"))
-      (doc "A row's left column: its spellings joined by commas, and the argument's name."
+      (doc "A row's left column: its spellings joined by commas, and the
+            argument's name."
         (returns STRING "The text")
         (example "(Opts %left (Opts arg \"-o\" \"--output\" \"FILE\" \"Out\"))" "\"-o,--output FILE\"")
         (example "(Opts %left (Opts flag \"-q\" \"Quiet\"))" "\"-q\""))
@@ -273,7 +342,8 @@
         (example "(Opts %stop 13)" "16"))
       (let go ((s 8)) (if (> s col) s (go (+ s 8)))))
 
-    (method %line (self (param row LIST "A listed row") (param column INTEGER "The description column"))
+    (method %line (self (param row LIST "A listed row")
+                        (param column INTEGER "The description column"))
       (doc "One row of the help text, without its newline."
         (returns STRING "The line")
         (example "(Opts %line (Opts flag \"-a\" \"All\") 16)" "\"\\t-a\\tAll\"")
@@ -289,7 +359,8 @@
     (method %parse (self (param decl ANY "A declaration, or the flags")
                          (param more LIST "argv, or the values and argv")
                          (param leading BOOL "Stop at the first operand?"))
-      (doc "Parse either form; a declaration's rows widen each option to all its spellings."
+      (doc "Parse either form; a declaration's rows widen each option to all
+            its spellings."
         (returns ALIST "The parsed record")
         (example "(Opts operands (Opts %parse (list \"-a\") (list () (list \"-a\" \"f\")) #f))" "(\"f\")"))
       (if (null? (rest more))
@@ -297,8 +368,10 @@
               (rest (Assoc entry (lit rows) decl)))
         (self %walk decl (first more) (first (rest more)) leading)))
 
-    (method %widen (self (param rec ALIST "A parsed record") (param rows LIST "The declaration's rows"))
-      (doc "The record with every option given recorded under each of its row's spellings."
+    (method %widen (self (param rec ALIST "A parsed record")
+                         (param rows LIST "The declaration's rows"))
+      (doc "The record with every option given recorded under each of its row's
+            spellings."
         (returns ALIST "The record")
         (example "(Opts on? (Opts %widen (Opts %walk (list \"-q\") () (list \"-q\") #f) (list (Opts flag \"-q\" \"--quiet\" \"Q\"))) \"--quiet\")" "#t"))
       (def spell (fn (_ s)
@@ -362,7 +435,8 @@
                         (param argv LIST "Arguments")
                         (param leading BOOL "Stop at the first operand?"))
       (doc "The parser proper: answers the record the accessors read."
-        (returns ALIST "((on . LIST) (values . ALIST) (operands . LIST) (unknown . ANY))")
+        (returns ALIST "((on . LIST) (values . ALIST) (operands . LIST)
+                        (unknown . ANY))")
         (example "(Opts operands (Opts %walk (list \"-n\") () (list \"a\" \"-n\" \"b\") #f))" "(\"a\" \"b\")")
         (example "(Opts operands (Opts %walk (list \"-n\") () (list \"a\" \"-n\" \"b\") #t))" "(\"a\" \"-n\" \"b\")"))
       ; state rides the walk: seen flags, (flag . value) pairs, operands,
@@ -416,8 +490,10 @@
             (pair (str-byte-sub tok 0 i) (str-byte-sub tok (+ i 1) (- (str-byte-len tok) (+ i 1))))
             (go (+ i 1))))))
 
-    (method %long-value? (self (param tok STRING "A token") (param values LIST "Value-taking options"))
-      (doc "Is this --name=value for a declared value option?" (returns BOOL "True when it is")
+    (method %long-value? (self (param tok STRING "A token")
+                               (param values LIST "Value-taking options"))
+      (doc "Is this `--name=value` for a declared value option?"
+        (returns BOOL "True when it is")
         (example "(Opts %long-value? \"--width=80\" (list \"--width\"))" "#t")
         (example "(Opts %long-value? \"--width=80\" ())" "#f"))
       (if (< (str-byte-len tok) 3) #f
@@ -452,5 +528,6 @@
               (#t ()))))))))
 
 (doc (provide x/sys/opts Opts)
-  "Command-line parsing against a declaration of flags and valued options, on the Opts class."
+  "Command-line parsing against a declaration of flags and valued options, on
+   the Opts class."
   (example "(Opts operands (Opts parse (list \"-l\") () (list \"-l\" \"dir\")))" "(\"dir\")"))

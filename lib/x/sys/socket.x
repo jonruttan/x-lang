@@ -248,26 +248,50 @@
           (self step (rest s) host backlog (pair port tried) r))))))
 
 (def-class Socket ()
-  (doc "Blocking TCP, IPv4 and IPv6, over libc FFI: listen/accept on the server side, connect on the client side, send/recv/close on both."
-    (note "Hosts are addresses, dotted quads (\"127.0.0.1\") or IPv6 (\"::1\"); resolve and resolve-all look a name up. UDP is IPv4 only. Failures raise label 'io Errs with errno detail; recv answers nil at orderly EOF (absence, not a sentinel).")
+  (doc "Blocking TCP, IPv4 and IPv6, over libc FFI: listen/accept on the server
+        side, connect on the client side, send/recv/close on both."
+    (note "Hosts are addresses, dotted quads (`\"127.0.0.1\"`) or IPv6
+           (`\"::1\"`); `resolve` and `resolve-all` look a name up. UDP is IPv4
+           only. Failures raise label `'io` Errs with errno detail; `recv`
+           answers nil at orderly EOF (absence, not a sentinel).")
     (sample "(let ((fd (Socket tcp-connect \"127.0.0.1\" 8080))) (Socket send fd \"ping\") (Socket recv fd 4096))" "the reply string"))
   (static
-    (method tcp-listen (self (param ports INTEGER|LIST|Gen "Port to bind, or the candidates to try in order")
+    (method tcp-listen (self (param ports INTEGER|LIST|Gen "Port to bind, or the candidates
+                                                            to try in order")
                              . (param backlog INTEGER "Listen backlog; default 16"))
-      (doc "Create a TCP server socket: socket + SO_REUSEADDR + bind(INADDR_ANY, port) + listen."
+      (doc "Create a TCP server socket: socket + SO_REUSEADDR +
+            bind(INADDR_ANY, port) + listen."
         (returns INTEGER "The listening file descriptor")
-        (note "ports is walked as tcp-listen-on walks it; read the port bound with local-port.")
+        (note "ports is walked as `tcp-listen-on` walks it; read the port bound
+               with `local-port`.")
         (sample "(Socket tcp-listen 8080)" "a listening fd")
         (sample "(Socket tcp-listen (list 8080 (Gen range 9000 9010) 0))" "a listening fd on the first free port"))
       (if (null? backlog) (Socket tcp-listen-on () ports) (Socket tcp-listen-on () ports (first backlog))))
 
-    (method tcp-listen-on (self (param host STRING "IPv4 or IPv6 address of a local interface, \"::\" for every IPv6 one; nil for every IPv4 one")
-                                (param ports INTEGER|LIST|Gen "Port to bind, or the candidates to try in order")
+    (method tcp-listen-on (self (param host STRING "IPv4 or IPv6 address of a local
+                                                    interface, `\"::\"` for every
+                                                    IPv6 one; nil for every IPv4 one")
+                                (param ports INTEGER|LIST|Gen "Port to bind, or the candidates
+                                                               to try in order")
                                 . (param backlog INTEGER "Listen backlog; default 16"))
-      (doc "Create a TCP server socket bound to one local address: what tcp-listen does, with bind(host, port) in place of INADDR_ANY, so only connections to that address reach it. An IPv6 address takes IPv6 connections alone, so \"::\" and tcp-listen can share a port."
+      (doc "Create a TCP server socket bound to one local address: what
+            `tcp-listen` does, with bind(host, port) in place of INADDR_ANY, so
+            only connections to that address reach it.
+
+            An IPv6 address takes IPv6 connections alone, so `\"::\"` and
+            `tcp-listen` can share a port."
         (returns INTEGER "The listening file descriptor")
-        (note "An INTEGER is the one port to bind. A list or a Gen is walked by Gen flatten, lazily, and each port is tried in turn until one binds; a port in use (eaddrinuse) moves on to the next, any other failure raises at once. When every candidate is in use the eaddrinuse Err carries the ports tried, in order, as its detail. 0 lets the kernel choose, so a list ending in 0 always binds; local-port reads the port bound.")
-        (note "An address no interface holds is a label 'io Err from bind (eaddrnotavail); a host that is not an address, or a candidate that is not an INTEGER, raises 'value before any syscall for it.")
+        (note "An INTEGER is the one port to bind. A list or a Gen is walked by
+               `Gen flatten`, lazily, and each port is tried in turn until one
+               binds; a port in use (eaddrinuse) moves on to the next, any
+               other failure raises at once. When every candidate is in use the
+               eaddrinuse Err carries the ports tried, in order, as its detail.
+               0 lets the kernel choose, so a list ending in 0 always binds;
+               `local-port` reads the port bound.")
+        (note "An address no interface holds is a label `'io` Err from bind
+               (eaddrnotavail); a host that is not an address, or a candidate
+               that is not an INTEGER, raises `'value` before any syscall for
+               it.")
         (sample "(Socket tcp-listen-on \"127.0.0.1\" 8080)" "a listening fd on the loopback only")
         (sample "(Socket tcp-listen-on \"127.0.0.1\" (list 8080 (Gen range 9000 9010) 0))" "a listening fd on the first free port"))
       (def bl (if (null? backlog) 16 (first backlog)))
@@ -279,19 +303,26 @@
           (%sk-listen-first (g step) (g state) host bl () ()))))
 
     (method accept (self (param fd INTEGER "Listening file descriptor"))
-      (doc "Block until a client connects; the peer address is discarded (stat the fd's peer later if wanted)."
+      (doc "Block until a client connects; the peer address is discarded (stat
+            the fd's peer later if wanted)."
         (returns INTEGER "The connected client file descriptor")
         (sample "(Socket accept listen-fd)" "a client fd"))
       (def cfd (%sk-fold (ptr-call %c-accept fd 0 0)))
       (when (< cfd 0) (%sk-fail cfd 'accept fd ()))
       cfd)
 
-    (method tcp-connect (self (param host STRING "IPv4 dotted quad or IPv6 address, \"::1\" or \"fe80::1%en0\"")
+    (method tcp-connect (self (param host STRING "IPv4 dotted quad or IPv6
+                                                  address, `\"::1\"` or
+                                                  `\"fe80::1%en0\"`")
                               (param port INTEGER "Port to connect to")
-                              . (param from STRING "Local address to connect from, of host's family; default the system's choice"))
-      (doc "Open a TCP connection to host:port (no DNS -- addresses only; resolve and resolve-all find a name's)."
+                              . (param from STRING "Local address to connect from,
+                                                    of host's family; default the
+                                                    system's choice"))
+      (doc "Open a TCP connection to host:port (no DNS -- addresses only;
+            `resolve` and `resolve-all` find a name's)."
         (returns INTEGER "The connected file descriptor")
-        (note "A from no interface holds is a label 'io Err whose op is 'bind; one of the other family raises 'value.")
+        (note "A from no interface holds is a label `'io` Err whose op is
+               `'bind`; one of the other family raises `'value`.")
         (sample "(Socket tcp-connect \"127.0.0.1\" 8080)" "a connected fd")
         (sample "(Socket tcp-connect \"::1\" 8080)" "a connected fd"))
       (def src (if (null? from) () (first from)))
@@ -321,7 +352,9 @@
 
     (method send (self (param fd INTEGER "Connected file descriptor")
                        (param s STRING "Bytes to send"))
-      (doc "Send the whole string; raises on failure, a peer that has closed among them (epipe), where libc would otherwise end the process with SIGPIPE."
+      (doc "Send the whole string; raises on failure, a peer that has closed
+            among them (epipe), where libc would otherwise end the process with
+            SIGPIPE."
         (returns INTEGER "Bytes sent")
         (sample "(Socket send fd \"GET / HTTP/1.0\\r\\n\\r\\n\")" "18"))
       (def r (%sk-fold (ptr-call %c-send fd s (Str8 length s) %MSG-NOSIGNAL)))
@@ -331,7 +364,12 @@
     (method send-run (self (param fd INTEGER "Connected file descriptor")
                            (param s STRING "The bytes, NULs included")
                            (param n INTEGER "How many bytes of s to send"))
-      (doc "Send the first n BYTES of s -- the lossless door, as recv-run is: send measures its string to the first NUL, and a binary packet has NULs inside. THE COUNT IS YOUR CLAIM AND IS NOT CHECKED. Raises on failure, a peer that has closed among them (epipe), as send does."
+      (doc "Send the first n BYTES of s -- the lossless door, as `recv-run` is:
+            `send` measures its string to the first NUL, and a binary packet
+            has NULs inside.
+
+            THE COUNT IS YOUR CLAIM AND IS NOT CHECKED. Raises on failure, a
+            peer that has closed among them (epipe), as `send` does."
         (returns INTEGER "Bytes sent")
         (sample "(Socket send-run fd (first run) (rest run))" "the run's count, NUL bytes included"))
       (def r (%sk-fold (ptr-call %c-send fd s n %MSG-NOSIGNAL)))
@@ -340,7 +378,8 @@
 
     (method recv (self (param fd INTEGER "Connected file descriptor")
                        (param maxlen INTEGER "Maximum bytes to receive"))
-      (doc "Receive up to maxlen bytes as a string; nil at orderly EOF (the peer closed); raises on failure."
+      (doc "Receive up to maxlen bytes as a string; nil at orderly EOF (the
+            peer closed); raises on failure."
         (returns ANY "The received string, or nil at EOF")
         (sample "(Socket recv fd 4096)" "\"pong\", or nil once the peer has closed"))
       (def buf (int->ptr (ptr-call %c-malloc (+ maxlen 1))))
@@ -356,7 +395,12 @@
           s)))
 
     (method resolve (self (param name STRING "Hostname to resolve"))
-      (doc "The host's first IPv4 address as a dotted quad, via getaddrinfo (#412) -- the DNS door; the other methods take addresses. resolve-all answers every address, IPv6 among them. Raises a label 'io with the gai code when resolution fails, label 'value when the name has no IPv4 address."
+      (doc "The host's first IPv4 address as a dotted quad, via getaddrinfo
+            (#412) -- the DNS door; the other methods take addresses.
+
+            `resolve-all` answers every address, IPv6 among them. Raises a
+            label `'io` with the gai code when resolution fails, label `'value`
+            when the name has no IPv4 address."
         (returns STRING "A dotted quad, e.g. \"140.82.114.3\"")
         (sample "(Socket resolve \"localhost\")" "\"127.0.0.1\""))
       ; struct addrinfo: five 4-byte fields (ai_flags, ai_family @4,
@@ -397,11 +441,19 @@
         (Err raise (lit value) (Str8 append "Socket resolve: no IPv4 address for " name) ()))
       quad)
 
-    (method resolve-all (self (param name STRING "Hostname to resolve, or an address, which answers itself")
-                              . (param family SYMBOL "inet for IPv4 alone, inet6 for IPv6 alone; default both"))
-      (doc "Every address of a host, IPv4 and IPv6, in the order the system's resolver prefers them -- the order to try them in. Raises a label 'io with the gai code when resolution fails, a host with no address of the family among them."
+    (method resolve-all (self (param name STRING "Hostname to resolve, or an
+                                                  address, which answers itself")
+                              . (param family SYMBOL "inet for IPv4 alone, inet6 for
+                                                      IPv6 alone; default both"))
+      (doc "Every address of a host, IPv4 and IPv6, in the order the system's
+            resolver prefers them -- the order to try them in.
+
+            Raises a label `'io` with the gai code when resolution fails, a
+            host with no address of the family among them."
         (returns LIST "Addresses as text, each one tcp-connect takes")
-        (note "An IPv4 address asked for as inet6 is the system's to answer: Darwin gives its mapped form, \"::ffff:127.0.0.1\", Linux fails.")
+        (note "An IPv4 address asked for as `inet6` is the system's to answer:
+               Darwin gives its mapped form, `\"::ffff:127.0.0.1\"`, Linux
+               fails.")
         (example "(Socket resolve-all \"127.0.0.1\")" "(\"127.0.0.1\")")
         (example "(Socket resolve-all \"::1\" 'inet6)" "(\"::1\")")
         (sample "(Socket resolve-all \"localhost\")" "(\"::1\" \"127.0.0.1\")"))
@@ -414,9 +466,16 @@
       r)
 
     (method canonical-name (self (param name STRING "Hostname to look up"))
-      (doc "The canonical name the resolver gives for a host, via getaddrinfo with AI_CANONNAME -- for a short name the resolver can qualify, its fully qualified form. Answers nil when the resolver knows no such host, or knows no canonical name for it; raises a label 'io with the gai code when resolution fails otherwise."
+      (doc "The canonical name the resolver gives for a host, via getaddrinfo
+            with AI_CANONNAME -- for a short name the resolver can qualify, its
+            fully qualified form.
+
+            Answers nil when the resolver knows no such host, or knows no
+            canonical name for it; raises a label `'io` with the gai code when
+            resolution fails otherwise."
         (returns STRING "The canonical name, or nil")
-        (note "What it answers is the resolver's: a name it cannot qualify may come back as given.")
+        (note "What it answers is the resolver's: a name it cannot qualify may
+               come back as given.")
         (example "(str? (Socket canonical-name \"localhost\"))" "#t")
         (sample "(Socket canonical-name (Sys gethostname))" "\"mac.home\""))
       ; The hints are a zeroed struct addrinfo (eight words covers it on
@@ -449,7 +508,10 @@
 
     (method recv-bytes (self (param fd INTEGER "Connected file descriptor")
                             (param maxlen INTEGER "Maximum bytes to receive"))
-      (doc "Receive up to maxlen bytes as a BYTE LIST -- the lossless door (recv's string return truncates at the first NUL; this one carries binary intact, #374); nil at orderly EOF; raises on failure."
+      (doc "Receive up to maxlen bytes as a BYTE LIST -- the lossless door
+            (`recv`'s string return truncates at the first NUL; this one
+            carries binary intact, #374); nil at orderly EOF; raises on
+            failure."
         (returns ANY "Byte list (0-255 values), or nil at EOF")
         (sample "(Socket recv-bytes fd 4)" "(112 0 110 103), a NUL byte kept"))
       (def buf (int->ptr (ptr-call %c-malloc maxlen)))
@@ -467,7 +529,13 @@
 
     (method recv-run (self (param fd INTEGER "Connected file descriptor")
                           (param maxlen INTEGER "Maximum bytes to receive"))
-      (doc "Receive up to maxlen bytes as a RUN: (STRING . COUNT), the bytes in a string buffer and how many there are, NUL bytes included. No list is built, so a read costs a few objects whatever its size, where recv-bytes builds one pair a byte. Write a run with (File write fd (first r) (rest r)). nil at orderly EOF; raises on failure."
+      (doc "Receive up to maxlen bytes as a RUN: `(STRING . COUNT)`, the bytes
+            in a string buffer and how many there are, NUL bytes included.
+
+            No list is built, so a read costs a few objects whatever its size,
+            where `recv-bytes` builds one pair a byte. Write a run with
+            `(File write fd (first r) (rest r))`. nil at orderly EOF; raises on
+            failure."
         (returns ANY "(STRING . COUNT), or nil at EOF")
         (sample "(Socket recv-run fd 65536)" "(\"HTTP/1.1 200 OK...\" . 1460)"))
       (def region (str-make maxlen))
@@ -490,20 +558,27 @@
     ; so the module's %-globals budget stays flat.
 
     (method local-port (self (param fd INTEGER "A bound or listening file descriptor"))
-      (doc "The local port fd is bound to -- the one the kernel chose when the bind asked for port 0. TCP and UDP alike."
+      (doc "The local port fd is bound to -- the one the kernel chose when the
+            bind asked for port 0. TCP and UDP alike."
         (returns INTEGER "The bound port, host order")
         (sample "(Socket local-port (Socket tcp-listen 0))" "an ephemeral port, e.g. 52341"))
       (rest (%sk-end "getsockname" 'getsockname fd)))
 
     (method local (self (param fd INTEGER "A connected or bound file descriptor"))
-      (doc "The address at this end of a connection, through getsockname(2): what peer answers at the other end."
+      (doc "The address at this end of a connection, through getsockname(2):
+            what `peer` answers at the other end."
         (returns PAIR "(HOST . PORT)")
         (sample "(Socket local (Socket tcp-connect \"127.0.0.1\" 8080))" "(\"127.0.0.1\" . 52341)"))
       (%sk-end "getsockname" 'getsockname fd))
 
     (method shutdown (self (param fd INTEGER "Connected file descriptor")
                            . (param how SYMBOL "write (the default), read, or both"))
-      (doc "Close one direction of a connection, through shutdown(2): after write, the peer reads end of input while what it sends still arrives -- how a client says it has sent everything and waits for the answer. The descriptor stays open; close it after."
+      (doc "Close one direction of a connection, through shutdown(2): after
+            `write`, the peer reads end of input while what it sends still
+            arrives -- how a client says it has sent everything and waits for
+            the answer.
+
+            The descriptor stays open; close it after."
         (returns ANY "nil")
         (sample "(Socket shutdown fd)" "nil -- the peer's next read answers EOF"))
       (def h (if (null? how) (lit write) (first how)))
@@ -514,7 +589,9 @@
       ())
 
     (method peer (self (param fd INTEGER "A connected file descriptor"))
-      (doc "The address at the other end of a connection, through getpeername(2): its address, a dotted quad or IPv6 text, and its port. What a server that accepted the connection says it came from."
+      (doc "The address at the other end of a connection, through
+            getpeername(2): its address, a dotted quad or IPv6 text, and its
+            port. What a server that accepted the connection says it came from."
         (returns PAIR "(HOST . PORT)")
         (sample "(Socket peer (Socket accept lfd))" "(\"127.0.0.1\" . 52341)"))
       (%sk-end "getpeername" 'getpeername fd))
@@ -524,7 +601,9 @@
     ; budget flat.
 
     (method udp-bind (self (param port INTEGER "Port to bind (INADDR_ANY)"))
-      (doc "Create a UDP socket bound to port on all interfaces -- the receiving end. Read with (Socket recv-from fd n) for sender identity, or plain (Socket recv) when it does not matter."
+      (doc "Create a UDP socket bound to port on all interfaces -- the
+            receiving end. Read with `(Socket recv-from fd n)` for sender
+            identity, or plain `(Socket recv)` when it does not matter."
         (returns INTEGER "The bound datagram file descriptor")
         (sample "(Socket udp-bind 9999)" "a bound fd"))
       (def fd (%sk-fold (ptr-call %c-socket %AF-INET 2 0)))
@@ -537,7 +616,11 @@
 
     (method udp-connect (self (param host STRING "Dotted-quad IPv4 address")
                               (param port INTEGER "Destination port"))
-      (doc "Create a CONNECTED UDP socket: the peer address is fixed once, and the plain (Socket send)/(Socket recv) pair then works datagram-wise -- the request/reply pattern. For unconnected sends use (Socket send-to)."
+      (doc "Create a CONNECTED UDP socket: the peer address is fixed once, and
+            the plain `(Socket send)`/`(Socket recv)` pair then works
+            datagram-wise -- the request/reply pattern.
+
+            For unconnected sends use `(Socket send-to)`."
         (returns INTEGER "The connected datagram file descriptor")
         (sample "(Socket udp-connect \"127.0.0.1\" 9999)" "a connected fd"))
       (def fd (%sk-fold (ptr-call %c-socket %AF-INET 2 0)))
@@ -563,7 +646,9 @@
 
     (method recv-from (self (param fd INTEGER "Bound datagram file descriptor")
                             (param maxlen INTEGER "Maximum bytes to receive"))
-      (doc "Block for one datagram; return it WITH the sender's identity. Like recv, the payload string truncates at the first NUL byte (ptr->str) -- fine for text protocols."
+      (doc "Block for one datagram; return it WITH the sender's identity. Like
+            `recv`, the payload string truncates at the first NUL byte
+            (`ptr->str`) -- fine for text protocols."
         (returns PAIR "(payload . (host . port))")
         (sample "(Socket recv-from fd 4096)" "(\"ping\" . (\"127.0.0.1\" . 51234))"))
       (def buf (int->ptr (ptr-call %c-malloc (+ maxlen 1))))
@@ -592,10 +677,14 @@
       (pair payload sender))
 
     (method send-to-run (self (param fd INTEGER "Datagram file descriptor")
-                              (param run PAIR "The datagram: (STRING . COUNT), NUL bytes included")
+                              (param run PAIR "The datagram:
+                                               `(STRING . COUNT)`, NUL bytes
+                                               included")
                               (param host STRING "Dotted-quad IPv4 destination")
                               (param port INTEGER "Destination port"))
-      (doc "Send one datagram of a run's COUNT bytes to host:port -- send-to for binary protocols, DNS and TFTP among them, whose packets carry NUL bytes a string's length stops at."
+      (doc "Send one datagram of a run's COUNT bytes to host:port -- `send-to`
+            for binary protocols, DNS and TFTP among them, whose packets carry
+            NUL bytes a string's length stops at."
         (returns INTEGER "Bytes sent")
         (sample "(Socket send-to-run fd (pair packet 33) \"127.0.0.1\" 53)" "33"))
       (def addr (%make-sockaddr-in port host))
@@ -606,7 +695,11 @@
 
     (method recv-from-run (self (param fd INTEGER "Bound datagram file descriptor")
                                 (param maxlen INTEGER "Maximum bytes to receive"))
-      (doc "Block for one datagram; return it as a run, (STRING . COUNT), NUL bytes included, WITH the sender's identity -- recv-from for binary protocols. A reply goes back with (Socket send-to-run fd run host port)."
+      (doc "Block for one datagram; return it as a run, `(STRING . COUNT)`, NUL
+            bytes included, WITH the sender's identity -- `recv-from` for
+            binary protocols.
+
+            A reply goes back with `(Socket send-to-run fd run host port)`."
         (returns PAIR "((STRING . COUNT) . (host . port))")
         (sample "(Socket recv-from-run fd 512)" "((\"...\" . 33) . (\"127.0.0.1\" . 51234))"))
       (def region (str-make (if (< maxlen 1) 1 maxlen)))
@@ -636,8 +729,10 @@
     ; with a length byte, like sockaddr_in). accept/send/recv/close are
     ; the same methods TCP uses.
 
-    (method %sockaddr-un (self (param path STRING "Filesystem socket path (under 100 bytes)"))
-      (doc "Build a malloc'd sockaddr_un for path -- the caller frees. Raises a label 'value past 99 bytes (the struct's path field is 104)."
+    (method %sockaddr-un (self (param path STRING "Filesystem socket path (under
+                                                   100 bytes)"))
+      (doc "Build a malloc'd sockaddr_un for path -- the caller frees. Raises a
+            label `'value` past 99 bytes (the struct's path field is 104)."
         (returns POINTER "The packed address (110 bytes)")
         (sample "(Socket %sockaddr-un \"/tmp/app.sock\")" "the address of a sockaddr_un for /tmp/app.sock, to free after the call"))
       (def plen (Str8 length path))
@@ -656,7 +751,11 @@
 
     (method unix-listen (self (param path STRING "Filesystem socket path to create")
                               . (param backlog INTEGER "Listen backlog; default 16"))
-      (doc "Create a unix-domain stream server socket at path: socket + bind + listen. The path must not already exist (bind refuses) -- unlink a stale one first; accept/send/recv/close are shared with TCP."
+      (doc "Create a unix-domain stream server socket at path: socket + bind +
+            listen.
+
+            The path must not already exist (bind refuses) -- unlink a stale
+            one first; `accept`/`send`/`recv`/`close` are shared with TCP."
         (returns INTEGER "The listening file descriptor")
         (sample "(Socket unix-listen \"/tmp/app.sock\")" "a listening fd"))
       (def fd (%sk-fold (ptr-call %c-socket 1 %SOCK-STREAM 0)))
@@ -669,7 +768,8 @@
       (when (< lr 0) (do (ptr-call %c-close fd) (%sk-fail lr 'listen path ())))
       fd)
 
-    (method unix-connect (self (param path STRING "Filesystem socket path to connect to"))
+    (method unix-connect (self (param path STRING "Filesystem socket path to
+                                                   connect to"))
       (doc "Open a unix-domain stream connection to the socket at path."
         (returns INTEGER "The connected file descriptor")
         (sample "(Socket unix-connect \"/tmp/app.sock\")" "a connected fd"))
@@ -685,7 +785,12 @@
     ; the pair udp-bind and udp-connect make for IPv4.
 
     (method unix-dgram-bind (self (param path STRING "Filesystem socket path to create"))
-      (doc "Create a unix-domain datagram socket bound at path -- the receiving end, as a syslog daemon's /dev/log is. The path must not already exist (bind refuses) -- unlink a stale one first. Read with (Socket recv) or (Socket recv-run): each read takes one datagram."
+      (doc "Create a unix-domain datagram socket bound at path -- the receiving
+            end, as a syslog daemon's /dev/log is.
+
+            The path must not already exist (bind refuses) -- unlink a stale
+            one first. Read with `(Socket recv)` or `(Socket recv-run)`: each
+            read takes one datagram."
         (returns INTEGER "The bound datagram file descriptor")
         (sample "(Socket unix-dgram-bind \"/tmp/log.sock\")" "a bound fd"))
       (def fd (%sk-fold (ptr-call %c-socket 1 2 0)))
@@ -696,8 +801,13 @@
       (ptr-call %c-free addr)
       fd)
 
-    (method unix-dgram-connect (self (param path STRING "Filesystem socket path to send to"))
-      (doc "Create a unix-domain datagram socket CONNECTED to path: (Socket send) or (Socket send-run) then delivers one datagram a call, as syslog(3) writes to /dev/log. Connecting where nothing is bound is a structured failure."
+    (method unix-dgram-connect (self (param path STRING "Filesystem socket path to send
+                                                         to"))
+      (doc "Create a unix-domain datagram socket CONNECTED to path:
+            `(Socket send)` or `(Socket send-run)` then delivers one datagram a
+            call, as syslog(3) writes to /dev/log.
+
+            Connecting where nothing is bound is a structured failure."
         (returns INTEGER "The connected datagram file descriptor")
         (sample "(Socket unix-dgram-connect \"/dev/log\")" "a connected fd"))
       (def fd (%sk-fold (ptr-call %c-socket 1 2 0)))
@@ -709,7 +819,10 @@
       fd)))
 
 (doc (provide x/sys/socket Socket)
-  (note "First consumer: x/logo/serve.x (whose Darwin-only constants this replaces). Recv truncates at the first NUL byte (ptr->str) -- fine for text protocols; recv-bytes is the lossless byte-list door (#374).")
+  (note "First consumer: x/logo/serve.x (whose Darwin-only constants this
+         replaces). Recv truncates at the first NUL byte (`ptr->str`) -- fine
+         for text protocols; `recv-bytes` is the lossless byte-list door
+         (#374).")
   (example "(null? (Socket close -1))" "#t")
   (sample "(Socket tcp-connect \"127.0.0.1\" 8080)" "a connected fd")
   "Blocking TCP, IPv4 and IPv6, on the Socket class, over libc FFI.")

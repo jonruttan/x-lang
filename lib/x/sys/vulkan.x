@@ -122,9 +122,13 @@
 (def %vk-word (fn (_ s) (ptr-ref-word (str->ptr s) 0)))
 
 (def-class Vulkan ()
-  (doc "Buffers the GPU and x share, and grid forms compiled to SPIR-V and run over them, through the host's Vulkan library loaded with dlopen."
-    (note "The module loads on any host; available? answers #f with no Vulkan library, with no device of version 1.3, and on a 4-byte word, and the other messages raise a label 'io there.")
-    (note "A software device answers available? as a GPU does: where lavapipe is the only device, kernels run on the processor.")
+  (doc "Buffers the GPU and x share, and grid forms compiled to SPIR-V and run
+        over them, through the host's Vulkan library loaded with dlopen."
+    (note "The module loads on any host; `available?` answers `#f` with no
+           Vulkan library, with no device of version 1.3, and on a 4-byte word,
+           and the other messages raise a label `'io` there.")
+    (note "A software device answers `available?` as a GPU does: where lavapipe
+           is the only device, kernels run on the processor.")
     (example "(boolean? (Vulkan available?))" "#t")
     (see available?) (see buffer) (see run))
   (static
@@ -137,13 +141,16 @@
     (%once 1)
 
     (method %rank (self (param kind INTEGER "A device's type, as Vulkan numbers them"))
-      (doc "How soon a device of that type is taken, the lowest first: a discrete GPU, an integrated one, a virtual one, a software device, any other."
+      (doc "How soon a device of that type is taken, the lowest first: a
+            discrete GPU, an integrated one, a virtual one, a software device,
+            any other."
         (returns INTEGER "0 to 4")
         (example "(List map (fn (_ k) (Vulkan %rank k)) (list 2 1 3 4 0))" "(0 1 2 3 4)"))
       (match ((int= kind 2) 0) ((int= kind 1) 1) ((int= kind 3) 2) ((int= kind 4) 3) (#t 4)))
 
     (method %compute-family (self (param physical INTEGER "A physical device"))
-      (doc "The first of the device's queue families that runs compute work, or nil when none does."
+      (doc "The first of the device's queue families that runs compute work, or
+            nil when none does."
         (returns INTEGER|NIL "The family's index")
         (sample "(Vulkan %compute-family physical)" "0"))
       (def count (%vk-room 8))
@@ -158,7 +165,9 @@
           (#t (find (int+ i 1))))))
 
     (method %pick (self (param instance INTEGER "The instance"))
-      (doc "The device to use: of those of version 1.3 with a compute queue, the one whose type ranks first. Answers (PHYSICAL FAMILY NAME), or nil when there is none."
+      (doc "The device to use: of those of version 1.3 with a compute queue,
+            the one whose type ranks first. Answers `(PHYSICAL FAMILY NAME)`,
+            or nil when there is none."
         (returns LIST "The physical device, its compute queue family and its name")
         (sample "(Vulkan %pick instance)" "(a device 0 \"llvmpipe (LLVM 17.0.6, 256 bits)\")"))
       (def count (%vk-room 8))
@@ -183,7 +192,10 @@
         ()))
 
     (method %open (self)
-      (doc "The instance, the device picked, and what a run needs of it, made now: (INSTANCE PHYSICAL DEVICE QUEUE FAMILY COMMANDS NAME MEMORY LAYOUTS POOL), or 0 when this host has no device to use."
+      (doc "The instance, the device picked, and what a run needs of it, made
+            now:
+            `(INSTANCE PHYSICAL DEVICE QUEUE FAMILY COMMANDS NAME MEMORY LAYOUTS POOL)`,
+            or 0 when this host has no device to use."
         (returns LIST|INTEGER "The state, or 0")
         (sample "(Vulkan %open)" "the state"))
       (if (if (int= %word-size 8) (not (null? (%vk-handle))) #f)
@@ -203,7 +215,8 @@
 
     (method %open-device (self (param instance INTEGER "The instance")
                                (param picked LIST "A device from %pick"))
-      (doc "The picked device opened: its queue, its command pool and a command buffer from it, and its memory types."
+      (doc "The picked device opened: its queue, its command pool and a command
+            buffer from it, and its memory types."
         (returns LIST|INTEGER "The state, or 0 when the device does not open")
         (sample "(Vulkan %open-device instance picked)" "the state"))
       (def physical (first picked))
@@ -237,7 +250,8 @@
         (do (%vk-call "vkDestroyInstance" instance ()) 0)))
 
     (method %state (self)
-      (doc "The device's state, or 0 when this host has no device to use. It is made the first time it is asked for and kept for the process."
+      (doc "The device's state, or 0 when this host has no device to use. It is
+            made the first time it is asked for and kept for the process."
         (returns LIST|INTEGER "The state, or 0")
         (sample "(Vulkan %state)" "the state"))
       (when (null? (first %vk-state))
@@ -266,8 +280,10 @@
       (List ref 6 (Vulkan %need-state)))
 
     (method %memory-type (self (param state LIST "The state")
-                               (param allowed INTEGER "The memory types a buffer may use, a bit each"))
-      (doc "A memory type the processor sees and need not flush, of those allowed: one the processor also caches when there is one."
+                               (param allowed INTEGER "The memory types a buffer may
+                                                       use, a bit each"))
+      (doc "A memory type the processor sees and need not flush, of those
+            allowed: one the processor also caches when there is one."
         (returns INTEGER "The type's index; raises a label 'io when there is none")
         (sample "(Vulkan %memory-type state 15)" "1"))
       (def memory (str->ptr (List ref 7 state)))
@@ -289,7 +305,8 @@
 
     (method buffer (self (param bytes INTEGER "The buffer's length in bytes, above 0"))
       (doc "A buffer of that many zero bytes that the GPU and x both address."
-        (returns STRING "The buffer, a record of its handles; give it back with release")
+        (returns STRING "The buffer, a record of its handles; give it back with
+                         `release`")
         (sample "(Vulkan buffer 4096)" "a buffer"))
       (def state (Vulkan %need-state))
       (def device (List ref 2 state))
@@ -316,21 +333,31 @@
       (%vk-struct 32 (list (list 0 8 handle) (list 8 8 memory) (list 16 8 (%vk-word out)) (list 24 8 bytes))))
 
     (method pointer (self (param buf STRING "A buffer from buffer"))
-      (doc "The buffer's bytes: what x reads and writes, and what a kernel bound to the buffer sees."
-        (returns POINTER "The first byte; it stays where it is until the buffer is released")
+      (doc "The buffer's bytes: what x reads and writes, and what a kernel
+            bound to the buffer sees."
+        (returns POINTER "The first byte; it stays where it is until the buffer
+                          is released")
         (sample "(ptr-ref-word (Vulkan pointer buf) 0)" "the buffer's first word"))
       (int->ptr (ptr-ref-word (str->ptr buf) 16)))
 
     (method %kernel (self (param form LIST "A grid form")
                           (param name STRING "The kernel's name"))
-      (doc "A pipeline that runs a grid form: (PLAN NAME COMPILED), the form's plan and a cell of what it has been compiled to, by shape of grid. Nothing is compiled until a step is made of it. Raises a label 'value for a form that is not a grid form."
+      (doc "A pipeline that runs a grid form: `(PLAN NAME COMPILED)`, the
+            form's plan and a cell of what it has been compiled to, by shape of
+            grid.
+
+            Nothing is compiled until a step is made of it. Raises a label
+            `'value` for a form that is not a grid form."
         (returns LIST "The pipeline; give it back with release")
         (sample "(Vulkan %kernel (lit (fn (_ a) (f32-set! a at-x (f* (f32-ref a at-x) (f32-ref a at-x))))) \"square\")" "a pipeline"))
       (list (grid-form-plan form) name (pair () ())))
 
     (method %layout (self (param state LIST "The state")
                           (param count INTEGER "How many buffers a kernel has"))
-      (doc "The layouts of a kernel of that many buffers, made the first time they are asked for: (SET-LAYOUT . PIPELINE-LAYOUT), each buffer a storage buffer at the binding of its place, and two words of push constants."
+      (doc "The layouts of a kernel of that many buffers, made the first time
+            they are asked for: `(SET-LAYOUT . PIPELINE-LAYOUT)`, each buffer a
+            storage buffer at the binding of its place, and two words of push
+            constants."
         (returns LIST "The descriptor set layout and the pipeline layout")
         (sample "(Vulkan %layout state 3)" "the layouts"))
       (def cell (List ref 8 state))
@@ -365,8 +392,11 @@
 
     (method %shape (self (param pipeline LIST "A pipeline from %kernel")
                          (param height INTEGER "The grid's points down"))
-      (doc "The group a kernel is compiled with for a grid of that height: (NAME ACROSS DOWN). A form with a team has a group to a point, 32 by 1; a row is covered 64 by 1, any other grid 8 by 8."
-        (returns LIST "The shape's name, team, row or block, and a group's threads across and down")
+      (doc "The group a kernel is compiled with for a grid of that height:
+            `(NAME ACROSS DOWN)`. A form with a team has a group to a point, 32
+            by 1; a row is covered 64 by 1, any other grid 8 by 8."
+        (returns LIST "The shape's name, team, row or block, and a group's
+                       threads across and down")
         (example "(Vulkan %shape (Vulkan %kernel (lit (fn (_ a) (i32-set! a at-x at-y))) \"place\") 1)" "('row 64 1)"))
       (match
         ((List ref 4 (first pipeline)) (lit (team 32 1)))
@@ -375,7 +405,11 @@
 
     (method %compiled (self (param pipeline LIST "A pipeline from %kernel")
                             (param shape LIST "A shape from %shape"))
-      (doc "The kernel compiled for a shape of grid, kept after the first time: (PIPELINE . MODULE), Vulkan's pipeline and the shader module it was made from. Raises a label 'io when the device refuses the module."
+      (doc "The kernel compiled for a shape of grid, kept after the first time:
+            `(PIPELINE . MODULE)`, Vulkan's pipeline and the shader module it
+            was made from.
+
+            Raises a label `'io` when the device refuses the module."
         (returns LIST "The compiled pipeline and its module")
         (sample "(Vulkan %compiled pipeline (Vulkan %shape pipeline 1))" "the compiled kernel"))
       (def cell (List ref 2 pipeline))
@@ -413,10 +447,17 @@
     ; groups to run across and down, and the grid's width and height as the
     ; push constants, nil for a form with a team.
     (method %step (self (param pipeline LIST "A pipeline from %kernel")
-                        (param buffers LIST "The buffers the kernel reads and writes, in the order of the form's parameters")
+                        (param buffers LIST "The buffers the kernel reads and
+                                             writes, in the order of the form's
+                                             parameters")
                         (param width INTEGER "The grid's points across, above 0")
                         (param height INTEGER "The grid's points down, above 0"))
-      (doc "A kernel's run made ready for %run-steps, the kernel compiled for the grid's shape the first time. Raises a label 'value when the buffers are not as many as the form's, and when the grid takes more groups than a device runs, 65535 either way."
+      (doc "A kernel's run made ready for `%run-steps`, the kernel compiled for
+            the grid's shape the first time.
+
+            Raises a label `'value` when the buffers are not as many as the
+            form's, and when the grid takes more groups than a device runs,
+            65535 either way."
         (returns LIST "The step")
         (sample "(Vulkan %step pipeline (list buf) 1024 1)" "a step"))
       (def state (Vulkan %need-state))
@@ -445,7 +486,8 @@
                            (param from-access INTEGER "How it wrote")
                            (param to-stage INTEGER "The stages that read or write next")
                            (param to-access INTEGER "How they do"))
-      (doc "Record a memory barrier: what the first stage wrote is there for the next to read."
+      (doc "Record a memory barrier: what the first stage wrote is there for
+            the next to read."
         (returns ANY "nil")
         (sample "(Vulkan %barrier commands 2048 64 2048 96)" "nil"))
       (def barrier
@@ -461,9 +503,17 @@
     ; between runs, and the buffers must be held as long as the pass is.
     (method %record (self (param commands INTEGER "A command buffer")
                           (param steps LIST "Steps from %step, at least one")
-                          (param flags INTEGER "How the command buffer is to be used: %once, or 0 to submit it again"))
-      (doc "Record the steps' kernels into the command buffer in order, each seeing what those before it wrote, with a descriptor set for each step from a pool made for them. Raises a label 'io when the device makes no pool."
-        (returns PAIR "(POOL . RESULT): the descriptor pool, for the caller to destroy when the commands are done with, and Vulkan's result")
+                          (param flags INTEGER "How the command buffer is to be
+                                                used: `%once`, or 0 to submit it
+                                                again"))
+      (doc "Record the steps' kernels into the command buffer in order, each
+            seeing what those before it wrote, with a descriptor set for each
+            step from a pool made for them.
+
+            Raises a label `'io` when the device makes no pool."
+        (returns PAIR "`(POOL . RESULT)`: the descriptor pool, for the caller
+                       to destroy when the commands are done with, and Vulkan's
+                       result")
         (sample "(Vulkan %record commands (list step) (Vulkan %once))" "the pool and 0"))
       (def state (Vulkan %need-state))
       (def device (List ref 2 state))
@@ -525,7 +575,8 @@
             made))))
 
     (method %submit (self (param commands INTEGER "A command buffer, recorded"))
-      (doc "Submit the command buffer to the device's queue and wait until the device has finished it."
+      (doc "Submit the command buffer to the device's queue and wait until the
+            device has finished it."
         (returns INTEGER "Vulkan's result, 0 when the run completed")
         (sample "(Vulkan %submit commands)" "0"))
       (def queue (List ref 3 (Vulkan %need-state)))
@@ -536,7 +587,9 @@
         (if (%vk-ok? sent) (%vk-call "vkQueueWaitIdle" queue) sent)))
 
     (method %run-steps (self (param steps LIST "Steps from %step, at least one"))
-      (doc "Run the steps' kernels in order in one command buffer, each seeing what those before it wrote, and wait until the device has finished them all. Raises a label 'io when the device refuses the run."
+      (doc "Run the steps' kernels in order in one command buffer, each seeing
+            what those before it wrote, and wait until the device has finished
+            them all. Raises a label `'io` when the device refuses the run."
         (returns ANY "nil")
         (sample "(Vulkan %run-steps (list step))" "nil, every step's kernel run"))
       (def state (Vulkan %need-state))
@@ -548,8 +601,11 @@
       ())
 
     (method %pass (self (param steps LIST "Steps from %step, at least one"))
-      (doc "The steps recorded once into a command buffer of their own, to run in order each time %pass-run is asked. Raises a label 'io when the device refuses the recording."
-        (returns LIST "The pass, (COMMANDS POOL): the command buffer and its descriptor pool; give it back with %pass-done")
+      (doc "The steps recorded once into a command buffer of their own, to run
+            in order each time `%pass-run` is asked. Raises a label `'io` when
+            the device refuses the recording."
+        (returns LIST "The pass, `(COMMANDS POOL)`: the command buffer and its
+                       descriptor pool; give it back with `%pass-done`")
         (sample "(Vulkan %pass (list step))" "a pass"))
       (def state (Vulkan %need-state))
       (def device (List ref 2 state))
@@ -567,14 +623,18 @@
       pass)
 
     (method %pass-run (self (param pass LIST "A pass from %pass"))
-      (doc "Run the pass's steps in order and wait until the device has finished them all. Raises a label 'io when the device refuses the run."
+      (doc "Run the pass's steps in order and wait until the device has
+            finished them all. Raises a label `'io` when the device refuses the
+            run."
         (returns ANY "nil")
         (sample "(Vulkan %pass-run pass)" "nil, every step's kernel run"))
       (%vk-need (Vulkan %submit (first pass)) "run")
       ())
 
     (method %pass-done (self (param pass LIST "A pass from %pass"))
-      (doc "Give the pass's command buffer and descriptor pool back to the device. The pass must not be run afterwards; its buffers are the caller's still."
+      (doc "Give the pass's command buffer and descriptor pool back to the
+            device. The pass must not be run afterwards; its buffers are the
+            caller's still."
         (returns ANY "nil")
         (sample "(Vulkan %pass-done pass)" "nil"))
       (def state (Vulkan %need-state))
@@ -584,16 +644,24 @@
       ())
 
     (method run (self (param pipeline LIST "A pipeline from %kernel")
-                      (param buffers LIST "The buffers the kernel reads and writes, in the order of the form's parameters")
+                      (param buffers LIST "The buffers the kernel reads and
+                                           writes, in the order of the form's
+                                           parameters")
                       (param width INTEGER "The grid's points across, above 0")
                       (param height INTEGER "The grid's points down, above 0"))
-      (doc "Run the pipeline's kernel once for each point of the width by height grid, with the buffers bound in order, and wait until the device has finished. Raises a label 'io when the device refuses the run."
+      (doc "Run the pipeline's kernel once for each point of the width by
+            height grid, with the buffers bound in order, and wait until the
+            device has finished.
+
+            Raises a label `'io` when the device refuses the run."
         (returns ANY "nil")
         (sample "(Vulkan run pipeline (list buf) 1024 1)" "nil, the kernel run on 1024 points"))
       (Vulkan %run-steps (list (Vulkan %step pipeline buffers width height))))
 
-    (method release (self (param x STRING|LIST "A buffer from buffer, or a pipeline from %kernel"))
-      (doc "Give a buffer or a pipeline back to the device. A buffer's pointer, and the pipeline, must not be used afterwards."
+    (method release (self (param x STRING|LIST "A buffer from buffer, or a
+                                                pipeline from `%kernel`"))
+      (doc "Give a buffer or a pipeline back to the device. A buffer's pointer,
+            and the pipeline, must not be used afterwards."
         (returns ANY "nil")
         (sample "(Vulkan release buf)" "nil"))
       (def device (List ref 2 (Vulkan %need-state)))
@@ -611,4 +679,5 @@
 
 (doc (provide x/sys/vulkan Vulkan)
   (example "(boolean? (Vulkan available?))" "#t")
-  "Buffers shared with the GPU, and grid forms compiled to SPIR-V and run over them, through the host's Vulkan library over the dlopen FFI.")
+  "Buffers shared with the GPU, and grid forms compiled to SPIR-V and run over
+   them, through the host's Vulkan library over the dlopen FFI.")

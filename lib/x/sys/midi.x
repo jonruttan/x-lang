@@ -34,16 +34,23 @@
 (import x/core/doors ffi-dlopen ffi-dlsym image-transient! ptr->int ptr->str ptr-call ptr-ref ptr-ref-word str->ptr str-make)
 
 (def-class Midi ()
-  (doc "A MIDI input: a descriptor that delivers a device's bytes, and its messages decoded."
-    (note "On Linux a device is a raw MIDI node under /dev/snd. On macOS it is a CoreMIDI source, its packets written to a pipe by a native read callback that never enters the interpreter.")
-    (note "A message is (note-on CH NOTE VEL), (note-off CH NOTE VEL), (poly-pressure CH NOTE V), (cc CH N V), (program CH N), (pressure CH V) or (bend CH V), CH 1 to 16 and V of a bend -8192 to 8191. A note-on of velocity 0 is a note-off.")
+  (doc "A MIDI input: a descriptor that delivers a device's bytes, and its
+        messages decoded."
+    (note "On Linux a device is a raw MIDI node under /dev/snd. On macOS it is
+           a CoreMIDI source, its packets written to a pipe by a native read
+           callback that never enters the interpreter.")
+    (note "A message is `(note-on CH NOTE VEL)`, `(note-off CH NOTE VEL)`,
+           `(poly-pressure CH NOTE V)`, `(cc CH N V)`, `(program CH N)`,
+           `(pressure CH V)` or `(bend CH V)`, CH 1 to 16 and V of a bend -8192
+           to 8191. A note-on of velocity 0 is a note-off.")
     (example "(Midi decode (list 144 60 100 60 0))" "(('note-on 1 60 100) ('note-off 1 60 0))")
     (see devices) (see open) (see decode))
   (doc (fd -1) "The descriptor the bytes arrive on: what Sys poll waits on"
     (example "((new Midi) fd)" "-1"))
   (doc (name "") "The device's name, as devices gives it"
     (example "((new Midi name \"keys\") name)" "\"keys\""))
-  (doc (pending ()) "The decoder's state between reads: the running status and the data bytes of a message not yet whole"
+  (doc (pending ()) "The decoder's state between reads: the running status and
+                     the data bytes of a message not yet whole"
     (example "(null? ((new Midi) pending))" "#t"))
   (doc (writer -1) "macOS: the pipe's write end, the callback's; -1 on Linux"
     (example "((new Midi) writer)" "-1"))
@@ -55,7 +62,8 @@
     (example "(null? ((new Midi) stub))" "#t"))
 
   (method messages (self)
-    (doc "The messages that have come since the last call, without waiting: nil when none has."
+    (doc "The messages that have come since the last call, without waiting: nil
+          when none has."
       (returns LIST "Messages, in the order they came")
       (sample "(m messages)" "(('note-on 1 60 100))"))
     (def got (Midi %drain (self fd) ()))
@@ -81,7 +89,8 @@
     (%utf8 134217984)
 
     (method devices (self)
-      (doc "The MIDI inputs there are, by name: a raw MIDI node's path on Linux, a source's display name on macOS."
+      (doc "The MIDI inputs there are, by name: a raw MIDI node's path on
+            Linux, a source's display name on macOS."
         (returns LIST "Names, for open")
         (sample "(Midi devices)" "(\"/dev/snd/midiC1D0\") on Linux, (\"Keystation 49\") on macOS"))
       (match
@@ -94,13 +103,15 @@
         (#t ())))
 
     (method open (self (param name STRING "A device, as devices names it"))
-      (doc "Open a MIDI input. Raises a label 'io when there is no such device or it cannot be opened."
+      (doc "Open a MIDI input. Raises a label `'io` when there is no such
+            device or it cannot be opened."
         (returns Midi "The input; poll its fd, then take its messages")
         (sample "(Midi open \"/dev/snd/midiC1D0\")" "an input"))
       (if os-darwin? (Midi %open-core name) (Midi %open-raw name)))
 
     (method decode (self (param bytes LIST "Byte values, as a device sends them"))
-      (doc "The messages in BYTES, which start a stream: running status kept, real-time bytes and system messages passed over."
+      (doc "The messages in BYTES, which start a stream: running status kept,
+            real-time bytes and system messages passed over."
         (returns LIST "Messages, in order")
         (example "(Midi decode (list 144 60 100 64 90 128 60 0))" "(('note-on 1 60 100) ('note-on 1 64 90) ('note-off 1 60 0))")
         (example "(Midi decode (list 185 7 100 224 0 64 248 201 5))" "(('cc 10 7 100) ('bend 1 0) ('program 10 5))"))
@@ -250,4 +261,5 @@
 (doc (provide x/sys/midi Midi)
   (example "(Midi decode (list 153 36 127))" "(('note-on 10 36 127))")
   (sample "(Midi devices)" "the MIDI inputs there are, by name")
-  "MIDI input: a keyboard's bytes on a descriptor, through raw MIDI on Linux and CoreMIDI on macOS, and its messages decoded.")
+  "MIDI input: a keyboard's bytes on a descriptor, through raw MIDI on Linux
+   and CoreMIDI on macOS, and its messages decoded.")

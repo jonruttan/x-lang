@@ -114,9 +114,13 @@
 (def collect-tick! (fn (_) (collect-ticks! 1)))
 
 (doc (provide x/sys/collect collect-tick! collect-ticks! collect-now! collect-reset! collect-step!)
-  (note "Collects once the heap has doubled since the last collect, and grown by at least three million objects; the heap is counted at an interval that adapts to how fast it grows a tick.")
-  (note "A tick is a few objects at most between counts: a pair read, an add and a compare.")
+  (note "Collects once the heap has doubled since the last collect, and grown
+         by at least three million objects; the heap is counted at an interval
+         that adapts to how fast it grows a tick.")
+  (note "A tick is a few objects at most between counts: a pair read, an add
+         and a compare.")
   (see Heap/collect)
   (example "(do (import x/sys/collect collect-step!) (let ((was (collect-step! 5))) (collect-step! was)))" "5")
   (sample "(def loop (fn (self n) (unless (= n 0) (collect-tick!) (self (- n 1)))))" "a loop whose garbage the pacer collects as it runs")
-  "Collecting while a program runs: collect-tick! where work repeats, and the pacer runs (Heap collect) once the heap has doubled since the last.")
+  "Collecting while a program runs: `collect-tick!` where work repeats, and the
+   pacer runs `(Heap collect)` once the heap has doubled since the last.")

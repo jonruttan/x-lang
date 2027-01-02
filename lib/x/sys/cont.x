@@ -25,8 +25,10 @@
 (import x/core/doors int+ int- int->ptr int< obj->ptr ptr->int ptr->obj ptr-ref-word type-make type-make-instance)
 
 (def-class Cont ()
-  (doc "A continuation the collector can see into: call/cc with the captured frames' roots marked while it waits."
-    (note "(Cont capture f) replaces (call/cc f) wherever a continuation outlives the frames that captured it -- a generator, a coroutine.")
+  (doc "A continuation the collector can see into: `call/cc` with the captured
+        frames' roots marked while it waits."
+    (note "`(Cont capture f)` replaces `(call/cc f)` wherever a continuation
+           outlives the frames that captured it -- a generator, a coroutine.")
     (example "(Cont capture (fn (_ k) (k 1)))" "1"))
   (static
     (%callcc (prim-ref (lit ctrl) (lit call/cc)))
@@ -36,8 +38,10 @@
     (%data-off (* %obj-meta-len %word-size))
     (%type-cell (pair () ()) "The marker type, made on the first capture")
 
-    (method capture (self (param f CALLABLE "Receives the continuation, a procedure of the value to pass"))
-      (doc "call/cc, with the captured frames' roots marked while the continuation waits."
+    (method capture (self (param f CALLABLE "Receives the continuation, a
+                                             procedure of the value to pass"))
+      (doc "`call/cc`, with the captured frames' roots marked while the
+            continuation waits."
         (returns ANY "What f answers, or the value the continuation was invoked with")
         (example "(Cont capture (fn (_ k) 7))" "7")
         (example "(Cont capture (fn (_ k) (k 5) 9))" "5"))
@@ -115,6 +119,7 @@
           (chain (->int (first d))))))))
 
 (doc (provide x/sys/cont Cont)
-  (note "The engine's call/cc stays bare; this is the door for a continuation that waits -- a generator, a coroutine.")
+  (note "The engine's `call/cc` stays bare; this is the door for a continuation
+         that waits -- a generator, a coroutine.")
   (example "(+ 1 (Cont capture (fn (_ k) (k 2) 10)))" "3")
   "Continuations whose captured frames' roots the collector marks while they wait.")

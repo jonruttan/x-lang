@@ -33,8 +33,14 @@
 (import x/platform/syscall file-modes syscall-id)
 
 (def-class Pty ()
-  (doc "A pseudo-terminal: (Pty open) a master and the slave's path, (Pty window! fd cols rows) its size, (Pty attach! path cols rows) a forked child's controlling terminal, (Pty fork cols rows) the three together as forkpty(3) does, and (Pty spawn program args cols rows) a program run on one."
-    (note "The master answers as given, blocking: a poll loop makes it non-blocking with (Sys nonblock! master), which reaches fcntl as a syscall for the reason window! reaches ioctl as one.")
+  (doc "A pseudo-terminal: `(Pty open)` a master and the slave's path,
+        `(Pty window! fd cols rows)` its size, `(Pty attach! path cols rows)` a
+        forked child's controlling terminal, `(Pty fork cols rows)` the three
+        together as forkpty(3) does, and `(Pty spawn program args cols rows)` a
+        program run on one."
+    (note "The master answers as given, blocking: a poll loop makes it
+           non-blocking with `(Sys nonblock! master)`, which reaches fcntl as a
+           syscall for the reason `window!` reaches ioctl as one.")
     (see open) (see window!) (see attach!) (see fork) (see spawn)
     (sample "(Pty spawn \"/bin/sh\" () 80 24)" "(PID . MASTER): read the shell's output from MASTER, write its input to it"))
 
@@ -44,8 +50,10 @@
         (sample "(Pty %c \"posix_openpt\")" "the address of libc's posix_openpt, for ptr call"))
       ((prim-ref (lit ffi) (lit dlsym)) ((prim-ref (lit ffi) (lit dlopen)) () 1) name))
 
-    (method %call (self (param name STRING "A libc function") . (param args ANY "Its arguments"))
-      (doc "A libc call's int answer, sign-folded: -1 is an error." (returns INTEGER "The answer")
+    (method %call (self (param name STRING "A libc function")
+                      . (param args ANY "Its arguments"))
+      (doc "A libc call's int answer, sign-folded: -1 is an error."
+        (returns INTEGER "The answer")
         (example "(= (Pty %call \"getpid\") (Sys getpid))" "#t")
         (example "(Pty %call \"grantpt\" -1)" "-1"))
       (Sys %sign-fold (apply (prim-ref (lit ptr) (lit call)) (pair (Pty %c name) args))))
@@ -53,7 +61,8 @@
     (method %ioctl (self (param fd INTEGER "Descriptor")
                          (param request INTEGER "The request number")
                          (param arg ANY "Its argument: an integer or a buffer"))
-      (doc "ioctl(2) as a syscall, sign-folded: -1 when this platform's table has no ioctl."
+      (doc "ioctl(2) as a syscall, sign-folded: -1 when this platform's table
+            has no ioctl."
         (returns INTEGER "0, or negative on error")
         (example "(< (Pty %ioctl -1 (Pty tiocswinsz) 0) 0)" "#t")
         (sample "(Pty %ioctl master (Pty tiocswinsz) winsize)" "0, the window set"))
@@ -73,7 +82,9 @@
       (if os-darwin? 536900705 21518))
 
     (method open (self)
-      (doc "A new pseudo-terminal pair: its master, opened read-write and not as this process's controlling terminal, and the path of its slave, granted and unlocked. Answers nil when the system gives none."
+      (doc "A new pseudo-terminal pair: its master, opened read-write and not
+            as this process's controlling terminal, and the path of its slave,
+            granted and unlocked. Answers nil when the system gives none."
         (returns ANY "(MASTER . SLAVE-PATH), or nil")
         (sample "(Pty open)" "(5 . \"/dev/ttys004\")"))
       (def mode (+ (first (Assoc get (lit rdwr) file-modes)) (first (Assoc get (lit noctty) file-modes))))
@@ -91,9 +102,13 @@
     (method window! (self (param fd INTEGER "The master, or the slave")
                           (param cols INTEGER "Columns")
                           (param rows INTEGER "Rows"))
-      (doc "Set the terminal's window, struct winsize's rows and columns with no pixel size. Set on the master, the kernel signals the program's process group with SIGWINCH. Answers #f when the ioctl fails."
+      (doc "Set the terminal's window, struct winsize's rows and columns with
+            no pixel size. Set on the master, the kernel signals the program's
+            process group with SIGWINCH. Answers `#f` when the ioctl fails."
         (returns BOOL "Whether the window was set")
-        (note "On Darwin a window set on a master whose slave no one has open is lost: a new terminal's first window is set by attach!, from the child.")
+        (note "On Darwin a window set on a master whose slave no one has open
+               is lost: a new terminal's first window is set by `attach!`, from
+               the child.")
         (sample "(Pty window! master 120 40)" "#t"))
       (def w ((prim-ref (lit str) (lit make)) 16))
       (def p ((prim-ref (lit str) (lit ->ptr)) w))
@@ -104,7 +119,12 @@
     (method attach! (self (param path STRING "The slave's path, as open gives it")
                           (param cols INTEGER "Columns")
                           (param rows INTEGER "Rows"))
-      (doc "In a forked child: a session of its own, the slave opened as its controlling terminal with its window set, and made its standard input, output and error. Answers #f, having changed nothing past the new session, when the slave cannot be opened."
+      (doc "In a forked child: a session of its own, the slave opened as its
+            controlling terminal with its window set, and made its standard
+            input, output and error.
+
+            Answers `#f`, having changed nothing past the new session, when the
+            slave cannot be opened."
         (returns BOOL "Whether the slave is now the terminal")
         (sample "(Pty attach! \"/dev/ttys004\" 80 24)" "#t, in the child"))
       (Pty %call "setsid")
@@ -119,7 +139,13 @@
     (method fork (self (param cols INTEGER "Columns")
                        (param rows INTEGER "Rows")
                        . (param close LIST "Descriptors the child closes"))
-      (doc "Fork a child onto a new pseudo-terminal of cols by rows, as forkpty(3) does. The parent gets (PID . MASTER); the child, attached, gets (0 . -1), having closed the master and every descriptor in close. Answers nil when no terminal or no child can be had. A child that cannot open the slave exits 127."
+      (doc "Fork a child onto a new pseudo-terminal of cols by rows, as
+            forkpty(3) does.
+
+            The parent gets `(PID . MASTER)`; the child, attached, gets
+            `(0 . -1)`, having closed the master and every descriptor in close.
+            Answers nil when no terminal or no child can be had. A child that
+            cannot open the slave exits 127."
         (returns ANY "(PID . MASTER) in the parent, (0 . -1) in the child, or nil")
         (sample "(Pty fork 80 24)" "(4242 . 5) in the parent"))
       (def pty (Pty open))
@@ -134,14 +160,18 @@
                   (pair 0 -1)))
             (#t (pair pid (first pty)))))))
 
-    (method spawn (self (param program STRING "The program, found on PATH as execvp finds it")
+    (method spawn (self (param program STRING "The program, found on PATH as
+                                               execvp finds it")
                         (param args LIST "Its arguments, after its name")
                         (param cols INTEGER "Columns")
                         (param rows INTEGER "Rows")
                         . (param close LIST "Descriptors the child closes"))
-      (doc "Run program on a new pseudo-terminal of cols by rows: its standard input, output and error, and its controlling terminal. A child the program cannot replace exits 127."
+      (doc "Run program on a new pseudo-terminal of cols by rows: its standard
+            input, output and error, and its controlling terminal. A child the
+            program cannot replace exits 127."
         (returns ANY "(PID . MASTER), or nil when no terminal or no child can be had")
-        (note "What the program writes is read from the master; what is written to the master is its input. (Sys wait pid) collects it.")
+        (note "What the program writes is read from the master; what is written
+               to the master is its input. `(Sys wait pid)` collects it.")
         (sample "(Pty spawn \"/bin/sh\" () 80 24)" "(4242 . 5)"))
       (def r (Pty fork cols rows (if (null? close) () (first close))))
       (when (if (null? r) #f (= (first r) 0))
@@ -150,7 +180,8 @@
 
 (doc (provide x/sys/pty Pty)
   (note "ioctl goes by syscall, never the fixed-signature ffi door: it is variadic.")
-  (note "A new terminal's window is set by the child as it attaches: Darwin loses one set on the master first.")
+  (note "A new terminal's window is set by the child as it attaches: Darwin
+         loses one set on the master first.")
   (example "(List includes? (Pty tiocsctty) (list 536900705 21518))" "#t")
   (sample "(Pty open)" "(5 . \"/dev/ttys004\"), the master and the slave's path")
   "Pty: pseudo-terminals, and a program run on one.")
