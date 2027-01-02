@@ -50,8 +50,9 @@
 (import x/type/vector)
 (import x/codec/pdf-glyphs pdf-encoding)
 (import x/codec/bytes)
+(import x/codec/pdf-image pdf-image)
 
-(import x/core/doors int% int& int* int+ int- int->ptr int/ int< int<< int= int| obj-make obj-ref obj-set! ptr->int ptr-ref ptr-set! str->ptr str-byte-len str-byte-sub str-make type-of)
+(import x/core/doors int% int& int* int+ int- int/ int< int<< int= int| obj-make obj-ref obj-set! ptr-ref ptr-set! str->ptr str-byte-len str-byte-sub str-make type-of)
 
 ; --- the page ---------------------------------------------------------------
 (def %pw-width 612000)
@@ -671,99 +672,12 @@
      rows 0)))
 
 ; --- pictures ---------------------------------------------------------------
-; An image is a picture when the writer was given its file's bytes: a JPEG
-; as its bytes are, which DCTDecode reads; a PNG's compressed rows as they
-; are when FlateDecode with the PNG predictors reads them so; any other
-; PNG, and a GIF, decoded, their colours compressed and their alphas a soft
-; mask of their own.  A picture is (W H STREAMS), each stream (DICTIONARY
+; An image is a picture when the writer was given its file's bytes and
+; x/codec/pdf-image reads them: (W H STREAMS), each stream (DICTIONARY
 ; REGION), the first the image and the second, when there is one, its
 ; mask.  A pixel is a CSS pixel, 1/96 inch (CSS Values and Units 4,
 ; section 6.2), 750 thousandths of a point.
 (def %pw-px 750)
-(def %pw-step (fn (_ p k) (int->ptr (int+ (ptr->int p) k))))
-; Whether the region R begins with the bytes BS.
-(def %pw-led?
-  (fn (_ r bs)
-    (match ((int< (List ref 2 r) (List length bs)) #f)
-           (#t ((fn (self i l) (match ((null? l) #t) ((int= (Bytes ref r i) (first l)) (self (int+ i 1) (rest l))) (#t #f))) 0 bs)))))
-; An image XObject's dictionary, but for its length.
-(def %pw-image
-  (fn (_ w h space bits more)
-    (Str8 append "/Type/XObject/Subtype/Image/Width " (Str8 str w) "/Height " (Str8 str h)
-                 "/ColorSpace" space "/BitsPerComponent " (Str8 str bits) more)))
-; A JPEG as its bytes: a Huffman-coded frame, baseline, extended or
-; progressive, of 8-bit samples, grey or colour.  Any other is nil.
-(def %pw-jpeg
-  (fn (_ r)
-    (import x/codec/jpeg)
-    (def fr (Jpeg frame (first r) (List ref 1 r) (List ref 2 r)))
-    (def n (List ref 2 fr))
-    (match ((not (List includes? (List ref 4 fr) (list 192 193 194))) ())
-           ((not (int= (List ref 3 fr) 8)) ())
-           ((not (List includes? n (list 1 3))) ())
-           (#t (list (first fr) (List ref 1 fr)
-                     (list (list (%pw-image (first fr) (List ref 1 fr) (match ((int= n 1) "/DeviceGray") (#t "/DeviceRGB")) 8 "/Filter/DCTDecode")
-                                 r)))))))
-; Decoded pixels, (W H RGBA): their colours, and their alphas when any is
-; not opaque, each compressed.
-(def %pw-pixels
-  (fn (_ d)
-    (import x/codec/deflate)
-    (def w (first d))
-    (def h (List ref 1 d))
-    (def n (int* w h))
-    (def rgb (str-make (int* 3 n)))
-    (def alpha (str-make n))
-    (def opaque?
-      ((fn (self i p q a all?)
-         (match ((int< i n)
-                  (do (ptr-set! q 0 (ptr-ref p 0 1) 1)
-                      (ptr-set! q 1 (ptr-ref p 1 1) 1)
-                      (ptr-set! q 2 (ptr-ref p 2 1) 1)
-                      (ptr-set! a 0 (ptr-ref p 3 1) 1)
-                      (self (int+ i 1) (%pw-step p 4) (%pw-step q 3) (%pw-step a 1) (match (all? (int= (%pw-u8 p 3) 255)) (#t #f)))))
-                (#t all?)))
-       0 (str->ptr (List ref 2 d)) (str->ptr rgb) (str->ptr alpha) #t))
-    (def zipped (fn (_ s len) ((fn (_ z) (list (first z) 0 (first (rest z)))) (Deflate zlib s 0 len))))
-    (list w h
-          (pair (list (%pw-image w h "/DeviceRGB" 8 "/Filter/FlateDecode") (zipped rgb (int* 3 n)))
-                (match (opaque? ()) (#t (list (list (%pw-image w h "/DeviceGray" 8 "/Filter/FlateDecode") (zipped alpha n)))))))))
-; A PNG's compressed rows as they are: not interlaced, grey or colour of 8
-; bits a sample or fewer, or a palette, with no alpha and no tRNS.  Any
-; other PNG is decoded.
-(def %pw-png
-  (fn (_ r)
-    (import x/codec/png)
-    (def parts (Png parts (first r) (List ref 1 r) (List ref 2 r)))
-    (def hd (first parts))
-    (def w (first hd))
-    (def depth (List ref 2 hd))
-    (def ct (List ref 3 hd))
-    (def plte (List ref 1 parts))
-    (def entries (int/ (match ((null? plte) 0) (#t (List ref 2 plte))) 3))
-    (match ((match ((int= (List ref 4 hd) 1) #t) ((not (null? (List ref 2 parts))) #t) ((int< 8 depth) #t) (#t (List includes? ct (list 4 6))))
-             (%pw-pixels (Png decode (first r) (List ref 1 r) (List ref 2 r))))
-           (#t (list w (List ref 1 hd)
-                     (list (list (%pw-image w (List ref 1 hd)
-                                   (match ((int= ct 0) "/DeviceGray") ((int= ct 2) "/DeviceRGB")
-                                          (#t (Str8 append "[/Indexed/DeviceRGB " (Str8 str (int- entries 1)) "<" (Bytes hex (Bytes sub plte 0 (int* 3 entries))) ">]")))
-                                   depth
-                                   (Str8 append "/Filter/FlateDecode/DecodeParms<</Predictor 15/Colors " (match ((int= ct 2) "3") (#t "1"))
-                                                "/BitsPerComponent " (Str8 str depth) "/Columns " (Str8 str w) ">>"))
-                                 (List ref 3 parts))))))))
-(def %pw-gif
-  (fn (_ r)
-    (import x/codec/gif)
-    (%pw-pixels (Gif decode (first r) (List ref 1 r) (List ref 2 r)))))
-; The picture of an image file's bytes R, or nil when they are no image
-; this sets or a malformed one.
-(def %pw-picture
-  (fn (_ r)
-    (guard (e (match ((eq? (Err label e) (lit value)) ()) (#t (error e))))
-      (match ((%pw-led? r (list 255 216)) (%pw-jpeg r))
-             ((%pw-led? r (list 137 80 78 71 13 10 26 10)) (%pw-png r))
-             ((%pw-led? r (list 71 73 70 56)) (%pw-gif r))
-             (#t ())))))
 ; The picture the inline X stands for, as (NUMBER W H STREAMS), or nil:
 ; one when X is an image whose destination's file was given and is a
 ; picture, in the state S, and none when S is nil.  A destination's
@@ -781,7 +695,7 @@
                                  (def entry (match ((null? pic) ()) (#t (pair (int+ 1 (List length (List filter (fn (_ e) (not (null? (rest e)))) (obj-ref s 7)))) pic))))
                                  (obj-set! s 7 (pair (pair dest entry) (obj-ref s 7)))
                                  entry)
-                               ((fn (_ file) (match ((null? file) ()) (#t (%pw-picture (rest file)))))
+                               ((fn (_ file) (match ((null? file) ()) (#t (pdf-image (rest file)))))
                                 (List find (fn (_ e) (equal? (first e) dest)) (obj-ref s 6)))))
                             (#t (rest made))))
                    (List find (fn (_ e) (equal? (first e) dest)) (obj-ref s 7))))
