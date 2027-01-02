@@ -267,6 +267,23 @@ so these run the pure-x loops; png-jit.spec.md runs them through the engine.
 ---
     (13 7)
 
+### the density, from a pHYs chunk in pixels a metre; nil for none, for a pixel's shape alone and for zeros
+
+ImageMagick wrote the first at 72 pixels an inch, 2834 a metre.
+
+```x
+(do (import x/codec/png) (import x/codec/bytes)
+  (def %pd (fn (_ hex) ((fn (_ r) (Png density (first r) 0 (List ref 2 r))) (Bytes of-hex hex))))
+  (list (%pd "89504e470d0a1a0a0000000d4948445200000002000000010103000000ceecedc900000003504c5445ff000019e20937000000097048597300000b1200000b1201d2dd7efc0000000a4944415408d76360000000020001e221bc330000000049454e44ae426082")
+        (%pd "89504e470d0a1a0a0000000d49484452000000020000000108020000007b40e8dd0000000f4944415408d763f8cfc0c0f09f010007ff01ff09a29f170000000049454e44ae426082")
+        (%pd "89504e470d0a1a0a0000000d4948445200000002000000010103000000ceecedc900000003504c5445ff000019e2093700000009704859730000000200000001004f4c4e1a0000000a4944415408d76360000000020001e221bc330000000049454e44ae426082")
+        (%pd "89504e470d0a1a0a0000000d4948445200000002000000010103000000ceecedc900000003504c5445ff000019e209370000000970485973000000000000000001d2dd7efc0000000a4944415408d76360000000020001e221bc330000000049454e44ae426082")
+        (guard (e (e msg)) (%pd "89504e470d0a1a0a0000000d4948"))
+        (guard (e (e msg)) (%pd "ffd8ffe000104a46494600"))))
+```
+---
+    ((2834 2834 'metre) () () () "Png: the file ends inside a chunk, or before IEND" "Png: not a PNG: the signature does not match")
+
 ## the first row
 
 These three were written here, not by ImageMagick, which filters a first

@@ -610,6 +610,35 @@
                (#t (self next planes)))))))
      2 ())))
 
+; The JFIF segment's density, (ACROSS DOWN UNIT), or nil: JFIF 1.02 has its
+; unit byte 1 for an inch, 2 for a centimetre, and 0 when the two are only a
+; pixel's shape.  The segment is one of those before the frame.
+(def %density
+  (fn (_ s start len)
+    (def p (%at (str->ptr s) start))
+    (unless (%signed? p len) (%fail "not a JPEG: no SOI marker"))
+    ((fn (self i)
+       (%need i 4 len)
+       (unless (int= (%u8 p i) 255) (%fail "a marker was expected"))
+       (def m (%u8 p (int+ i 1)))
+       (def l (%u16 p (int+ i 2)))
+       (match
+         ((int= m 255) (self (int+ i 1)))
+         ((match ((int= m 196) #f) ((int= m 204) #f) ((int< 191 m) (int< m 219)) (#t #f)) ())
+         ((match ((int= m 224) (int< 15 l)) (#t #f))
+           (do (%need (int+ i 2) l len)
+               (if (%tag? p (int+ i 4) (list 74 70 73 70 0))
+                   (%resolution (%u8 p (int+ i 11)) (%u16 p (int+ i 12)) (%u16 p (int+ i 14)))
+                   (self (int+ (int+ i 2) l)))))
+         (#t (self (int+ (int+ i 2) l)))))
+     2)))
+(def %resolution
+  (fn (_ unit across down)
+    (match ((int< across 1) ()) ((int< down 1) ())
+           ((int= unit 1) (list across down (lit inch)))
+           ((int= unit 2) (list across down (lit cm)))
+           (#t ()))))
+
 ; The frame header's size, without decoding.
 ; The first frame header's fields: (WIDTH HEIGHT COMPONENTS PRECISION
 ; MARKER), the SOF segment being FF MARKER, its length, P, Y, X and Nf.
@@ -648,6 +677,13 @@
         (example "(do (import x/codec/bytes) (def r (Bytes of-hex \"ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080008000801011100ffc40014000100000000000000000000000000000005ffc40014100100000000000000000000000000000000ffda0008010100003f003dffd9\")) (Jpeg frame (first r) 0 (List ref 2 r)))" "(8 8 1 8 192)"))
       (def sp (%span s span))
       (%frame s (first sp) (first (rest sp))))
+    (method density (self (param s STRING "Bytes holding a JPEG")
+                          . (param span INTEGER "START, then LENGTH, as for size"))
+      (doc "How many of the image's pixels make a length across and down, from its JFIF segment, without decoding it. A density kept only in Exif is not read. Raises a label 'value when the bytes are not a JPEG."
+        (returns LIST "(ACROSS DOWN UNIT), UNIT the symbol inch or cm, or nil when the file gives none or only a pixel's shape")
+        (example "(do (import x/codec/bytes) (def r (Bytes of-hex \"ffd8ffe000104a46494600010102006400320000ffc0000b080008000801011100ffd9\")) (Jpeg density (first r) 0 (List ref 2 r)))" "(100 50 'cm)"))
+      (def sp (%span s span))
+      (%density s (first sp) (first (rest sp))))
     (method decode (self (param s STRING "Bytes holding a JPEG")
                          . (param span INTEGER "START, then LENGTH, as for size"))
       (doc "Decode a baseline or extended sequential JPEG of 8-bit samples, one component or three, to RGBA at 8 bits a sample, alpha 255. Raises a label 'value naming what is wrong with a malformed image, or which kind of JPEG this does not decode."

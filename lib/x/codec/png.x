@@ -60,6 +60,7 @@
 (def %IDAT 1229209940)
 (def %IEND 1229278788)
 (def %tRNS 1951551059)
+(def %pHYs 1883789683)
 
 ; The chunks from offset I of S to END, in order, each (TYPE OFF LEN), OFF
 ; where its data starts; each one's CRC checked.  Stops after IEND.
@@ -439,6 +440,28 @@
              %pure))
          %entry))))
 
+; pHYs's pixels a metre across and down, or nil: it stands before the first
+; IDAT, and a unit byte other than 1 makes it only a pixel's shape (ISO
+; 15948, 11.3.5.3).
+(def %density
+  (fn (_ s start len)
+    (def p (%at (str->ptr s) start))
+    (unless (match ((int< len 8) #f) (#t (%signed? p 0 %signature))) (%fail "not a PNG: the signature does not match"))
+    ((fn (self i)
+       (when (int< len (int+ i 12)) (%fail "the file ends inside a chunk, or before IEND"))
+       (def n (%u32 p i))
+       (def type (%u32 p (int+ i 4)))
+       (when (match ((int< n 0) #t) ((int< (int- len (int+ i 12)) n) #t) (#t #f)) (%fail "a chunk runs past the end of the file"))
+       (match
+         ((match ((int= type %IDAT) #t) ((int= type %IEND) #t) (#t #f)) ())
+         ((int= type %pHYs)
+           (match ((not (int= n 9)) (%fail "a pHYs chunk that is not 9 bytes"))
+                  ((int= (%u8 p (int+ i 16)) 1) (%resolution (%u32 p (int+ i 8)) (%u32 p (int+ i 12))))
+                  (#t ())))
+         (#t (self (int+ i (int+ n 12))))))
+     8)))
+(def %resolution (fn (_ across down) (match ((int< across 1) ()) ((int< down 1) ()) (#t (list across down (lit metre))))))
+
 ; The image as its chunks keep it, checked: (HEADER PLTE tRNS DATA),
 ; HEADER IHDR's fields, PLTE and tRNS each a region of S or nil, DATA the
 ; IDAT chunks' data together, a region.
@@ -507,6 +530,13 @@
         (%fail "not a PNG: the signature does not match"))
       (unless (int= (%u32 p 12) %IHDR) (%fail "the first chunk is not IHDR"))
       (list (%u32 p 16) (%u32 p 20)))
+    (method density (self (param s STRING "Bytes holding a PNG")
+                          . (param span INTEGER "START, then LENGTH, as for size"))
+      (doc "How many of the image's pixels make a length across and down, from its pHYs chunk, without decoding it. Raises a label 'value when the bytes are not a PNG."
+        (returns LIST "(ACROSS DOWN metre), pixels a metre, or nil when the file gives none or only a pixel's shape")
+        (example "(do (import x/codec/bytes) (def r (Bytes of-hex \"89504e470d0a1a0a0000000d4948445200000002000000010103000000ceecedc900000003504c5445ff000019e20937000000097048597300000b1200000b1201d2dd7efc0000000a4944415408d76360000000020001e221bc330000000049454e44ae426082\")) (Png density (first r) 0 (List ref 2 r)))" "(2834 2834 'metre)"))
+      (def sp (%span s span))
+      (%density s (first sp) (first (rest sp))))
     (method decode (self (param s STRING "Bytes holding a PNG")
                          . (param span INTEGER "START, then LENGTH, as for size"))
       (doc "Decode the image to RGBA at 8 bits a sample: grey spread to red, green and blue, samples under 8 bits scaled to 0-255, 16-bit samples cut to their high byte, palette indexes looked up, alpha 255 where the image has none. Each chunk's CRC is checked. Raises a label 'value naming what is wrong with a malformed image."
