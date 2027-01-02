@@ -1,7 +1,7 @@
 # Metal: buffers shared with the GPU, and kernels run over them
 # @weight 2
 
-Metal loaded with dlopen, the way Sdl loads SDL3. The framework is on
+Metal loaded with dlopen. The framework is on
 macOS only, so each case asks `(Metal available?)` first and, on a host
 with no Metal device, answers what the device would have: the file passes
 everywhere and tests the GPU where there is one.

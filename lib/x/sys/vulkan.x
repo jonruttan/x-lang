@@ -1,8 +1,8 @@
 ; sys/vulkan.x -- Vulkan: buffers the GPU and x share, and grid forms
 ; compiled and run over them, through the host's Vulkan library.
 ;
-; Vulkan is bound the way sys/sdl.x binds SDL3: dlopen, dlsym and ptr call
-; from x/core/doors, no new C.  Its functions take integers, handles and
+; Vulkan is bound with dlopen, dlsym and ptr call from x/core/doors, no
+; new C.  Its functions take integers, handles and
 ; pointers to structures, which are built here in strings, a field at a
 ; time.  It answers the messages x/sys/darwin/metal answers, so x/num/gpu
 ; runs on either.

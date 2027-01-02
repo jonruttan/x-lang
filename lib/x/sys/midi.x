@@ -15,7 +15,7 @@
 ; Linux: a device is a raw MIDI node, /dev/snd/midiCnDm, read without
 ; waiting.
 ;
-; macOS: CoreMIDI, loaded with dlopen as sys/sdl loads SDL3, gives a
+; macOS: CoreMIDI, loaded with dlopen as sys/vulkan loads Vulkan, gives a
 ; source's packets only to a read callback, on a thread of its own.  The
 ; interpreter is not entered from that thread: the callback is a small
 ; native stub, written with x/tool/asm, that writes each packet's bytes

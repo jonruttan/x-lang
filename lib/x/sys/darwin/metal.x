@@ -1,8 +1,8 @@
 ; sys/darwin/metal.x -- Metal: buffers the GPU and x share, and kernels
 ; compiled from source and run over them, through macOS's Metal framework.
 ;
-; Metal is bound the way sys/sdl.x binds SDL3: dlopen, dlsym and ptr call
-; from x/core/doors, no new C.  Metal's interface is Objective-C, and every
+; Metal is bound with dlopen, dlsym and ptr call from x/core/doors, no
+; new C.  Metal's interface is Objective-C, and every
 ; message goes through the runtime's objc_msgSend, which takes the receiver,
 ; the selector and then integers and pointers only.
 ;

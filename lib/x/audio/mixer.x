@@ -1581,7 +1581,7 @@
     (pair out bytes)))
 
 (def-class Mixer ()
-  (doc "Voices synthesised from wave tables and mixed, a block at a time, to stereo signed 16-bit frames for (Sdl audio-put!): the sound engine's per-frame loops, compiled and checked against pure x, with the scheduling left to sources that start voices at the frames they choose."
+  (doc "Voices synthesised from wave tables and mixed, a block at a time, to stereo signed 16-bit frames for an audio device, such as x-lib-window's (Sdl audio-put!): the sound engine's per-frame loops, compiled and checked against pure x, with the scheduling left to sources that start voices at the frames they choose."
     (example "(List ref 2 (Mixer wave (lit sine)))" "21")
     (see make) (see block!) (see voice) (see source!) (see effect!))
   (static
