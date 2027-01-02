@@ -8,8 +8,9 @@
 #   x_sha256 [FILE...]      SHA-256
 #   x_sha256_check SUMS     checks SUMS, a sha256sum-format list, quietly
 #   x_sha1 [FILE...]        SHA-1, for the keys the image cache already uses
+#   x_sha1_find ARGS...     SHA-1 of each file `find ARGS` selects, in its order
 #
-# x.sh defines the same three for itself: it is installed alone as bin/x
+# x.sh defines the first three for itself: it is installed alone as bin/x
 # and cannot reach this file.
 
 x_sha256() {
@@ -27,5 +28,11 @@ x_sha256_check() {
 x_sha1() {
 	if command -v sha1sum >/dev/null 2>&1; then sha1sum "$@"
 	elif command -v shasum >/dev/null 2>&1; then shasum -a 1 "$@"
+	else echo "digest: no sha1sum or shasum on PATH" >&2; return 2; fi
+}
+
+x_sha1_find() {
+	if command -v sha1sum >/dev/null 2>&1; then find "$@" -exec sha1sum {} +
+	elif command -v shasum >/dev/null 2>&1; then find "$@" -exec shasum -a 1 {} +
 	else echo "digest: no sha1sum or shasum on PATH" >&2; return 2; fi
 }

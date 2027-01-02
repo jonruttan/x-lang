@@ -36,40 +36,57 @@ set -e
 lib="$1"; out="$2"
 [ -n "$lib" ] && [ -n "$out" ] || { echo "usage: image-build.sh LIB-FILE OUT-DIR [KEY-PATH...]" >&2; exit 2; }
 shift 2
-root="$(cd "$(dirname "$0")/../.." && pwd)"
-cd "$root"
+case "$0" in */*) cd "${0%/*}/../.." ;; *) cd ../.. ;; esac
+root="$PWD"
 . tools/lib/digest.sh
-name="$(basename "$lib")"
-mkdir -p "$out"
+name="${lib##*/}"
 img="$out/$name.ximg"; keyf="$out/$name.key"
 engine="${X_BIN:-$root/x-bin}"
-# The test libraries and the two engine contract files they include sit
-# outside lib/, so the key reads those directories too.  The caller's
-# KEY-PATHs come last, in the order given.  An installed tree has no
-# tests/x/lib; a directory that is not there hashes as nothing rather than as
-# an error.
+# The key is a listing: one digest over the files named outright -- the
+# library, the writer, the engine and each KEY-PATH that is a file -- then a
+# `DIGEST  PATH` line for every source file the image can hold.  Every file is
+# read on every check, so an edit is seen whatever its timestamp says, and a
+# file renamed, added or removed changes the key too.  Two keys differ in the
+# lines of the files that changed.
 #
-# A KEY-PATH is a bundle's source, and the extensions hashed under it are
-# IMG_KEY_EXT, defaulting to .x alone.  A bundle whose modules are written in
+# A check runs on every start that can boot from an image, and its cost is the
+# processes it starts more than the bytes it reads: one find covers every
+# directory and hands the files to the digest tool itself.
+#
+# The test libraries and the two engine contract files they include sit
+# outside lib/, so the key reads those directories too.  An installed tree has
+# no tests/x/lib; a directory that is not there is left out.
+#
+# A KEY-PATH is a bundle's source.  Every directory is searched for .x files
+# and for each extension in IMG_KEY_EXT.  A bundle whose modules are written in
 # another extension sets it: modules outside the key leave the key unchanged
 # when they are edited, so this answers "is current" and the suite runs
 # against the library the image holds rather than the one on disk.
 #
-# A KEY-PATH that names a file is hashed as that file.  One that is a
-# symbolic link to a directory is walked as the directory: find -H follows
-# the link it is given, where plain find (BSD's) lists the link alone, and
-# every edit under it would leave the key, and the image, as they were.
-_caller_key() {
+# A KEY-PATH that is a symbolic link to a directory is walked as the
+# directory: find -H follows the link it is given, where plain find (BSD's)
+# lists the link alone, and every edit under it would leave the key, and the
+# image, as they were.
+_key_named() {
 	for p in "$@"; do
-		if [ -f "$p" ]; then
-			cat "$p"
-		else
-			{ for e in ${IMG_KEY_EXT:-x}; do find -H "$p" -name "*.$e"; done; } \
-				| LC_ALL=C sort | xargs cat
-		fi
+		shift
+		[ ! -f "$p" ] || set -- "$@" "$p"
 	done
+	cat "$lib" tools/dev/image-write.x "$engine" "$@" | x_sha1
 }
-key="$( { cat "$lib"; for d in lib tests/x/lib engine/tools/contract; do [ -d "$d" ] && find "$d" -name '*.x'; done | LC_ALL=C sort | xargs cat; cat tools/dev/image-write.x; cat "$engine"; _caller_key "$@"; } | x_sha1 | cut -d' ' -f1)"
+_key_found() {
+	for p in "$@"; do
+		shift
+		[ -f "$p" ] || set -- "$@" "$p"
+	done
+	for p in lib tests/x/lib engine/tools/contract; do
+		[ ! -d "$p" ] || set -- "$@" "$p"
+	done
+	set -- "$@" \( -name '*.x'
+	for e in ${IMG_KEY_EXT:-}; do set -- "$@" -o -name "*.$e"; done
+	x_sha1_find -H "$@" \) | LC_ALL=C sort
+}
+key="$(_key_named "$@"; _key_found "$@")"
 # A library the writer could not name (see the unnameable rule below) is
 # remembered by a marker beside the key, so the answer is not re-derived by
 # a failed write on every run: the marker holds until the key changes.
@@ -86,6 +103,7 @@ fi
 # A caller that only wants the answer -- the wrapper, for a bundle whose
 # image is its installer's to write -- stops here.
 [ -n "${IMG_CHECK:-}" ] && exit 4
+mkdir -p "$out"
 # Only the write needs a wrapper, so one is found here rather than at the top:
 # a check answers from the key alone and must not fail for want of an x.
 #
