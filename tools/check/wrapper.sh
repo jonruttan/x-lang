@@ -232,6 +232,38 @@ want "a chain of requires-bundle arms every bundle in it" "3" "$got"
 got=$(X_BUNDLE_DIR="$TMP/bundles/" sh x.sh --no-pin --no-image -q -l dtop -c "$roots" 2>&1 || true)
 want "a diamond of requires-bundle arms each bundle once" "4" "$got"
 
+# What the walk refuses, it refuses before anything boots: a bundle that is
+# not there, a cycle, two bundles of one name, and a version that is not the
+# one a row names.  A shared bundle is armed once, and each requirer's version
+# is still checked: vright asks for a release vleft's row did not name.
+refuses() { # NAME LANG MESSAGE
+	err=$(X_BUNDLE_DIR="$TMP/bundles/" sh x.sh --no-pin --no-image -q -l "$2" -c '()' 2>&1 >/dev/null || true)
+	case "$err" in
+		*"$3"*) printf '  %s: ok\n' "$1" ;;
+		*)
+			printf 'wrapper: %s -- expected [%s], got [%s]\n' "$1" "$3" "$err" >&2
+			fails=$((fails + 1))
+			;;
+	esac
+}
+mkbundle needsgone "gone" entry
+mkbundle cyca "cycb" entry
+mkbundle cycb "cyca"
+mkbundle needstwin "twin" entry
+mkbundle twin ""
+mkdir "$TMP/bundles/twin-2" && cp "$TMP/bundles/twin/bundle.xon" "$TMP/bundles/twin-2/"
+mkbundle vbase ""
+printf 'v0.1.0\n' > "$TMP/bundles/vbase/version"
+mkbundle vleft ""
+printf '(requires-bundle "vbase" "v0.1.0")\n' >> "$TMP/bundles/vleft/bundle.xon"
+mkbundle vright ""
+printf '(requires-bundle "vbase" "v0.2.0" "someone/x-lib-vbase")\n' >> "$TMP/bundles/vright/bundle.xon"
+mkbundle vtop "vleft vright" entry
+refuses "a required bundle that is not installed is refused" needsgone "lang 'gone' is required but not installed"
+refuses "a cycle of requires-bundle is refused" cyca "langs require each other in a cycle: cyca cycb cyca"
+refuses "a required name two bundles claim is refused" needstwin "two bundles both call themselves 'twin'"
+refuses "every requirer of a shared bundle has its version checked" vtop "lang 'vbase' is v0.1.0, but v0.2.0 is required"
+
 # --help lists every option the parser accepts.  The labels are read off the
 # option loop's case arms, so an option added there without a help line fails
 # here rather than staying undocumented, which is how --install-bundle,
