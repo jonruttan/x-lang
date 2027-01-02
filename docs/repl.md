@@ -167,6 +167,23 @@ only the classes it changes; `(use NAME)` picks the one drawn with. A file
 that does not read is one line on stderr and the default theme. Set
 `X_THEME` to the empty string to read none.
 
+**A TextMate theme can be imported.** A `.tmTheme` file, as TextMate, Sublime
+Text and others read, becomes a theme file with one command. Given one called
+`Sunburst.tmTheme`:
+
+```bash
+x -q -c '(import x/tool/textmate) (import x/sys/file)' -c '(display (Textmate file (File read-all "Sunburst.tmTheme")))' > theme.x
+```
+
+Look the file over, then move it to `~/.config/x/theme.x`; if you have a theme
+file already, add the new one's forms to it instead. The last `(use NAME)` in
+the file is the theme drawn with. Every class gets a row, in the colour the
+theme gives the same text in an editor that uses the grammars in
+[editors/](../editors/README.md). Two things differ. The terminal keeps its
+own background, so a theme made for a dark one needs a dark terminal. And a
+plain name is one class here, so a name being called or defined is drawn as
+any other is.
+
 ## Brackets
 
 Parens are coloured by nesting depth, cycling yellow, magenta, cyan from the
