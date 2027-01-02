@@ -239,6 +239,48 @@ class nil is left plain, and pieces are clipped to the range like any span.
 ---
     (("\x1b[7m" "" "\x1b[7mdef\x1b[0m") #t)
 
+### an exact colour is drawn as written where the terminal shows it, else as its nearest of the 256
+
+```x
+(do (import x/sys/posix) (import x/tool/syntax)
+  (def was (Sys getenv "COLORTERM"))
+  (def t (Theme make 'spec-exact
+           '((keyword (bold) "#E28964" ()) (comment (italic) "#aeaeae" 4) (name () 3 "#000000") (number () 5 ()))))
+  (def seen (fn (_) (List map (fn (_ c) (t sgr c)) '(keyword comment name number string))))
+  (Sys setenv "COLORTERM" "")
+  (def indexed (seen))
+  (Sys setenv "COLORTERM" "truecolor")
+  (def exact (seen))
+  (Sys setenv "COLORTERM" (if (null? was) "" was))
+  (list indexed exact))
+```
+---
+    (("\x1b[1;38;5;173m" "\x1b[3;38;5;145;44m" "\x1b[33;48;5;16m" "\x1b[35m" "") ("\x1b[1;38;2;226;137;100m" "\x1b[3;44;38;2;174;174;174m" "\x1b[33;48;2;0;0;0m" "\x1b[35m" ""))
+
+### with replaces an exact colour, and keeps the ones it does not name
+
+```x
+(do (import x/sys/posix) (import x/tool/syntax)
+  (def was (Sys getenv "COLORTERM"))
+  (def t ((Theme make 'spec-exact '((keyword () "#E28964" ()) (string () "#65B042" ()))) with '((keyword () 1 ()))))
+  (Sys setenv "COLORTERM" "24bit")
+  (def exact (list (t sgr 'keyword) (t sgr 'string)))
+  (Sys setenv "COLORTERM" (if (null? was) "" was))
+  exact)
+```
+---
+    ("\x1b[31m" "\x1b[38;2;101;176;66m")
+
+### an exact colour not written #RRGGBB is refused
+
+```x
+(do (import x/tool/syntax)
+  (List map (fn (_ c) (guard (e (Err label e)) (Theme make 'bad (list (list 'name () c ())))))
+    (list "#12345G" "#123" "E28964" "")))
+```
+---
+    ('value 'value 'value 'value)
+
 ### registered themes are named; default is always there
 
 ```x
@@ -310,6 +352,24 @@ class nil is left plain, and pieces are clipped to the range like any span.
 ```
 ---
     ("/tmp/x-spec-theme-file" ())
+
+### without X_THEME the theme file is theme.x under XDG_CONFIG_HOME, else under HOME
+
+```x
+(do (import x/sys/posix) (import x/tool/syntax)
+  (def names (list "X_THEME" "XDG_CONFIG_HOME" "HOME"))
+  (def was (List map (fn (_ n) (Sys getenv n)) names))
+  (Sys unsetenv "X_THEME")
+  (Sys setenv "XDG_CONFIG_HOME" "/cfg")
+  (Sys setenv "HOME" "/home/me")
+  (def a (Theme file))
+  (Sys unsetenv "XDG_CONFIG_HOME")
+  (def b (Theme file))
+  (List map (fn (_ n v) (if (null? v) (Sys unsetenv n) (Sys setenv n v))) names was)
+  (list a b))
+```
+---
+    ("/cfg/x/theme.x" "/home/me/.config/x/theme.x")
 
 ### the user's theme file is read on first use; one that does not read leaves the default
 

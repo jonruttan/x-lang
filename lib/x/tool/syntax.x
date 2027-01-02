@@ -42,7 +42,7 @@
 (import x/sys/posix)
 (import x/sys/file)
 (import x/sys/stream)
-(import x/tui/style)
+(import x/tui/style Style style-nearest)
 
 ; The walks run per token and per byte, so they ride cached prims: a class
 ; door costs a dispatch and allocates.
@@ -112,6 +112,61 @@
       (let ((s (Style sgr style)))
         (str-append "\x1b[" (str-byte-sub s 4 (int- (str-byte-len s) 4)))))))
 
+; A hex digit's value, nil for any other byte.
+(def %sx-hex-digit
+  (fn (_ b)
+    (match
+      ((and (<= 48 b) (<= b 57))  (- b 48))
+      ((and (<= 65 b) (<= b 70))  (- b 55))
+      ((and (<= 97 b) (<= b 102)) (- b 87))
+      (#t ()))))
+
+(def %sx-to (prim-ref 'convert 'to))
+(def %sx-decimal (fn (_ n) (%sx-to n (Type named 'STRING) 10)))
+
+; The RED, GREEN and BLUE of an exact colour, "#RRGGBB".
+(def %sx-rgb
+  (fn (_ text)
+    (def digits
+      (if (and (= (str-byte-len text) 7) (= (%sx-byte text 0) 35))
+        (List map (fn (_ i) (%sx-hex-digit (%sx-byte text i))) (list 1 2 3 4 5 6))
+        (list ())))
+    (when (List includes? () digits)
+      (Err raise 'value "Theme: an exact colour is #RRGGBB" text))
+    (List map (fn (_ i) (+ (* 16 (List ref i digits)) (List ref (+ i 1) digits)))
+      (list 0 2 4))))
+
+; A row's colour as Style make takes it: an exact one is its nearest of the
+; 256.
+(def %sx-indexed (fn (_ colour) (if (str? colour) (style-nearest (%sx-rgb colour)) colour)))
+
+; The SGR parameters that set an exact colour, KIND 38 for the foreground and
+; 48 for the background; nil for a colour that is not exact.
+(def %sx-exact-parameters
+  (fn (_ kind colour)
+    (when (str? colour)
+      (Str8 join ";" (pair kind (pair "2" (List map %sx-decimal (%sx-rgb colour))))))))
+
+; A row's sequence on a terminal that shows exact colours.
+(def %sx-exact-code
+  (fn (_ attributes foreground background)
+    (def base
+      (%sx-code (Style make attributes (if (str? foreground) () foreground)
+                                       (if (str? background) () background))))
+    (def exact
+      (Str8 join ";"
+        (List filter (fn (_ p) (not (null? p)))
+          (list (%sx-exact-parameters "38" foreground) (%sx-exact-parameters "48" background)))))
+    (match
+      ((= (str-byte-len exact) 0) base)
+      ((= (str-byte-len base) 0) (Str8 append "\x1b[" exact "m"))
+      (#t (Str8 append (str-byte-sub base 0 (- (str-byte-len base) 1)) ";" exact "m")))))
+
+; Each (CLASS . SEQUENCE) of rows, the exact colours kept.
+(def %sx-exact-codes
+  (fn (_ rows)
+    (List map (fn (_ row) (pair (first row) (apply %sx-exact-code (rest row)))) rows)))
+
 ; Each (CLASS . STYLE) of rows (CLASS ATTRIBUTES FOREGROUND BACKGROUND).
 (def %sx-styles
   (fn (_ rows)
@@ -120,8 +175,9 @@
         (if (= (%sx-index (first row) %sx-table 1) 0)
           (Err raise (lit value) "Theme: no such class" (first row))
           (pair (first row)
-                (Style make (first (rest row)) (first (rest (rest row)))
-                            (first (rest (rest (rest row))))))))
+                (Style make (first (rest row))
+                            (%sx-indexed (first (rest (rest row))))
+                            (%sx-indexed (first (rest (rest (rest row)))))))))
       rows)))
 
 ; Styles over base's: a class in over replaces base's.
@@ -149,8 +205,8 @@
     (let ((o (Sys getenv var)))
       (if (not (null? o)) (if (= (str-byte-len o) 0) () o)
         (let ((c (Sys getenv "XDG_CONFIG_HOME")) (h (Sys getenv "HOME")))
-          (if (not (null? c)) (str-append c "/x/" name)
-            (if (null? h) () (str-append h "/.config/x/" name))))))))
+          (if (not (null? c)) (Str8 append c "/x/" name)
+            (if (null? h) () (Str8 append h "/.config/x/" name))))))))
 
 (def %sx-theme-file (fn (_) (%sx-config-file "X_THEME" "theme.x")))
 
@@ -701,6 +757,7 @@
 (def-class Theme ()
   (doc "How a terminal draws each class: a Style (x/tui/style) a class, a class the theme leaves out drawn plain. The theme in use, (Theme current), is what Syntax ansi, sgr and code draw with."
     (note "The user's theme file is $X_THEME, else $XDG_CONFIG_HOME/x/theme.x, else ~/.config/x/theme.x, and an empty X_THEME reads none. It is data, read and never evaluated: each (theme NAME ROW ...) is a theme, its rows over the theme of that name already known, else over the default, and (use NAME) the theme to use. A row is (CLASS ATTRIBUTES FOREGROUND BACKGROUND) as Style make takes them, so (theme default (comment (italic) 8 ())) changes only comments.")
+    (note "A colour is 0-255, nil for the terminal's own, or an exact one as \"#RRGGBB\". An exact colour is drawn as written when $COLORTERM says the terminal shows them (Ansi exact?), and as the nearest of the 256 otherwise.")
     (note "The file is read on the first use of a theme, and again after forget!; one that does not read is one line on stderr and the default theme.")
     (example "((Theme default) style 'keyword)" "1537")
     (example "((Theme default) sgr 'number)" "\"\\x1b[33m\""))
@@ -708,20 +765,29 @@
     (example "((Theme default) name)" "'default"))
   (doc (styles ()) "Each (CLASS . STYLE): STYLE a Style integer"
     (example "((Theme make 'mono '((keyword (bold) () ()))) styles)" "(('keyword . 1))"))
-  (doc (codes ()) "Each (CLASS . SEQUENCE): the SGR sequence that draws the class, as sgr answers it"
+  (doc (codes ()) "Each (CLASS . SEQUENCE): the SGR sequence that draws the class on a terminal of 256 colours"
     (example "((Theme make 'mono '((keyword (bold) () ()))) codes)" "(('keyword . \"\\x1b[1m\"))"))
 
+  (doc (exact ()) "Each (CLASS . SEQUENCE): the SGR sequence that draws the class on a terminal that shows exact colours"
+    (example "((Theme make 'warm '((keyword (bold) \"#E28964\" ()))) exact)" "(('keyword . \"\\x1b[1;38;2;226;137;100m\"))"))
+
   (method style (self (param cls SYMBOL "A class"))
-    (doc "The Style the theme draws a class with, 0 (plain) for one it leaves out."
+    (doc "The Style the theme draws a class with, 0 (plain) for one it leaves out. A Style holds an exact colour as its nearest of the 256."
       (returns INTEGER "A Style")
       (example "((Theme default) style 'punct)" "0"))
     (let ((row (%sx-row cls (self styles)))) (if (null? row) 0 (rest row))))
+
+  (method drawn (self)
+    (doc "Each (CLASS . SEQUENCE) for the terminal in use: exact's when it shows exact colours (Ansi exact?), else codes'."
+      (returns LIST "The table sgr looks a class up in")
+      (example "((Theme make 'mono '((keyword (bold) () ()))) drawn)" "(('keyword . \"\\x1b[1m\"))"))
+    (if (Ansi exact?) (self exact) (self codes)))
 
   (method sgr (self (param cls SYMBOL "A class"))
     (doc "The SGR sequence that draws a class over the plain style, empty for a class drawn plain. A renderer resets after each span, so the sequence does not reset first."
       (returns STRING "The escape sequence")
       (example "((Theme default) sgr 'keyword)" "\"\\x1b[1;35m\""))
-    (%sx-sgr (self codes) cls))
+    (%sx-sgr (self drawn) cls))
 
   (method with (self (param rows LIST "Rows (CLASS ATTRIBUTES FOREGROUND BACKGROUND), as make takes them")
                      . (param name SYMBOL "Optionally the new theme's name; the same name if left out"))
@@ -731,15 +797,16 @@
     (let ((styles (%sx-over (self styles) (%sx-styles rows)))
           (called (if (null? name) (self name) (first name))))
       (def codes (List map (fn (_ p) (pair (first p) (%sx-code (rest p)))) styles))
-      (new Theme name called styles styles codes codes)))
+      (def exact (%sx-over (self exact) (%sx-exact-codes rows)))
+      (new Theme name called styles styles codes codes exact exact)))
 
   (static
     (method make (self (param name SYMBOL "The theme's name")
-                       (param rows LIST "Rows (CLASS ATTRIBUTES FOREGROUND BACKGROUND), ATTRIBUTES, FOREGROUND and BACKGROUND as Style make takes them"))
+                       (param rows LIST "Rows (CLASS ATTRIBUTES FOREGROUND BACKGROUND), ATTRIBUTES, FOREGROUND and BACKGROUND as Style make takes them, a colour also as \"#RRGGBB\""))
       (doc "A theme drawing each class in rows as it says, and every other plain. Register it to have named and the theme file find it."
         (returns Theme "The theme")
         (example "((Theme make 'mono '((keyword (bold) () ()))) sgr 'string)" "\"\""))
-      (let ((styles ()) (codes ())) ((new Theme name name styles styles codes codes) with rows)))
+      ((new Theme name name) with rows))
 
     (method default (self)
       (doc "The default theme: comments and privates dim; strings green, numbers yellow, names blue, characters and escapes magenta; keywords, constants and classes bold in magenta, red and cyan; errors bold red; punctuation and operators plain."
@@ -991,7 +1058,7 @@
         (sample "(Syntax ansi s ((Syntax x) spans s) 0 (Str8 length s))" "s coloured as x-lang"))
       (def own (if (null? code-of) () (first code-of)))
       (def on? (Ansi enabled?))
-      (def codes ((Theme current) codes))
+      (def codes ((Theme current) drawn))
       (Str8 join ""
         (%sx-render spans start (int+ start len)
           (fn (_ a n) (str-byte-sub text a n))

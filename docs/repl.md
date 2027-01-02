@@ -128,7 +128,8 @@ moved.
 What you type is coloured as you type it, using the same palette printed
 results use: constructs bold magenta, numbers yellow, strings green,
 characters magenta, `#t`/`#f` bold red, class names bold cyan, `%`-private
-names dim, comments dim.
+names dim, comments dim. In a printed result every symbol takes the colour of
+a plain name, a function is cyan and nil is dim.
 
 **The reader decides the colour.** An atom's class is settled by handing its
 bytes to the base and taking the type of the value that comes back, so
@@ -150,13 +151,17 @@ never evaluated:
 ```
 ; ~/.config/x/theme.x
 (theme default (comment (italic) 8 ()))        ; only comments change
-(theme warm (keyword (bold) 1 ()) (name () 3 ()))
+(theme warm (keyword (bold) "#E28964" ()) (name () 3 ()))
 (use warm)
 ```
 
 A row is `(CLASS ATTRIBUTES FOREGROUND BACKGROUND)`: the classes are
 `(Syntax classes)`, the attributes bold, dim, italic, underline, reverse and
-strike, and a colour 0-255 or `()` for the terminal's own. Each theme lies
+strike, and a colour 0-255, an exact one as `"#RRGGBB"`, or `()` for the
+terminal's own. An exact colour is drawn as written when `COLORTERM` is
+`truecolor` or `24bit`, which a terminal that shows 24-bit colour usually
+sets, and as the nearest of the 256 otherwise; set `COLORTERM=truecolor`
+yourself for a terminal that shows them without saying so. Each theme lies
 over the one of its name already known, else over the default, so it names
 only the classes it changes; `(use NAME)` picks the one drawn with. A file
 that does not read is one line on stderr and the default theme. Set

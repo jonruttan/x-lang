@@ -42,6 +42,7 @@
 (import x/codec/css-syntax css-tokens css-rules css-declarations css-trim css-text)
 (import x/codec/css-select css-selectors css-match?)
 (import x/codec/dom Dom dom-kind dom-name dom-kids dom-parent dom-attr dom-style dom-style!)
+(import x/tui/style style-nearest)
 (import x/core/doors char->int heap-collect int& int* int+ int- int/ int% int< int= int| obj-make obj-ref obj-set! str-byte-len str-byte-ref str-byte-sub)
 
 (def %cz-rev (fn (self l acc) (match ((eq? l ()) acc) (#t (self (rest l) (pair (first l) acc))))))
@@ -779,24 +780,8 @@ table { text-indent: initial; }")
     (%cz-rev out ())))
 
 ; --- the terminal ----------------------------------------------------------
-; An sRGB colour as the nearest of the xterm 256 colours 16-255: the
-; 6x6x6 cube, whose levels are 0, 95, 135, 175, 215 and 255, and the 24
-; greys from 8 by tens, as xterm's 256colres.pl makes them.  0-15 are left
-; out, a terminal setting their colours as it likes.
-(def %cz-level6 (fn (_ v) (match ((int< v 48) 0) ((int< v 115) 1) (#t (int/ (int- v 35) 40)))))
-(def %cz-level-value (fn (_ i) (match ((int= i 0) 0) (#t (int+ 55 (int* 40 i))))))
-(def %cz-sq (fn (_ x) (int* x x)))
-(def %cz-dist (fn (_ r g b r2 g2 b2) (int+ (%cz-sq (int- r r2)) (int+ (%cz-sq (int- g g2)) (%cz-sq (int- b b2))))))
-(def css-terminal-colour
-  (fn (_ c)
-    (def r (first c)) (def g (%cz-nth 1 c)) (def b (%cz-nth 2 c))
-    (def ri (%cz-level6 r)) (def gi (%cz-level6 g)) (def bi (%cz-level6 b))
-    (def cube (int+ 16 (int+ (int* 36 ri) (int+ (int* 6 gi) bi))))
-    (def cd (%cz-dist r g b (%cz-level-value ri) (%cz-level-value gi) (%cz-level-value bi)))
-    (def avg (int/ (int+ r (int+ g b)) 3))
-    (def gi2 (match ((int< avg 8) 0) ((int< 238 avg) 23) (#t (int/ (int- avg 3) 10))))
-    (def gv (int+ 8 (int* 10 gi2)))
-    (match ((int< (%cz-dist r g b gv gv gv) cd) (int+ 232 gi2)) (#t cube))))
+; An sRGB colour as the nearest of the terminal colours 16-255.
+(def css-terminal-colour style-nearest)
 (def %cz-same-colour? (fn (_ a b) (match ((int= (first a) (first b)) (match ((int= (%cz-nth 1 a) (%cz-nth 1 b)) (int= (%cz-nth 2 a) (%cz-nth 2 b))) (#t #f))) (#t #f))))
 ; ND's style as a terminal cell's, against the page's text colour FG and
 ; background BG: a colour the page's own is the terminal's own.

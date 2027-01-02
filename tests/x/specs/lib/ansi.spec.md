@@ -24,3 +24,31 @@ so a quote form shows as the author wrote it: `'rdonly`, never the reader's
 ```
 ---
     (#t #t #t)
+
+## a printed result is drawn in the theme in use
+
+### each value takes its class's colour, and a theme chosen later colours the next result
+
+```x
+(do (import x/repl/ansi) (import x/sys/posix) (import x/tool/syntax)
+  (def was (Ansi enabled?)) (def theme (Theme current)) (def scope (module x/repl/ansi))
+  (def printed
+    (fn (_ value)
+      (def fds (Sys pipe))
+      (Stream with-fd (rest fds) (fn (_) (eval '(%ansi-theme!) scope) ((eval '%ansi-write scope) value)))
+      (Sys close (rest fds))
+      (def out (bytes->str (Sys fd-read (first fds) 4096)))
+      (Sys close (first fds))
+      out))
+  (eval '(set! %ansi? #t) scope)
+  (Theme use! (Theme default))
+  (def a (printed (list 1 "s" 'n #\c #t)))
+  (Theme use! (Theme make 'spec-results '((number () 1 ()) (name (bold) () ()))))
+  (def b (printed (list 1 'n)))
+  (eval (list 'set! '%ansi? was) scope)
+  (Theme use! theme)
+  (list (List map (fn (_ c) (not (null? (Str8 index-of c a)))) (list "\x1b[33m1" "\x1b[32m\"s\"" "\x1b[34m'n" "\x1b[35m#\\c" "\x1b[1;31m#t"))
+        (List map (fn (_ c) (not (null? (Str8 index-of c b)))) (list "\x1b[31m1" "\x1b[1m'n"))))
+```
+---
+    ((#t #t #t #t #t) (#t #t))
