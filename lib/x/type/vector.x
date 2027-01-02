@@ -202,8 +202,10 @@
       (loop 1)
       v)
     (method build (self (param n INTEGER "Number of elements")
-                        (param f ANY "Index -> element function, called as (f i) for i in [0, n)"))
-      (doc "Create a vector of length n where element i is (f i). Built in place -- no intermediate list."
+                        (param f ANY "Index -> element function, called as
+                                      `(f i)` for i in `[0, n)`"))
+      (doc "Create a vector of length n where element i is `(f i)`. Built in
+            place -- no intermediate list."
         (returns VECTOR "New vector of length n, element i = (f i)")
         (example "(Vector build 3 (fn (_ i) (* i i)))" "#(0 1 4)"))
       (def k (%vec->int n "Vector build: length not convertible to INT"))
@@ -222,23 +224,30 @@
         (example "(Vector vector? (list 1 2))" "#f"))
       (type? x %vector))
     ; --- Access ---
-    (method ref (self (param i INTEGER "Zero-based index; negative counts from the end") (param v VECTOR "Vector"))
-      (doc "Return the element at index i of a vector; negative i counts from the end. Errors when i is out of range."
+    (method ref (self (param i INTEGER "Zero-based index; negative counts from
+                                        the end")
+                      (param v VECTOR "Vector"))
+      (doc "Return the element at index i of a vector; negative i counts from
+            the end. Errors when i is out of range."
         (returns ANY "Element at index i")
         (example "(Vector ref 1 (Vector of 10 20 30))" "20")
         (example "(Vector ref -1 (Vector of 10 20 30))" "30"))
       (def k (%vec-slot i v))
       (if (null? k) (%vec-ref-checked i v) (obj-ref v k)))
-    (method set! (self (param i INTEGER "Zero-based index; negative counts from the end")
+    (method set! (self (param i INTEGER "Zero-based index; negative counts from
+                                         the end")
                        (param x ANY "Value to store")
                        (param v VECTOR "Vector"))
-      (doc "Store x at index i of a vector (in place); negative i counts from the end. Errors when i is out of range; returns the vector for chaining."
+      (doc "Store x at index i of a vector (in place); negative i counts from
+            the end. Errors when i is out of range; returns the vector for
+            chaining."
         (returns VECTOR "v")
         (example "(Vector ref 0 (Vector set! 0 99 (Vector of 1 2)))" "99"))
       (def k (%vec-slot i v))
       (if (null? k) (%vec-set-checked i x v) (%vec-put! v k x)))
     (method length (self (param v VECTOR "Vector"))
-      (doc "Return the number of elements in a vector." (returns INTEGER "Number of elements")
+      (doc "Return the number of elements in a vector."
+        (returns INTEGER "Number of elements")
         (example "(Vector length (Vector of 1 2 3))" "3"))
       (%vec-check v "Vector length: not a vector")
       (obj-ref v 0))
@@ -254,7 +263,8 @@
             (self (int- i 1) (pair (obj-ref v (int+ i 1)) acc)))))
       (build (int- len 1) ()))
     (method from-list (self (param lst LIST "List to convert"))
-      (doc "Convert a list to a vector." (returns VECTOR "New vector containing the list's elements")
+      (doc "Convert a list to a vector."
+        (returns VECTOR "New vector containing the list's elements")
         (example "(Vector from-list (list 1 2 3))" "#(1 2 3)"))
       (%vector-from-list %vector lst))
     (method iter (self (param v VECTOR "Vector to iterate"))
@@ -271,7 +281,8 @@
     ; sends these bodies make.
     (method for-each (self (param f CALLABLE "Applied to each element for effect")
                            (param v VECTOR "Vector to traverse"))
-      (doc "Apply f to each element in order, for its side effects; returns nil. Named for-each, matching List/Iter/Seq."
+      (doc "Apply f to each element in order, for its side effects; returns
+            nil. Named `for-each`, matching `List/Iter/Seq`."
         (returns ANY "nil")
         (sample "(Vector for-each display (Vector of 1 2 3))" "prints 123"))
       (%vec-check v "Vector for-each: not a vector")
@@ -282,7 +293,8 @@
       (go 0))
     (method map (self (param f CALLABLE "Applied to each element")
                       (param v VECTOR "Vector to map over"))
-      (doc "A new vector of (f element), in order. Built in place -- no intermediate list."
+      (doc "A new vector of `(f element)`, in order. Built in place -- no
+            intermediate list."
         (returns VECTOR "New vector of the same length")
         (example "(Vector map (fn (_ x) (* x 2)) (Vector of 1 2 3))" "#(2 4 6)"))
       (%vec-check v "Vector map: not a vector")
@@ -357,7 +369,8 @@
 (Block method! Vector (lit build) (lit element) 0 1)
 
 (doc (provide x/type/vector Vector)
-  (note "The literal #(1 2 3) is x/type/vector/literal's: this module installs no reader syntax, and (Vector of 1 2 3) makes a vector.")
+  (note "The literal `#(1 2 3)` is x/type/vector/literal's: this module
+         installs no reader syntax, and `(Vector of 1 2 3)` makes a vector.")
   (note "A vector is called with an index, negative counting from the end.")
   (example "(Vector ref 1 (Vector of 10 20 30))" "20")
   "Fixed-size indexed vectors; operations homed on the Vector class.")

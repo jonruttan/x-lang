@@ -14,8 +14,12 @@
 
 (def-class Set ()
   (doc "A mutable set with O(1) expected membership, backed by a Dict."
-    (note "Elements follow Dict's key rules: symbols, strings, integers, and chars compare by content (equal?); class instances are identity members (eq?).")
-    (note "Mutators (add!/del!) return the set for chaining; the algebra (union/intersection/difference) returns new sets and mutates neither operand.")
+    (note "Elements follow Dict's key rules: symbols, strings, integers, and
+           chars compare by content (`equal?`); class instances are identity
+           members (`eq?`).")
+    (note "Mutators (`add!`/`del!`) return the set for chaining; the algebra
+           (`union`/`intersection`/`difference`) returns new sets and mutates
+           neither operand.")
     (example "(let ((s (Set from-list (list 1 2 2 3)))) (s length))" "3")
     (see add!) (see has?) (see union))
 
@@ -82,7 +86,8 @@
 
   ; --- size ---------------------------------------------------------------
   (method length (self)
-    (doc "The number of members (a stored property, O(1))." (returns INTEGER "Member count")
+    (doc "The number of members (a stored property, O(1))."
+      (returns INTEGER "Member count")
       (example "((Set of 1 2 3) length)" "3"))
     ((self %d) length))
 
@@ -186,6 +191,8 @@
 (Block method! Set (lit fold) (lit fold) 1)
 
 (doc (provide x/type/set Set)
-  (note "Membership = key presence in the backing Dict; same key-type rules -- content comparison, instances by identity.")
+  (note "Membership = key presence in the backing Dict; same key-type rules --
+         content comparison, instances by identity.")
   (example "((Set from-list (list \"a\" \"b\" \"a\")) length)" "2")
-  "Set: mutable membership with O(1) expected add/has?/del, plus the set algebra, on a Dict.")
+  "Set: mutable membership with O(1) expected add/has?/del, plus the set
+   algebra, on a Dict.")

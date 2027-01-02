@@ -12,7 +12,11 @@
 (import x/type/class)
 
 (def-class Module ()
-  (doc "The module registry as data: which modules the session knows and which are loaded, what each exports, which module owns a name, and a module's environment. (modules) and (help x/some/module) print the same facts."
+  (doc "The module registry as data: which modules the session knows and which
+        are loaded, what each exports, which module owns a name, and a module's
+        environment.
+
+        `(modules)` and `(help x/some/module)` print the same facts."
     (example "(Module loaded? 'x/core/fn)" "#t")
     (example "(Module owner 'Fn)" "'x/core/fn"))
   (static
@@ -23,7 +27,8 @@
         (example "(null? (Module %entry 'x/no/such))" "#t"))
       (Assoc entry name (first %module-registry-cell)))
     (method names (self)
-      (doc "Every module name the session knows, sorted: the boot modules registered at boot and every module imported since, loaded or not."
+      (doc "Every module name the session knows, sorted: the boot modules
+            registered at boot and every module imported since, loaded or not."
         (returns LIST "Symbols, sorted by name")
         (example "(List includes? 'x/core/fn (Module names))" "#t"))
       ; Sorted first, then the duplicates dropped in one pass, as Doc names
@@ -39,7 +44,9 @@
         (example "(Module loaded? 'x/no/such)" "#f"))
       (not (null? (Module %entry name))))
     (method exports (self (param name SYMBOL "A module name"))
-      (doc "The names the module provides, as symbols, in provide order; a (global NAME) export is listed as NAME. () for a module that is not loaded."
+      (doc "The names the module provides, as symbols, in provide order; a
+            `(global NAME)` export is listed as NAME. `()` for a module that is
+            not loaded."
         (returns LIST "Symbols")
         (example "(List includes? 'Fn (Module exports 'x/core/fn))" "#t"))
       (def entry (Module %entry name))
@@ -50,7 +57,9 @@
         (example "(Module owner 'Fn)" "'x/core/fn"))
       ((prim-ref (lit module) (lit owner)) name))
     (method env (self (param name SYMBOL "A module name"))
-      (doc "The environment the module's names live in: its own for a scoped module, a child of the root; the root for a module loaded by include. () for a module that is not loaded."
+      (doc "The environment the module's names live in: its own for a scoped
+            module, a child of the root; the root for a module loaded by
+            `include`. `()` for a module that is not loaded."
         (returns ANY "An environment, or ()")
         (example "(Env has? (Module env 'x/core/fn) 'Fn)" "#t"))
       (if (Module loaded? name)
@@ -58,6 +67,8 @@
         ()))))
 
 (doc (provide x/type/module Module)
-  (note "The registry as data: (Module names), (Module loaded? 'name), (Module exports 'name), (Module owner 'sym), (Module env 'name).")
+  (note "The registry as data: `(Module names)`, `(Module loaded? 'name)`,
+         `(Module exports 'name)`, `(Module owner 'sym)`, `(Module env 'name)`.")
   (example "(Module owner 'Fn)" "'x/core/fn")
-  "Module: the module registry as data -- names, loaded state, exports, owners and environments.")
+  "Module: the module registry as data -- names, loaded state, exports, owners
+   and environments.")

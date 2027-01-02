@@ -38,20 +38,34 @@
 (import x/type/env)
 
 (def-class Annotation ()
-  (doc "The test of a value against an annotation, the type a (param NAME T ...) or (returns T ...) doc form states: (Annotation ? v T). T is a name or names joined by |. nil satisfies only ANY, NIL, LIST and ALIST."
+  (doc "The test of a value against an annotation, the type a
+        `(param NAME T ...)` or `(returns T ...)` doc form states:
+        `(Annotation ? v T)`.
+
+        T is a name or names joined by `|`. nil satisfies only ANY, NIL, LIST
+        and ALIST."
     (example "(Annotation ? \"a\" 'STRING)" "#t")
     (example "(Annotation ? () 'STRING)" "#f")
     (example "(Annotation ? () 'STRING|NIL)" "#t"))
 
   (static
     (method ? (self (param v ANY "The value")
-                    (param t SYMBOL|STRING "The annotation as a doc form writes it: a name, or names joined by |"))
-      (doc "Whether v is a value the annotation t names: a value of the runtime type, an instance of the class or of a class descended from it, or a value of one of the listed names ANY, NIL, NUMBER, CALLABLE, ALIST and TYPE. v satisfies a union when it satisfies any part."
+                    (param t SYMBOL|STRING "The annotation as a doc form writes
+                                            it: a name, or names joined by `|`"))
+      (doc "Whether v is a value the annotation t names: a value of the runtime
+            type, an instance of the class or of a class descended from it, or
+            a value of one of the listed names ANY, NIL, NUMBER, CALLABLE,
+            ALIST and TYPE. v satisfies a union when it satisfies any part."
         (returns BOOL "#t when v satisfies t")
-        (note "nil satisfies ANY, NIL, LIST and ALIST only. ALIST is tested as LIST is: the elements are not looked at.")
-        (note "CALLABLE is a value whose type has a call handler, so a list, a string and a number satisfy it and nil, a symbol and a boolean do not.")
-        (note "NUMBER is what number? answers for, or a character, which arithmetic and comparison take.")
-        (note "A name that is neither a runtime type's nor a loaded class's is satisfied by no value.")
+        (note "nil satisfies ANY, NIL, LIST and ALIST only. ALIST is tested as
+               LIST is: the elements are not looked at.")
+        (note "CALLABLE is a value whose type has a call handler, so a list, a
+               string and a number satisfy it and nil, a symbol and a boolean
+               do not.")
+        (note "NUMBER is what `number?` answers for, or a character, which
+               arithmetic and comparison take.")
+        (note "A name that is neither a runtime type's nor a loaded class's is
+               satisfied by no value.")
         (example "(Annotation ? 7 'INTEGER)" "#t")
         (example "(Annotation ? \"7\" 'INTEGER)" "#f")
         (example "(Annotation ? \"7\" 'INTEGER|STRING)" "#t")
@@ -127,6 +141,7 @@
           (#t #f))))))
 
 (doc (provide x/type/annotation Annotation)
-  (note "nil satisfies ANY, NIL, LIST and ALIST only; a parameter that may be nil is annotated with |NIL.")
+  (note "nil satisfies ANY, NIL, LIST and ALIST only; a parameter that may be
+         nil is annotated with `|NIL`.")
   (example "(Annotation ? (list 1 2) 'VECTOR|LIST)" "#t")
   "The test of a value against a doc annotation, homed on the Annotation class.")

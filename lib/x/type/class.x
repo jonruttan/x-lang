@@ -1167,7 +1167,8 @@
                   (%map1 (fn (_ a) (list (lit lit) a)) args)))
               e)
             (%apply entry (pair target args))))))))
-  (note "Selector is literal: (method-ref Class method). Works for static and instance methods.")
+  (note "Selector is literal: `(method-ref Class method)`. Works for static and
+         instance methods.")
   (example "(List map (method-ref Str upcase) (list \"a\" \"b\"))" "(\"A\" \"B\")")
   (see def-class)
   "Make a class/instance method usable as a first-class function value.")
@@ -1277,15 +1278,19 @@
 ; whether it is an operative, whose arguments are not references.  Walks the
 ; parent chain, as dispatch does; nil when no class in the chain has it.
 (doc (def class-static-ref
-  (fn (self (param c CLASS|NIL "A class; nil, where a parent chain ends, answers nil") (param name SYMBOL "A static method's name"))
+  (fn (self (param c CLASS|NIL "A class; nil, where a parent chain ends,
+                                answers nil")
+            (param name SYMBOL "A static method's name"))
     (if (not (class? c)) ()
       (let ((entry (%assq name (%assoc-get (lit s-methods) (%class-data c)))))
         (if (null? entry) (self (class-parent c) name) (rest entry))))))
-  (returns CALLABLE|NIL "The static method as defined -- a procedure or an operative -- or nil, also for a C that is not a class")
+  (returns CALLABLE|NIL "The static method as defined -- a procedure or an
+                         operative -- or nil, also for a C that is not a class")
   (example "(do (def-class Pet () (static (method kind (self) 'pet))) (def-class Cat (extends Pet)) ((class-static-ref Cat 'kind) Cat))" "'pet")
   (example "(null? (class-static-ref List 'no-such-method))" "#t")
   (see method-ref)
-  "Look up a class's static method by name, through the parent chain, as the value it was defined as.")
+  "Look up a class's static method by name, through the parent chain, as the
+   value it was defined as.")
 
 (note "Class definition")
 
@@ -1981,11 +1986,18 @@
       (do (obj-set! slots 0 (int+ n 1))
           (fill fields at)))))
 
-(doc class-call-handler "Make the call handler that gives a type's values method dispatch: (value selector args...) calls the class's static method, subject-last, and any other call form is echoed as data."
+(doc class-call-handler "Make the call handler that gives a type's values
+                         method dispatch: `(value selector args...)` calls the
+                         class's static method, subject-last, and any other
+                         call form is echoed as data."
   (param class CLASS "The class whose static methods answer the value's messages")
-  (returns CALLABLE "An operative for the type's call slot, installed with Type push-call")
+  (returns CALLABLE "An operative for the type's call slot, installed with
+                     `Type push-call`")
   (sample "(Type push-call (Type by-atom point) (class-call-handler Point))" "(p norm) on a POINT value now calls (Point norm p)"))
-(doc bind-call-over! "Install method dispatch to a class over a type's existing call handler: a symbol selector reaches the class's static method, and anything else falls through to what the type's call slot did before."
+(doc bind-call-over! "Install method dispatch to a class over a type's existing
+                      call handler: a symbol selector reaches the class's
+                      static method, and anything else falls through to what
+                      the type's call slot did before."
   (param type-handle ATOM "The type handle whose values gain the dispatch")
   (param class CLASS "The class whose static methods answer")
   (returns ANY "What the type's push-call answers")
@@ -2004,4 +2016,5 @@
   (note "(the % marks handler-layer machinery, not module privacy): (bind-call-over! (Type of v) Class)")
   (note "routes a value's symbol-selector calls to the class's statics, subject-LAST.")
   (example "(do (def-class P () x (method get (self) (self x))) ((new P x 5) get))" "5")
-  "Object-oriented class system: classes-as-values, message passing, single inheritance.")
+  "Object-oriented class system: classes-as-values, message passing, single
+   inheritance.")

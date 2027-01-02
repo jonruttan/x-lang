@@ -65,26 +65,42 @@
     ; core/list.x's %map1-go.
     (method %check (self it what)
       (if (type? it %iter) it (Err raise (lit type) what ())))
-    (method make (self (param step CALLABLE "Pure step: (step state) -> (value . next-state); a NIL next-state ends the iteration after that value, and a nil state must answer ()")
-                       (param state ANY "Initial state; nil marks an already-exhausted iterator"))
-      (doc "Build an iterator from a pure step function and its starting state -- the from-scratch constructor; (Iter new) is the from-a-sequence door. Exhaustion rides the STATE: the step signals the last element by returning a nil next-state (the list step below is the model)."
+    (method make (self (param step CALLABLE "Pure step:
+                                             `(step state) -> (value . next-state)`;
+                                             a NIL next-state ends the
+                                             iteration after that value, and a
+                                             nil state must answer `()`")
+                       (param state ANY "Initial state; nil marks an
+                                         already-exhausted iterator"))
+      (doc "Build an iterator from a pure step function and its starting state --
+            the from-scratch constructor; `(Iter new)` is the from-a-sequence
+            door.
+
+            Exhaustion rides the STATE: the step signals the last element by
+            returning a nil next-state (the list step below is the model)."
         (returns ITER "A fresh iterator")
         (example "(Iter ->list (Iter make (fn (_ st) (if (null? st) () (pair (first st) (rest st)))) (list 1 2 3)))" "(1 2 3)"))
       (%i-make step state))
     (method next (self (param it ITER "Iterator to advance"))
-      (doc "The next element, ADVANCING the iterator in place (the C driver writes the successor state back into the box); () once exhausted. (Iter step) is the functional sibling that leaves it untouched."
+      (doc "The next element, ADVANCING the iterator in place (the C driver
+            writes the successor state back into the box); `()` once exhausted.
+            `(Iter step)` is the functional sibling that leaves it untouched."
         (returns ANY "The next element, or nil when exhausted")
         (example "(let ((it (Iter new (list 1 2 3)))) (Iter next it) (Iter next it))" "2"))
       (%i-next (Iter %check it "Iter next: not an iterator")))
     (method step   (self it)
-      (doc "Step ITERATOR functionally: (value . next-iterator) leaving it untouched, or () when exhausted -- the generator view of an iterator."
-        (param it ITER "Iterator") (returns ANY "Pair of value and successor iterator, or nil")
+      (doc "Step ITERATOR functionally: `(value . next-iterator)` leaving it
+            untouched, or `()` when exhausted -- the generator view of an
+            iterator."
+        (param it ITER "Iterator")
+        (returns ANY "Pair of value and successor iterator, or nil")
         (example "(first (Iter step (Iter new (list 1 2))))" "1")
         (example "(let ((it (Iter new (list 1 2)))) (Iter step it) (Iter next it))" "1")
         (example "(null? (Iter step (Iter new ())))" "#t"))
       (%i-step (Iter %check it "Iter step: not an iterator")))
     (method empty? (self (param it ITER "Iterator to test"))
-      (doc "Is the iterator exhausted? True once next would return nil; the source is not advanced."
+      (doc "Is the iterator exhausted? True once `next` would return nil; the
+            source is not advanced."
         (returns BOOL "True when nothing remains")
         (example "(Iter empty? (Iter new ()))" "#t")
         (example "(Iter empty? (Iter new (list 1)))" "#f"))
@@ -102,8 +118,16 @@
     ; what (Iter %check) refuses.  (List from-seq) and (Gen from-seq) reach
     ; the prim through this door, so refusing here is what gives them an
     ; error rather than a crash.
-    (method new (self (param x ANY "A sequence: list, vector, string, or def-class instance; nil gives an empty iterator"))
-      (doc "An iterator over a sequence, via the type's iter slot. Instances yield their fields as (name . value) pairs; also available bare as `iter`. Raises `type` on a value whose type carries no iter slot -- an INT, a fn, or one of the engine's C-built spines such as the reader's type alist, which are walked with the bare first/rest accessors instead."
+    (method new (self (param x ANY "A sequence: list, vector, string, or
+                                    def-class instance; nil gives an empty
+                                    iterator"))
+      (doc "An iterator over a sequence, via the type's iter slot.
+
+            Instances yield their fields as `(name . value)` pairs; also
+            available bare as `iter`. Raises `type` on a value whose type
+            carries no iter slot -- an INT, a fn, or one of the engine's
+            C-built spines such as the reader's type alist, which are walked
+            with the bare `first`/`rest` accessors instead."
         (returns ITER "An iterator positioned at the first element")
         (example "(Iter ->list (Iter new (list 1 2)))" "(1 2)"))
       (if (null? x) (%i-make %list-iter-step ())
@@ -119,7 +143,8 @@
       (let drain ((it (Iter %check it "Iter ->list: not an iterator")) (acc ()))
         (if (%i-empty? it) (%rev-onto acc ())
           (drain it (pair (%i-next it) acc)))))
-    (method for-each (self (param f CALLABLE "One-argument fn, called per element for effect")
+    (method for-each (self (param f CALLABLE "One-argument fn, called per
+                                              element for effect")
                            (param it ITER "Iterator to drain"))
       (doc "Drain the iterator applying f to each element for effect; returns nil."
         (returns ANY "nil")
@@ -201,4 +226,5 @@
   (note "(Iter new seq) iterates lists, vectors, strings, and def-class instances")
   (note "(instances yield (name . value) pairs); empty sequences give an empty iterator.")
   (example "(Iter ->list (Iter new (Vector of 1 2 3)))" "(1 2 3)")
-  "Iterator protocol as the Iter class: build/new/make, drive next/empty?, consume ->list/for-each/fold.")
+  "Iterator protocol as the Iter class: `build`/`new`/`make`, drive
+   `next`/`empty?`, consume `->list`/`for-each`/`fold`.")

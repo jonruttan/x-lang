@@ -363,11 +363,22 @@
 (def %bb-last (fn (self l) (match ((null? (rest l)) l) (#t (self (rest l))))))
 
 (def-class BoundedBase ()
-  (doc "A base for code that is not trusted: a fresh base whose every word checks what it is given, or refuses."
-    (note "A script gets pair first rest eq? same? + - * / % & | ^ ~ << >> < = apply bytes->str symbol->str error lit def set! fn match guard %seq, and eval of one form.  Every other word of the base raises \"NAME: not a bounded base's word\".")
-    (note "A word given something it does not take raises a string, \"NAME: takes ...\", which a script's guard catches and the caller's does.")
-    (note "A script reaches the caller only through what (bb bind) gives it.  A value it is given or makes is not a function, and calling one, as (\"abc\" length) calls the string's method, raises \"bounded base: only a function can be called\".")
-    (note "The base's callable-call slot holds a routine compiled for the assembler lane, so a bounded base needs one: native/jit in tools/contract/features.x.")
+  (doc "A base for code that is not trusted: a fresh base whose every word
+        checks what it is given, or refuses."
+    (note "A script gets `pair first rest eq? same?`
+           `+ - * / % & | ^ ~ << >> < =`
+           `apply bytes->str symbol->str error lit`
+           `def set! fn match guard %seq`, and `eval` of one form. Every other
+           word of the base raises \"NAME: not a bounded base's word\".")
+    (note "A word given something it does not take raises a string, \"NAME:
+           takes ...\", which a script's guard catches and the caller's does.")
+    (note "A script reaches the caller only through what `(bb bind)` gives it.
+           A value it is given or makes is not a function, and calling one, as
+           `(\"abc\" length)` calls the string's method, raises \"bounded base:
+           only a function can be called\".")
+    (note "The base's callable-call slot holds a routine compiled for the
+           assembler lane, so a bounded base needs one: native/jit in
+           tools/contract/features.x.")
     (example "(do (import x/type/bounded-base) ((BoundedBase make) eval (lit (+ 1 2))))" "3")
     (example "(do (import x/type/bounded-base) (guard (e e) ((BoundedBase make) eval (lit (\"abc\" length)))))" "\"bounded base: only a function can be called\"")
     (example "(do (import x/type/bounded-base) (guard (e e) ((BoundedBase make) eval (lit (first 5)))))" "\"first: takes a pair\""))
@@ -375,26 +386,37 @@
     (example "(do (import x/type/bounded-base) (Base base? ((BoundedBase make) base)))" "#t"))
   (doc left "A cell whose first is the steps left, or nil for no limit."
     (example "(do (import x/type/bounded-base) (def bb (BoundedBase make)) (bb steps! 7) (first (bb left)))" "7"))
-  (doc kept "A cell whose first is every word and bound value the base holds, kept here so that a collect in the caller keeps them."
+  (doc kept "A cell whose first is every word and bound value the base holds,
+             kept here so that a collect in the caller keeps them."
     (example "(do (import x/type/bounded-base) (null? (first ((BoundedBase make) kept))))" "#f"))
-  (doc types "The last of the base's own type entries; each eval points its rest at the caller's, so a word of the caller's can make a value of a type the caller defined."
+  (doc types "The last of the base's own type entries; each eval points its
+              rest at the caller's, so a word of the caller's can make a value
+              of a type the caller defined."
     (example "(do (import x/type/bounded-base) (null? ((BoundedBase make) types)))" "#f"))
-  (method eval (self (param form ANY "The form to evaluate (quote it -- it is a value here)"))
-    (doc "Evaluate FORM in the bounded base.  What it raises reaches the caller's guard."
+  (method eval (self (param form ANY "The form to evaluate (quote it -- it is a
+                                      value here)"))
+    (doc "Evaluate FORM in the bounded base. What it raises reaches the
+          caller's guard."
       (returns ANY "The form's value")
       (example "(do (import x/type/bounded-base) (def bb (BoundedBase make)) (bb eval (lit (def twice (fn (_ n) (* 2 n))))) (bb eval (lit (twice 21))))" "42")
       (example "(do (import x/type/bounded-base) (def bb (BoundedBase make)) (bb bind (lit make) (fn (_) (Vector make 2 0))) (bb eval (lit (make))))" "#(0 0)"))
     (%bb-lend-types! (self types))
     (Base lend-apply! (self base))
     ((self base) eval form))
-  (method bind (self (param name SYMBOL "The name to define") (param val ANY "The value to bind"))
-    (doc "Define NAME as VAL in the bounded base: how a script is given a word of the caller's.  A function given this way runs with the caller's reach, and checks what a script hands it."
+  (method bind (self (param name SYMBOL "The name to define")
+                     (param val ANY "The value to bind"))
+    (doc "Define NAME as VAL in the bounded base: how a script is given a word
+          of the caller's. A function given this way runs with the caller's
+          reach, and checks what a script hands it."
       (returns ANY "val")
       (example "(do (import x/type/bounded-base) (def bb (BoundedBase make)) (bb bind (lit limit) 10) (bb eval (lit (* limit 2))))" "20"))
     (%set-first! (self kept) (pair val (first (self kept))))
     ((self base) bind name val))
-  (method steps! (self (param n ANY "The steps to allow from here, or nil for no limit"))
-    (doc "Allow N more steps, a step being one call of a function a script made; past them a call raises \"bounded base: out of steps\".  Nil lifts the limit."
+  (method steps! (self (param n ANY "The steps to allow from here, or nil for
+                                     no limit"))
+    (doc "Allow N more steps, a step being one call of a function a script
+          made; past them a call raises \"bounded base: out of steps\". Nil
+          lifts the limit."
       (returns ANY "n")
       (example "(do (import x/type/bounded-base) (def bb (BoundedBase make)) (bb steps! 100) (guard (e e) (bb eval (lit ((fn (again) (again)))))))" "\"bounded base: out of steps\""))
     (%set-first! (self left) n)
@@ -420,6 +442,10 @@
       (new BoundedBase base base left left kept kept types (%bb-last (first (base cell (lit type-alist))))))))
 
 (doc (provide x/type/bounded-base BoundedBase)
-  (note "(BoundedBase make) answers a base whose words check what they are given; (bb eval FORM) runs a form in it, (bb bind NAME VALUE) gives it a word of the caller's, (bb steps! N) limits how long it runs.")
+  (note "`(BoundedBase make)` answers a base whose words check what they are
+         given; `(bb eval FORM)` runs a form in it, `(bb bind NAME VALUE)`
+         gives it a word of the caller's, `(bb steps! N)` limits how long it
+         runs.")
   (example "(do (import x/type/bounded-base) ((BoundedBase make) eval (lit (+ 1 2))))" "3")
-  "BoundedBase: a base for code that is not trusted, every word of it checked or refused.")
+  "BoundedBase: a base for code that is not trusted, every word of it checked
+   or refused.")

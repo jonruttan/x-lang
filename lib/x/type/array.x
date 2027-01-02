@@ -19,8 +19,10 @@
 ; backing vector is its capacity; elements live in slots 1..len.
 
 (def-class Array ()
-  (doc "A growable container: amortized O(1) push!, O(1) ref/set!, backed by a doubling VECTOR."
-    (note "Mutators (push!/set!) return the array for chaining; pop! returns the removed element.")
+  (doc "A growable container: amortized O(1) `push!`, O(1) `ref`/`set!`, backed
+        by a doubling VECTOR."
+    (note "Mutators (`push!`/`set!`) return the array for chaining; `pop!`
+           returns the removed element.")
     (example "(let ((a (Array make))) (a push! 1) (a push! 2) (a ->list))" "(1 2)")
     (see push!) (see ref))
 
@@ -71,7 +73,8 @@
         (Err raise 'index (Str8 append what ": index out of range") ()))))
 
   (method push! (self x)
-    (doc "Append an element (doubling the backing store when full); returns the array for chaining."
+    (doc "Append an element (doubling the backing store when full); returns the
+          array for chaining."
       (param x ANY "Element to append")
       (returns Array "self")
       (example "(((Array of 1 2) push! 3) ->list)" "(1 2 3)"))
@@ -109,7 +112,8 @@
     (obj-ref (field 'store) (+ 1 (self %index i "Array ref"))))
 
   (method set! (self i x)
-    (doc "Store x at index i (in place; negative counts from the end); errors out of range; returns the array for chaining."
+    (doc "Store x at index i (in place; negative counts from the end); errors
+          out of range; returns the array for chaining."
       (param i INTEGER "Zero-based index")
       (param x ANY "Value to store")
       (returns Array "self")
@@ -139,6 +143,8 @@
         (go (- i 1) (pair (obj-ref (field 'store) i) acc))))))
 
 (doc (provide x/type/array Array)
-  (note "Backing VECTOR doubles on overflow; slot 0 of the backing store is its capacity.")
+  (note "Backing VECTOR doubles on overflow; slot 0 of the backing store is its
+         capacity.")
   (example "((Array from-list (list 1 2)) pop!)" "2")
-  "Array: the growable container -- amortized O(1) push!, O(1) indexed access, over a vector backing store.")
+  "Array: the growable container -- amortized O(1) `push!`, O(1) indexed
+   access, over a vector backing store.")

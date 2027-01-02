@@ -46,7 +46,8 @@
 (import x/core/doors int- int< str-append)
 
 (def-class Block ()
-  (doc "Block-form methods: give a higher-order method a block form, (names ...) body ...."
+  (doc "Block-form methods: give a higher-order method a block form,
+        `(names ...) body ...`."
     (example "(do (Block method! List 'map) (List map (x) (* x 2) (list 1 2)))" "(2 4)"))
 
   (static
@@ -373,8 +374,11 @@
 
     (method method! (self (param class CLASS "Class owning the method")
                           (param sel SYMBOL "Selector to give a block form")
-                        . (param opts SYMBOL|INTEGER "Optional: shape symbol, trailing-argument count, callback position"))
-      (doc "Give a higher-order method a block form: (subject sel (names ...) body ...)."
+                        . (param opts SYMBOL|INTEGER "Optional: shape symbol,
+                                                      trailing-argument count,
+                                                      callback position"))
+      (doc "Give a higher-order method a block form:
+            `(subject sel (names ...) body ...)`."
         (returns ANY "The installed operative")
         (note "Shapes: element (default) -- (x) or (index x); pair -- (p) or (key value);")
         (note "fold -- (acc x) or (acc index x); binary -- (a b), no index;")

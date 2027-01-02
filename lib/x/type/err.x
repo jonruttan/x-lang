@@ -125,7 +125,11 @@
 
 (def-class Err ()
   (doc "Structured error value: label symbol + message string + data alist."
-    (note "The label vocabulary is blessed but open: 'type 'value 'index 'io 'state 'user (see contributing.md). Raise with (Err raise ...) or (error (Err make ...)); discriminate in a guard with (Err label e) -- total over all error values, legacy bare strings answer 'user.")
+    (note "The label vocabulary is blessed but open:
+           `'type 'value 'index 'io 'state 'user` (see contributing.md). Raise
+           with `(Err raise ...)` or `(error (Err make ...))`; discriminate in
+           a guard with `(Err label e)` -- total over all error values, legacy
+           bare strings answer `'user`.")
     (example "((Err make 'io \"boom\" ()) label)" "'io")
     (example "(guard (e (Err label e)) (Err raise 'state \"closed\" ()))" "'state"))
   label
@@ -162,7 +166,11 @@
       (doc "Lift an ERR slot to a real STRING."
         (returns STRING "The slot's bytes")
         (example "(guard (e (Err %str (first e))) (no-such-binding))" "\"Unbound SYMBOL\"")
-        (note "An ERR's code and subject are static-string ATOMS -- the engine repoints their string pointers per raise, which is what keeps a raise allocation-free -- so they carry no STRING type and Str8 refuses them. Appending to \"\" copies the bytes out, the same lift the printer always used on a raw error atom."))
+        (note "An ERR's code and subject are static-string ATOMS -- the engine
+               repoints their string pointers per raise, which is what keeps a
+               raise allocation-free -- so they carry no STRING type and Str8
+               refuses them. Appending to `\"\"` copies the bytes out, the same
+               lift the printer always used on a raw error atom."))
       (str-append "" a))
 
     (method make (self (param label SYMBOL "Error label, e.g. 'io")
@@ -176,7 +184,8 @@
     (method raise (self (param label SYMBOL "Error label, e.g. 'io")
                         (param msg STRING "Human-readable message")
                         (param data ALIST "Context alist (or ())"))
-      (doc "Construct an Err and raise it: (error (Err make label msg data) \"label: msg\")."
+      (doc "Construct an Err and raise it:
+            `(error (Err make label msg data) \"label: msg\")`."
         (returns ANY "Does not return")
         (example "(guard (e (Err label e)) (Err raise 'value \"bad\" ()))" "'value")
         (example "(guard (e (e msg)) (Err raise 'value \"bad\" ()))" "\"bad\""))
@@ -196,7 +205,10 @@
       (if (object? v) (eq? (class-of v) Err) #f))
 
     (method label (self (param v ANY "Any error value"))
-      (doc "The label of any error value -- TOTAL, so one match discriminates every error the system can raise: an Err answers its own label, an engine-raised ERR answers 'engine, and anything else (a legacy bare string) answers 'user."
+      (doc "The label of any error value -- TOTAL, so one match discriminates
+            every error the system can raise: an Err answers its own label, an
+            engine-raised ERR answers `'engine`, and anything else (a legacy
+            bare string) answers `'user`."
         (returns SYMBOL "The Err's label, 'engine, or 'user")
         (example "(Err label \"bare string\")" "'user")
         (example "(Err label (Err make 'index \"oops\" ()))" "'index")
@@ -204,7 +216,10 @@
       (if (Err err? v) (v label) (if (Err engine? v) 'engine 'user)))
 
     (method text (self (param v ANY "Any error value"))
-      (doc "The message of any error value -- TOTAL, like label: an Err answers its msg, an engine-raised ERR its code and subject joined by \": \" (the code alone when the raise named no subject), a bare string itself, and anything else \"an internal error\"."
+      (doc "The message of any error value -- TOTAL, like label: an Err answers
+            its msg, an engine-raised ERR its code and subject joined by
+            `\": \"` (the code alone when the raise named no subject), a bare
+            string itself, and anything else \"an internal error\"."
         (returns STRING "The message")
         (example "(Err text (Err make 'io \"boom\" ()))" "\"boom\"")
         (example "(guard (e (Err text e)) (no-such-binding))" "\"Unbound SYMBOL: no-such-binding\"")
@@ -219,32 +234,53 @@
         (#t "an internal error")))
 
     (method engine? (self (param v ANY "Any error value"))
-      (doc "Test whether v is an ERR -- the value the ENGINE raises (an unbound symbol, a failed include), as opposed to an Err the library raised or a bare string."
+      (doc "Test whether v is an ERR -- the value the ENGINE raises (an unbound
+            symbol, a failed include), as opposed to an Err the library raised
+            or a bare string."
         (returns BOOL "True for engine-raised errors only")
         (example "(guard (e (Err engine? e)) (no-such-binding))" "#t"))
       (eq? ((prim-ref (lit type) (lit of)) v) (self %engine-type)))
 
     (method code-of (self (param v ANY "An ERR value"))
-      (doc "The raise site's message literal, as a STRING -- \"Unbound SYMBOL\", \"include: cannot open\". The engine's whole vocabulary is five of these; a lang keys its own wording off them."
+      (doc "The raise site's message literal, as a STRING -- \"Unbound
+            SYMBOL\", \"include: cannot open\". The engine's whole vocabulary
+            is five of these; a lang keys its own wording off them."
         (returns STRING "The code, or \"\" for a non-ERR")
         (example "(guard (e (Err code-of e)) (no-such-binding))" "\"Unbound SYMBOL\""))
       (if (Err engine? v) (self %str (first v)) ""))
 
     (method subject-of (self (param v ANY "An ERR value"))
-      (doc "What the raise was about -- the unbound symbol's name, the path that would not open -- as a STRING, separate from the code rather than quoted into it. Empty when the raise named no subject."
+      (doc "What the raise was about -- the unbound symbol's name, the path
+            that would not open -- as a STRING, separate from the code rather
+            than quoted into it. Empty when the raise named no subject."
         (returns STRING "The subject, or \"\"")
         (example "(guard (e (Err subject-of e)) (no-such-binding))" "\"no-such-binding\""))
       (if (Err engine? v) (self %str (rest v)) ""))
 
     (method stop? (self (param v ANY "Any error value"))
-      (doc "Test whether v is the interrupt error -- ctrl-c, which the engine raises with the code STOP."
+      (doc "Test whether v is the interrupt error -- ctrl-c, which the engine
+            raises with the code STOP."
         (returns BOOL "True for an interrupt, however it was delivered")
-        (note "Total, and deliberately accepts both spellings: an engine raise arrives as an ERR whose code is STOP, while a bare (error \"STOP\") arrives as the string. The REPL's ctrl-c path tests this rather than lifting bytes out of the value -- reading an error's memory as a symbol name is what printed garbage for every structured error in #46, and an ERR is atom? too, so the same lift would have failed the same way.")
+        (note "Total, and deliberately accepts both spellings: an engine raise
+               arrives as an ERR whose code is STOP, while a bare
+               `(error \"STOP\")` arrives as the string. The REPL's ctrl-c path
+               tests this rather than lifting bytes out of the value -- reading
+               an error's memory as a symbol name is what printed garbage for
+               every structured error in #46, and an ERR is `atom?` too, so the
+               same lift would have failed the same way.")
         (example "(guard (e (Err stop? e)) (error \"STOP\"))" "#t"))
       (str=? (if (str? v) v (Err code-of v)) "STOP"))
 
-    (method errno-of (self (param r INTEGER "A failed call's raw return value (negative)"))
-      (doc "Recover the CURRENT errno after a failed libc/syscall call. The syscall prim routes through libc on both OSes, returning a bare -1 with the reason parked behind the per-thread errno location -- __error() on Darwin, __errno_location() on Linux; this derefs it (lazily resolving the symbol once). Falls back to (- 0 r) on a libc without the symbol. Fetch BEFORE any intervening call (a close on the error path clobbers errno)."
+    (method errno-of (self (param r INTEGER "A failed call's raw return value
+                                             (negative)"))
+      (doc "Recover the CURRENT errno after a failed libc/syscall call.
+
+            The syscall prim routes through libc on both OSes, returning a bare
+            -1 with the reason parked behind the per-thread errno location --
+            `__error()` on Darwin, `__errno_location()` on Linux; this derefs
+            it (lazily resolving the symbol once). Falls back to `(- 0 r)` on a
+            libc without the symbol. Fetch BEFORE any intervening call (a close
+            on the error path clobbers errno)."
         (returns INTEGER "The positive errno")
         (sample "(Err errno-of r)" "2 (ENOENT) right after an open of a missing path returned -1"))
       (match
@@ -258,10 +294,17 @@
         ((eq? (first %errno-loc-cell) 'missing) (- 0 r))
         (#t (ptr-ref (int->ptr (ptr-call (first %errno-loc-cell))) 0 4))))
 
-    (method from-errno (self (param n INTEGER "errno, positive or the syscall layer's negative -errno")
+    (method from-errno (self (param n INTEGER "errno, positive or the syscall
+                                               layer's negative -errno")
                              (param op SYMBOL "The operation, e.g. 'open")
-                             . (param detail ANY "Optional context value, e.g. the path"))
-      (doc "Translate an errno into a label 'io Err. The message is strerror-style prefixed with op; data carries ((errno . N) (sym . ENOENT-style-symbol) (op . OP) (detail . D)). Numbers are per-OS (picked at load via os-darwin?); unknown numbers get sym 'unknown."
+                             . (param detail ANY "Optional context value, e.g. the
+                                                  path"))
+      (doc "Translate an errno into a label `'io` Err.
+
+            The message is strerror-style prefixed with op; data carries
+            `((errno . N) (sym . ENOENT-style-symbol) (op . OP) (detail . D))`.
+            Numbers are per-OS (picked at load via `os-darwin?`); unknown
+            numbers get sym `'unknown`."
         (returns OBJECT "The Err instance")
         (example "((Err from-errno 2 'open \"/nope\") msg)" "\"open: No such file or directory\"")
         (example "(Assoc get 'errno ((Err from-errno -2 'open ()) data))" "2"))
@@ -275,6 +318,8 @@
         (list (pair 'errno en) (pair 'sym sym) (pair 'op op) (pair 'detail d))))))
 
 (doc (provide x/type/err Err)
-  (note "The structured-error convention: label + message + data over the untyped C error prim. See the header comment for the label vocabulary and the guard/match idiom.")
+  (note "The structured-error convention: label + message + data over the
+         untyped C error prim. See the header comment for the label vocabulary
+         and the guard/match idiom.")
   (example "(guard (e (Err label e)) (Err raise 'io \"closed\" ()))" "'io")
   "Structured errors: the Err class, label taxonomy, errno translation.")
