@@ -358,9 +358,13 @@ For everyday use — one copy on the machine, available from any directory,
 nothing cloned:
 
 ```sh
-x --install-bundle https://github.com/jonruttan/x-krn/releases/latest/download/bundle.pin.xon
-x -l krn
+x --install-bundle https://github.com/jonruttan/x-r5rs/releases/latest/download/bundle.pin.xon
+x -l r5rs
 ```
+
+`x bundle install r5rs`, the [bundle
+tool](#official-bundles-what-a-release-carries)'s form, finds the same pin by
+name and installs every bundle the one named requires as well.
 
 x fetches the published `bundle.pin.xon`, then the tarball it names, digests it,
 and installs to `<install-root>/bundles/<name>` — the stable name `-l` resolves.

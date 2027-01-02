@@ -91,8 +91,8 @@ implemented in x-lang and loaded as a library. Each lives in its own
 repository and is acquired as a pinned, verified bundle:
 
 ```sh
-x --install-bundle https://github.com/jonruttan/x-logo/releases/latest/download/bundle.pin.xon
-x -l logo                   # REPL + viewer at http://localhost:8080
+x bundle install r5rs       # R5RS Scheme
+x -l r5rs
 ```
 
 A lang without a release installs from its checkout: clone it and run
