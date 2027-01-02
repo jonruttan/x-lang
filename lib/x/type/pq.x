@@ -15,7 +15,9 @@
 (import x/type/array)
 
 (def-class Pq ()
-  (doc "A binary-heap priority queue over a comparator: push!/pop! O(log n), peek O(1). (cmp a b) -> #t when a comes strictly first (the List sort contract)."
+  (doc "A binary-heap priority queue over a comparator: `push!`/`pop!` O(log
+        n), `peek` O(1). `(cmp a b) -> #t` when a comes strictly first (the
+        List sort contract)."
     (example "(let ((q (Pq make (fn (_ a b) (< a b))))) (q push! 3) (q push! 1) (q push! 2) (q pop!))" "1")
     (see push!) (see pop!))
 
@@ -23,7 +25,8 @@
   cmp    ; (cmp a b) -> #t when a sorts strictly first
 
   (static
-    (method make (self (param cmp CALLABLE "Comparison: (cmp a b) -> #t when a comes strictly first"))
+    (method make (self (param cmp CALLABLE "Comparison: `(cmp a b) -> #t` when
+                                            a comes strictly first"))
       (doc "An empty priority queue ordered by cmp."
         (returns Pq "A new empty queue")
         (example "((Pq make (fn (_ a b) (< a b))) length)" "0"))
@@ -65,7 +68,8 @@
     self)
 
   (method peek (self)
-    (doc "The front value (the one pop! would return), without removing it; raises a label 'value when empty."
+    (doc "The front value (the one `pop!` would return), without removing it;
+          raises a label `'value` when empty."
       (returns ANY "The front value")
       (example "(let ((q (Pq make (fn (_ a b) (> a b))))) (q push! 1) (q push! 7) (q peek))" "7"))
     (if (= ((field 'store) length) 0)
@@ -73,7 +77,8 @@
       ((field 'store) ref 0)))
 
   (method pop! (self)
-    (doc "Remove and return the front value: O(log n); raises a label 'value when empty."
+    (doc "Remove and return the front value: O(log n); raises a label `'value`
+          when empty."
       (returns ANY "The front value")
       (example "(let ((q (Pq make (fn (_ a b) (< a b))))) (q push! 9) (q push! 4) (list (q pop!) (q pop!)))" "(4 9)"))
     (let ((st (field 'store)))
@@ -100,6 +105,8 @@
     (= ((field 'store) length) 0)))
 
 (doc (provide x/type/pq Pq)
-  (note "The heap structure under the queue name -- Heap is the GC class. Comparator contract matches List sort: (cmp a b) -> #t when a comes strictly first.")
+  (note "The heap structure under the queue name -- Heap is the GC class.
+         Comparator contract matches List sort: `(cmp a b) -> #t` when a comes
+         strictly first.")
   (example "(let ((q (Pq make (fn (_ a b) (< a b))))) (q push! 3) (q push! 1) (q pop!))" "1")
   "A binary-heap priority queue, homed on the Pq class.")

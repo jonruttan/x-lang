@@ -777,36 +777,54 @@
     ; Every exec method is subject-LAST (the regex is the final parameter):
     ; the class-call handler appends the dispatched value last, so value-calls
     ; like (#/,/ split "a,b") route to (Regex split "a,b" #/,/).
-    (method match (self (param str STRING "Input string") (param rx REGEX "Compiled regex"))
-      (doc "Test whether a regex matches an entire string." (returns BOOL "True if regex matches the entire string")
+    (method match (self (param str STRING "Input string")
+                        (param rx REGEX "Compiled regex"))
+      (doc "Test whether a regex matches an entire string."
+        (returns BOOL "True if regex matches the entire string")
         (example "(list (Regex match \"abc\" #/a.c/) (Regex match \"abcd\" #/a.c/))" "(#t #f)"))
       (def end (%str-length str))
       (def result (%regex-exec (%rx-nodes rx) str 0 end ()))
       (if (and result (= (first result) end)) #t #f))
-    (method search (self (param str STRING "Input string") (param rx REGEX "Compiled regex"))
-      (doc "Search for the first occurrence of a regex pattern in a string." (returns LIST "Pair (start end) of first match, or nil if not found")
+    (method search (self (param str STRING "Input string")
+                         (param rx REGEX "Compiled regex"))
+      (doc "Search for the first occurrence of a regex pattern in a string."
+        (returns LIST "Pair (start end) of first match, or nil if not found")
         (example "(Regex search \"xx123\" #/[0-9]+/)" "(2 5)"))
       (%regex-search-from (%rx-nodes rx) str 0 (%str-length str)))
-    (method find-at (self (param str STRING "Input string") (param pos INTEGER "Start position") (param rx REGEX "Compiled regex"))
-      (doc "Search for regex starting from position pos." (returns LIST "Pair (start end) of match, or nil")
+    (method find-at (self (param str STRING "Input string")
+                          (param pos INTEGER "Start position")
+                          (param rx REGEX "Compiled regex"))
+      (doc "Search for regex starting from position pos."
+        (returns LIST "Pair (start end) of match, or nil")
         (example "(Regex find-at \"1a2b\" 1 #/[0-9]/)" "(2 3)"))
       (%regex-search-from (%rx-nodes rx) str pos (%str-length str)))
-    (method find (self (param str STRING "Input string") (param rx REGEX "Compiled regex"))
-      (doc "Find first match and return the matched substring." (returns STRING "Matched substring, or nil")
+    (method find (self (param str STRING "Input string")
+                       (param rx REGEX "Compiled regex"))
+      (doc "Find first match and return the matched substring."
+        (returns STRING "Matched substring, or nil")
         (example "(Regex find \"abc123def\" #/[0-9]+/)" "\"123\""))
       (def m (Regex search str rx))
       (if (null? m) ()
         (%substring str (first m) (first (rest m)))))
-    (method match-groups (self (param str STRING "Input string") (param rx REGEX "Compiled regex"))
-      (doc "Capture-group texts of the FIRST match anywhere in str: an alist ((0 . whole-match) (N . group-text) ...) keyed by group number in ( ) OPEN order, sorted. A group that did not participate (unmatched alternative) is ABSENT -- presence door, not a sentinel; a group under a quantifier keeps its last iteration. nil when nothing matches."
+    (method match-groups (self (param str STRING "Input string")
+                               (param rx REGEX "Compiled regex"))
+      (doc "Capture-group texts of the FIRST match anywhere in str: an alist
+            `((0 . whole-match) (N . group-text) ...)` keyed by group number in
+            ( ) OPEN order, sorted.
+
+            A group that did not participate (unmatched alternative) is ABSENT --
+            presence door, not a sentinel; a group under a quantifier keeps its
+            last iteration. nil when nothing matches."
         (returns ANY "Groups alist, or nil")
         (example "(Assoc get 2 (Regex match-groups \"2026-07-19\" #/([0-9]+)-([0-9]+)-([0-9]+)/))" "\"07\"")
         (example "(Assoc get 0 (Regex match-groups \"key=val\" #/(\\w+)=(\\w+)/))" "\"key=val\"")
         (example "(null? (Regex match-groups \"nope\" #/[0-9]+/))" "#t"))
       (def m (%regex-find-caps str 0 rx))
       (if (null? m) () (first (rest (rest m)))))
-    (method find-all (self (param str STRING "Input string") (param rx REGEX "Compiled regex"))
-      (doc "Find all non-overlapping matches as a list of substrings." (returns LIST "List of matched substrings")
+    (method find-all (self (param str STRING "Input string")
+                           (param rx REGEX "Compiled regex"))
+      (doc "Find all non-overlapping matches as a list of substrings."
+        (returns LIST "List of matched substrings")
         (example "(Regex find-all \"a1b22c333\" #/[0-9]+/)" "(\"1\" \"22\" \"333\")"))
       (def %go
         (fn (self pos acc)
@@ -817,8 +835,10 @@
               (def next (if (= start end) (+ end 1) end))
               (self next (pair (%substring str start end) acc))))))
       (%go 0 ()))
-    (method find-all-pos (self (param str STRING "Input string") (param rx REGEX "Compiled regex"))
-      (doc "Find all non-overlapping match positions." (returns LIST "List of (start end) pairs")
+    (method find-all-pos (self (param str STRING "Input string")
+                               (param rx REGEX "Compiled regex"))
+      (doc "Find all non-overlapping match positions."
+        (returns LIST "List of (start end) pairs")
         (example "(Regex find-all-pos \"a1b22\" #/[0-9]+/)" "((1 2) (3 5))"))
       (def %go
         (fn (self pos acc)
@@ -829,12 +849,19 @@
               (def next (if (= start end) (+ end 1) end))
               (self next (pair m acc))))))
       (%go 0 ()))
-    (method match-count (self (param str STRING "Input string") (param rx REGEX "Compiled regex"))
-      (doc "Count the number of non-overlapping matches. (count elsewhere means total elements; this counts MATCHES.)" (returns INTEGER "Number of non-overlapping matches")
+    (method match-count (self (param str STRING "Input string")
+                              (param rx REGEX "Compiled regex"))
+      (doc "Count the number of non-overlapping matches. (`count` elsewhere
+            means total elements; this counts MATCHES.)"
+        (returns INTEGER "Number of non-overlapping matches")
         (example "(Regex match-count \"a1b22c333\" #/[0-9]+/)" "3"))
       (%length (Regex find-all-pos str rx)))
-    (method replace (self (param str STRING "Input string") (param rep ANY "Replacement string or function") (param rx REGEX "Compiled regex"))
-      (doc "Replace the first match. rep can be a string or a function that receives the matched text." (returns STRING "String with first match replaced")
+    (method replace (self (param str STRING "Input string")
+                          (param rep ANY "Replacement string or function")
+                          (param rx REGEX "Compiled regex"))
+      (doc "Replace the first match. rep can be a string or a function that
+            receives the matched text."
+        (returns STRING "String with first match replaced")
         (example "(Regex replace \"abc123def\" \"N\" #/[0-9]+/)" "\"abcNdef\""))
       (def m (%regex-find-caps str 0 rx))
       (if (null? m) str
@@ -844,8 +871,12 @@
             (str-append
               (%regex-get-replacement rep (%assoc-get 0 groups) groups)
               (%substring str (first (rest m)) (%str-length str)))))))
-    (method replace-all (self (param str STRING "Input string") (param rep ANY "Replacement string or function") (param rx REGEX "Compiled regex"))
-      (doc "Replace all matches. rep can be a string or a function that receives each matched text." (returns STRING "String with all matches replaced")
+    (method replace-all (self (param str STRING "Input string")
+                              (param rep ANY "Replacement string or function")
+                              (param rx REGEX "Compiled regex"))
+      (doc "Replace all matches. rep can be a string or a function that
+            receives each matched text."
+        (returns STRING "String with all matches replaced")
         (example "(Regex replace-all \"a1b22c333\" \"N\" #/[0-9]+/)" "\"aNbNcN\""))
       (def len (%str-length str))
       ; Segments prepend, ONE concat (#333): the per-match append grew
@@ -863,8 +894,10 @@
                 (pair (%regex-get-replacement rep (%assoc-get 0 groups) groups)
                       (pair (%substring str pos start) acc)))))))
       (%go 0 ()))
-    (method split (self (param str STRING "Input string") (param rx REGEX "Compiled regex"))
-      (doc "Split a string at regex matches." (returns LIST "List of substrings between matches")
+    (method split (self (param str STRING "Input string")
+                        (param rx REGEX "Compiled regex"))
+      (doc "Split a string at regex matches."
+        (returns LIST "List of substrings between matches")
         (example "(Regex split \"a,b,c\" #/,/)" "(\"a\" \"b\" \"c\")")
         (example "(#/,/ split \"a,b,c\")" "(\"a\" \"b\" \"c\")"))
       (def len (%str-length str))
@@ -888,12 +921,16 @@
       (let ((r (%regex-exec nodes str pos end ())))
         (if (null? r) () (first r))))
     (method parse (self (param pattern STRING "Regex pattern string"))
-      (doc "Parse a regex pattern string into a bare AST node list. For a value the exec methods accept, use (Regex compile)." (returns LIST "AST node list")
+      (doc "Parse a regex pattern string into a bare AST node list. For a value
+            the exec methods accept, use `(Regex compile)`."
+        (returns LIST "AST node list")
         (example "(Regex parse \"ab\")" "(('lit #\\a) ('lit #\\b))"))
       (%regex-parse pattern))
     (method compile (self (param pattern STRING "Regex pattern string"))
-      (doc "Compile a pattern string into a REGEX value -- the programmatic twin of the #/.../ literal, for patterns built at runtime."
-        (returns REGEX "Compiled regex, usable with every exec method and as a value-call subject")
+      (doc "Compile a pattern string into a REGEX value -- the programmatic
+            twin of the `#/.../` literal, for patterns built at runtime."
+        (returns REGEX "Compiled regex, usable with every exec method and as a
+                        value-call subject")
         (example "(Regex find \"abc123\" (Regex compile \"[0-9]+\"))" "\"123\""))
       (type-make-instance %regex (%regex-parse pattern)))))
 
@@ -902,8 +939,11 @@
 (bind-call-over! %regex Regex)
 
 (doc (provide x/type/regex Regex)
-  (note "The literal #/pattern/ is x/type/regex/literal's: this module installs no reader syntax, and (Regex compile \"pattern\") makes a regex from text.")
-  (note "A pattern supports: . * + ? \\ [class] [^neg] (group) | alternation ^ $ anchors {n,m} repetition \\d \\w \\s.")
+  (note "The literal `#/pattern/` is x/type/regex/literal's: this module
+         installs no reader syntax, and `(Regex compile \"pattern\")` makes a
+         regex from text.")
+  (note "A pattern supports: `. * + ? \\ [class] [^neg] (group) |` alternation
+         `^ $` anchors `{n,m}` repetition `\\d \\w \\s`.")
   (example "(Regex find \"abc123def\" #/[0-9]+/)" "\"123\"")
   (example "(Regex replace-all \"a1b2\" \"N\" #/[0-9]+/)" "\"aNbN\"")
   (example "(#/,/ split \"a,b,c\")" "(\"a\" \"b\" \"c\")")

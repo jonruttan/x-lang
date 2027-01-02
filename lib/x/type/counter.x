@@ -13,7 +13,9 @@
 (import x/type/list)
 
 (def-class Counter ()
-  (doc "A counting map: (c add! x) tallies, (c get x) reads (0 when never seen), (c most-common) ranks. Backed by Dict, so key runtime types and equality are Dict's."
+  (doc "A counting map: `(c add! x)` tallies, `(c get x)` reads (0 when never
+        seen), `(c most-common)` ranks. Backed by Dict, so key runtime types
+        and equality are Dict's."
     (example "(let ((c (Counter from-list (list 'a 'b 'a)))) (c get 'a))" "2")
     (see add!) (see most-common))
 
@@ -44,8 +46,10 @@
         c)))
 
   (method add! (self (param x ANY "Value to tally")
-                     . (param n INTEGER "Tally increment; default 1 (negative decrements)"))
-    (doc "Add n (default 1) to x's tally. Returns the counter for chaining; a tally may go negative -- the counter records what it is told."
+                     . (param n INTEGER "Tally increment; default 1 (negative
+                                         decrements)"))
+    (doc "Add n (default 1) to x's tally. Returns the counter for chaining; a
+          tally may go negative -- the counter records what it is told."
       (returns Counter "self")
       (example "(((Counter make) add! 'a) get 'a)" "1")
       (example "(((Counter make) add! 'a 5) get 'a)" "5"))
@@ -54,14 +58,16 @@
     self)
 
   (method get (self (param x ANY "Value to read"))
-    (doc "x's tally; 0 when x was never added -- absence and zero read alike, the counting convention."
+    (doc "x's tally; 0 when x was never added -- absence and zero read alike,
+          the counting convention."
       (returns INTEGER "The tally")
       (example "((Counter from-list (list 'a 'b 'a)) get 'a)" "2")
       (example "((Counter make) get 'z)" "0"))
     ((self %d) get-or 0 x))
 
   (method del! (self (param x ANY "Value to forget"))
-    (doc "Drop x's tally entirely (get returns 0 afterwards). Returns the counter for chaining."
+    (doc "Drop x's tally entirely (`get` returns 0 afterwards). Returns the
+          counter for chaining."
       (returns Counter "self")
       (example "(((Counter from-list (list 'a 'a)) del! 'a) get 'a)" "0"))
     ((self %d) del! x)
@@ -86,7 +92,9 @@
     ((self %d) ->alist))
 
   (method most-common (self . (param n INTEGER "How many entries; default all"))
-    (doc "The tallies as ((value . count) ...) sorted by count, largest first (ties in table order -- the sort is stable); pass n for just the top n."
+    (doc "The tallies as `((value . count) ...)` sorted by count, largest first
+          (ties in table order -- the sort is stable); pass n for just the top
+          n."
       (returns ALIST "(value . count) pairs, descending by count")
       (example "(let ((c (Counter from-list (list 'a 'b 'a 'c 'a 'b)))) (c most-common 2))" "(('a . 3) ('b . 2))"))
     (let ((ranked (List sort (fn (_ a b) (> (rest a) (rest b)))
@@ -94,6 +102,8 @@
       (if (null? n) ranked (List take (first n) ranked)))))
 
 (doc (provide x/type/counter Counter)
-  (note "Dict-backed: key runtime types and equality are Dict's; absent keys read 0; most-common rides the stable List sort, so equal counts keep table order.")
+  (note "Dict-backed: key runtime types and equality are Dict's; absent keys
+         read 0; `most-common` rides the stable List sort, so equal counts keep
+         table order.")
   (example "((Counter from-list (list 'a 'b 'a)) get 'a)" "2")
   "A counting map, homed on the Counter class.")

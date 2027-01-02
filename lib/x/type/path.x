@@ -86,13 +86,17 @@
       (#t (self (%path-seam acc (first parts)) (rest parts))))))
 
 (def-class Path ()
-  (doc "Pure-string pathname manipulation: join, dirname, basename, ext, split, absolute?."
-    (note "No filesystem access -- every method is a total string function; pair with the File class for stat/exists?.")
+  (doc "Pure-string pathname manipulation: join, dirname, basename, ext, split,
+        absolute?."
+    (note "No filesystem access -- every method is a total string function;
+           pair with the File class for `stat`/`exists?`.")
     (example "(Path join \"lib\" \"x\" \"core\")" "\"lib/x/core\"")
     (example "(Path basename \"/a/b/c.txt\")" "\"c.txt\""))
   (static
     (method join (self . (param parts STRING "Path components"))
-      (doc "Join components with exactly one '/' at each seam (a component's own leading/trailing slashes collapse into the seam). Empty components vanish."
+      (doc "Join components with exactly one `'/'` at each seam (a component's
+            own leading/trailing slashes collapse into the seam). Empty
+            components vanish."
         (returns STRING "The joined path")
         (example "(Path join \"a\" \"b/c\")" "\"a/b/c\"")
         (example "(Path join \"a/\" \"/b\")" "\"a/b\"")
@@ -102,7 +106,9 @@
       (%path-join-go "" parts))
 
     (method dirname (self (param p STRING "Path"))
-      (doc "The directory part: everything before the last '/' (after trailing slashes are stripped). No slash at all answers \".\"; a root-level entry answers \"/\"."
+      (doc "The directory part: everything before the last `'/'` (after
+            trailing slashes are stripped). No slash at all answers `\".\"`; a
+            root-level entry answers `\"/\"`."
         (returns STRING "The directory part")
         (example "(Path dirname \"/a/b/c.txt\")" "\"/a/b\"")
         (example "(Path dirname \"c.txt\")" "\".\"")
@@ -115,7 +121,8 @@
             (#t (Str8 sub 0 i s))))))
 
     (method basename (self (param p STRING "Path"))
-      (doc "The final component: everything after the last '/' (after trailing slashes are stripped)."
+      (doc "The final component: everything after the last `'/'` (after
+            trailing slashes are stripped)."
         (returns STRING "The final path component")
         (example "(Path basename \"/a/b/c.txt\")" "\"c.txt\"")
         (example "(Path basename \"c.txt\")" "\"c.txt\"")
@@ -126,7 +133,9 @@
             (if (< i 0) s (Str8 sub (+ i 1) (- (Str8 length s) (+ i 1)) s))))))
 
     (method ext (self (param p STRING "Path"))
-      (doc "The extension of the basename, without its dot -- or nil when there is none (a leading-dot name like \".bashrc\" has no extension; absence is nil, never a sentinel)."
+      (doc "The extension of the basename, without its dot -- or nil when there
+            is none (a leading-dot name like `\".bashrc\"` has no extension;
+            absence is nil, never a sentinel)."
         (returns ANY "Extension string, or nil")
         (example "(Path ext \"a/b.tar.gz\")" "\"gz\"")
         (example "(null? (Path ext \"Makefile\"))" "#t")
@@ -141,14 +150,21 @@
               (#t (go (- i 1))))))))
 
     (method split (self (param p STRING "Path"))
-      (doc "The path's components as a list of strings; empty components (doubled or leading/trailing slashes) are dropped. Pair with absolute? to keep the root bit."
+      (doc "The path's components as a list of strings; empty components
+            (doubled or leading/trailing slashes) are dropped. Pair with
+            `absolute?` to keep the root bit."
         (returns LIST "Component strings")
         (example "(Path split \"/a/b/c\")" "(\"a\" \"b\" \"c\")")
         (example "(Path split \"a//b/\")" "(\"a\" \"b\")"))
       (List reject (fn (_ c) (str=? c "")) (Str8 split "/" p)))
 
     (method norm (self (param p STRING "Path"))
-      (doc "Lexically normalize: '.' and empty components drop, '..' consumes the component before it. Leading '..'s survive (nothing to consume -- the CALLER decides whether climbing out is an error), and an absolute path never climbs above '/'. Purely lexical: no symlink is consulted."
+      (doc "Lexically normalize: `'.'` and empty components drop, `'..'`
+            consumes the component before it.
+
+            Leading `'..'`s survive (nothing to consume -- the CALLER decides
+            whether climbing out is an error), and an absolute path never
+            climbs above `'/'`. Purely lexical: no symlink is consulted."
         (returns STRING "The normalized path")
         (example "(Path norm \"a/./b//c\")" "\"a/b/c\"")
         (example "(Path norm \"a/b/../c\")" "\"a/c\"")
@@ -175,7 +191,11 @@
             (#t body)))))
 
     (method strip-ext (self (param p STRING "Path"))
-      (doc "p without the basename's extension and its dot; unchanged when ext is nil. The whole path keeps its directory part -- this is the typed door for the byte-arithmetic suffix strips the tools hand-rolled."
+      (doc "p without the basename's extension and its dot; unchanged when ext
+            is nil.
+
+            The whole path keeps its directory part -- this is the typed door
+            for the byte-arithmetic suffix strips the tools hand-rolled."
         (returns STRING "The path minus its extension")
         (example "(Path strip-ext \"a/b.x\")" "\"a/b\"")
         (example "(Path strip-ext \"a.tar.gz\")" "\"a.tar\"")
@@ -198,7 +218,14 @@
 
     (method relpath (self (param start STRING "The path to be relative FROM")
                           (param p STRING "The path to express relative to start"))
-      (doc "Express p relative to start, lexically (#364): both are normalized, the common prefix drops, and each remaining start segment becomes '..'. Both must be absolute or both relative -- mixing raises a label 'value (relating them needs a working directory, which this pure-string class refuses to consult); a relative start that still climbs ('..' after norm) raises for the same reason."
+      (doc "Express p relative to start, lexically (#364): both are normalized,
+            the common prefix drops, and each remaining start segment becomes
+            `'..'`.
+
+            Both must be absolute or both relative -- mixing raises a label
+            `'value` (relating them needs a working directory, which this
+            pure-string class refuses to consult); a relative start that still
+            climbs (`'..'` after norm) raises for the same reason."
         (returns STRING "p relative to start ('.' when they coincide)")
         (example "(Path relpath \"/a/b\" \"/a/c/d\")" "\"../c/d\"")
         (example "(Path relpath \"a/b\" \"a/b\")" "\".\"")
@@ -223,9 +250,16 @@
               (let ((all (List append ups b)))
                 (if (null? all) "." (List fold (fn (_ acc s) (Str8 append acc "/" s)) (first all) (rest all)))))))))
 
-    (method match? (self (param pattern STRING "Glob pattern: ? one char, * a run, ** a whole-segment wildcard crossing '/'")
+    (method match? (self (param pattern STRING "Glob pattern: `?` one char, `*`
+                                                a run, `**` a whole-segment
+                                                wildcard crossing `'/'`")
                          (param p STRING "Path to test"))
-      (doc "Glob-match p against pattern, segment-aware (#364): '?' matches one non-'/' character, '*' a non-'/' run, and '**' AS A FULL SEGMENT matches zero or more whole segments. No character classes (the [...] form) -- purely lexical, no filesystem access."
+      (doc "Glob-match p against pattern, segment-aware (#364): `'?'` matches
+            one non-'/' character, `'*'` a non-'/' run, and `'**'` AS A FULL
+            SEGMENT matches zero or more whole segments.
+
+            No character classes (the `[...]` form) -- purely lexical, no
+            filesystem access."
         (returns BOOL "True when the whole of p matches the whole pattern")
         (example "(Path match? \"*.x\" \"file.x\")" "#t")
         (example "(Path match? \"lib/*.x\" \"lib/a/b.x\")" "#f")

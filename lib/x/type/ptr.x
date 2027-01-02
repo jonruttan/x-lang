@@ -54,18 +54,22 @@
         (returns INTEGER "The value read")
         (example "(let ((p ((prim-ref 'str '->ptr) \"AB\"))) (Ptr ref p 1 1))" "66"))
       ((prim-ref (lit ptr) (lit ref)) p off width))
-    (method set! (self (param p POINTER "Base pointer") (param off INTEGER "Byte offset")
-                       (param v INTEGER "Value to store") (param width INTEGER "Write width in bytes"))
+    (method set! (self (param p POINTER "Base pointer")
+                       (param off INTEGER "Byte offset")
+                       (param v INTEGER "Value to store")
+                       (param width INTEGER "Write width in bytes"))
       (doc "Write a WIDTH-byte little-endian value V at P+OFF."
         (returns ANY "nil")
         (example "(let ((p ((prim-ref 'str '->ptr) ((prim-ref 'str 'make) 8)))) (Ptr set! p 0 200 1) (Ptr ref p 0 1))" "200"))
       ((prim-ref (lit ptr) (lit set!)) p off v width))
-    (method ref-word (self (param p POINTER "Base pointer") (param off INTEGER "Byte offset"))
+    (method ref-word (self (param p POINTER "Base pointer")
+                           (param off INTEGER "Byte offset"))
       (doc "Read one machine word (sizeof(long)) at P+OFF."
         (returns INTEGER "The word value")
         (example "(let ((p ((prim-ref 'str '->ptr) ((prim-ref 'str 'make) (* 2 %word-size))))) (Ptr set-word! p %word-size -7) (Ptr ref-word p %word-size))" "-7"))
       ((prim-ref (lit ptr) (lit ref-word)) p off))
-    (method set-word! (self (param p POINTER "Base pointer") (param off INTEGER "Byte offset")
+    (method set-word! (self (param p POINTER "Base pointer")
+                            (param off INTEGER "Byte offset")
                             (param v INTEGER "Word value to store"))
       (doc "Write one machine word V at P+OFF."
         (returns ANY "nil")
@@ -80,14 +84,16 @@
 
 (def-class Ffi ()
   (static
-    (method dlopen (self (param path STRING|NIL "Library file path (() for the main program)")
+    (method dlopen (self (param path STRING|NIL "Library file path (`()` for the
+                                                 main program)")
                          (param mode INTEGER "dlopen mode flags (e.g. 1 = RTLD_LAZY)"))
       (doc "Load a shared library."
         (returns POINTER|NIL "Library handle, or () on failure")
         (example "(null? (Ffi dlopen \"/no/such/lib.so\" 1))" "#t")
         (sample "(Ffi dlopen () 1)" "a handle on the main program and the libraries it loaded"))
       ((prim-ref (lit ffi) (lit dlopen)) path mode))
-    (method dlsym (self (param lib POINTER "Library handle from dlopen") (param name STRING "Symbol name"))
+    (method dlsym (self (param lib POINTER "Library handle from dlopen")
+                        (param name STRING "Symbol name"))
       (doc "Look up a symbol in a loaded library."
         (returns POINTER "Function or data pointer")
         (sample "(Ffi dlsym (Ffi dlopen () 1) \"strlen\")" "a pointer to strlen, for (Ptr call ...); () when the symbol is missing"))
@@ -98,6 +104,8 @@
 ; bits into the FP registers.
 
 (doc (provide x/type/ptr Ptr Ffi)
-  (note "ns `ptr`/`ffi` are de-registered; low-level/hot callers fetch-and-cache the prims. int->ptr is ns `int` (Ptr from-int).")
+  (note "ns `ptr`/`ffi` are de-registered; low-level/hot callers
+         fetch-and-cache the prims. `int->ptr` is ns `int` `(Ptr from-int)`.")
   (example "(Ptr ->int (Ptr from-int 4096))" "4096")
-  "Raw pointers (Ptr) and the foreign-function interface (Ffi): the FFI surface for C interop.")
+  "Raw pointers (Ptr) and the foreign-function interface (Ffi): the FFI surface
+   for C interop.")

@@ -39,13 +39,15 @@
         (returns ANY "The buffer")
         (sample "(Buf retain buffer)" "the buffer, its unread bytes moved to the front"))
       ((prim-ref (lit buf) (lit retain)) buffer))
-    (method append (self (param buffer ANY "A tokenizer buffer") (param ch CHARACTER "Character to write"))
+    (method append (self (param buffer ANY "A tokenizer buffer")
+                         (param ch CHARACTER "Character to write"))
       (doc "Append one character at a buffer's write cursor."
         (returns ANY "The buffer")
         (sample "(Buf append buffer #\\x)" "the buffer, its token now ending in x"))
       ((prim-ref (lit buf) (lit append)) buffer ch))
     (method read (self (param buffer ANY "A tokenizer buffer"))
-      (doc "Read one character into a buffer, extending from the input channel if it is exhausted."
+      (doc "Read one character into a buffer, extending from the input channel
+            if it is exhausted."
         (returns ANY "The buffer, or () at EOF")
         (sample "(Buf read buffer)" "the buffer with one more character read, or () at the end of the input"))
       ((prim-ref (lit buf) (lit read)) buffer))
@@ -62,7 +64,9 @@
         (returns ANY "The parsed token")
         (sample "(Tok read buffer)" "the next value the buffer's input spells, such as 42 for the text 42"))
       ((prim-ref (lit tok) (lit read)) buffer))
-    (method read-str (self (param base ANY "Base object with type alist (Base instance or raw)") (param s STRING "Source string to tokenize"))
+    (method read-str (self (param base ANY "Base object with type alist (Base
+                                            instance or raw)")
+                           (param s STRING "Source string to tokenize"))
       (doc "Tokenize a string using a base's type system."
         (returns LIST "List of parsed tokens")
         (example "(Tok read-str (Base make) \"1 (a b) \\\"s\\\"\")" "(1 ('a 'b) \"s\")"))
@@ -72,6 +76,8 @@
       ((prim-ref (lit tok) (lit read-str)) (Base raw-of base) s))))
 
 (doc (provide x/type/buf Buf Tok)
-  (note "ns `buf`/`tok` are de-registered; reader-hot callers fetch-and-cache the prims, never class-dispatch per token.")
+  (note "ns `buf`/`tok` are de-registered; reader-hot callers fetch-and-cache
+         the prims, never class-dispatch per token.")
   (example "(Tok read-str (Base make) \"(+ 1 2)\")" "(('+ 1 2))")
-  "Tokenizer buffers (Buf) and the token stream (Tok): the low-level reader surface for custom types.")
+  "Tokenizer buffers (Buf) and the token stream (Tok): the low-level reader
+   surface for custom types.")

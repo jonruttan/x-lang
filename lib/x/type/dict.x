@@ -114,10 +114,18 @@
 
 (def-class Dict ()
   (doc "A mutable hash table: O(1) expected get/set!/del! over content-hashed keys."
-    (note "Keys may be symbols, strings, integers, or chars (hashed by content, compared with equal?), or class instances (identity keys: hashed by address, compared with same?); anything else errors.")
-    (note "Mutators (set!/del!) return the dict for chaining. get-or is presence-based: a stored nil is returned, not the default.")
-    (note "The verb rule (#358): mutating operations carry the bang (set!/del!); the persistent twins live on Assoc with bare verbs (put/del). Same underlying representation, opposite update models.")
-    (note "Every association representation has a named door: from-alist ((k . v) ...), from-plist (k v k v ...), from-bindings ((k v) ...) -- and ->alist/->plist/->bindings back out.")
+    (note "Keys may be symbols, strings, integers, or chars (hashed by content,
+           compared with `equal?`), or class instances (identity keys: hashed
+           by address, compared with `same?`); anything else errors.")
+    (note "Mutators (`set!`/`del!`) return the dict for chaining. `get-or` is
+           presence-based: a stored nil is returned, not the default.")
+    (note "The verb rule (#358): mutating operations carry the bang
+           (`set!`/`del!`); the persistent twins live on Assoc with bare verbs
+           (`put`/`del`). Same underlying representation, opposite update
+           models.")
+    (note "Every association representation has a named door: `from-alist`
+           `((k . v) ...)`, `from-plist` `(k v k v ...)`, `from-bindings`
+           `((k v) ...)` -- and `->alist`/`->plist`/`->bindings` back out.")
     (example "((Dict from-plist (list 'a 1 'b 2)) get 'b)" "2")
     (see make) (see get) (see set!) (see from-plist))
 
@@ -128,7 +136,8 @@
 
   (static
     (method dict? (self (param x ANY "Value to test"))
-      (doc "Test whether a value is a Dict." (returns BOOL "#t when x is a Dict instance")
+      (doc "Test whether a value is a Dict."
+        (returns BOOL "#t when x is a Dict instance")
         (example "(Dict dict? (Dict make))" "#t")
         (example "(Dict dict? (list 1 2))" "#f"))
       (if (object? x) (instance-of? x self) #f))
@@ -160,7 +169,9 @@
           ((null? (rest ps)) (Err raise 'value "Dict from-plist: odd-length plist" ()))
           (#t (do (d set! (first ps) (first (rest ps))) (go (rest (rest ps))))))))
 
-    (method from-bindings (self (param bindings LIST "Bindings list: ((key value) ...), as let writes them"))
+    (method from-bindings (self (param bindings LIST "Bindings list:
+                                                      `((key value) ...)`, as `let`
+                                                      writes them"))
       (doc "Build a dict from a bindings list."
         (returns Dict "A dict of the bindings")
         (example "((Dict from-bindings (list (list 'a 1))) get 'a)" "1"))
@@ -225,7 +236,8 @@
     (if (eq? hit ()) d (rest hit)))
 
   (method get-or-else (self thunk k)
-    (doc "The value stored under a key, or (thunk) only when the key is ABSENT -- get-or's lazy twin (mirrors Assoc opt-get-or-else)."
+    (doc "The value stored under a key, or `(thunk)` only when the key is
+          ABSENT -- `get-or`'s lazy twin (mirrors `Assoc opt-get-or-else`)."
       (param thunk CALLABLE "Nullary default producer; runs only on a miss")
       (param k ANY "Key to look up")
       (returns ANY "Stored value (a stored nil included), or (thunk)")
@@ -247,7 +259,8 @@
 
   ; --- mutation -----------------------------------------------------------
   (method set! (self k v)
-    (doc "Store a value under a key (overwriting any previous value); returns the dict for chaining."
+    (doc "Store a value under a key (overwriting any previous value); returns
+          the dict for chaining."
       (param k ANY "Key (symbol, string, integer, or char)")
       (param v ANY "Value to store")
       (returns Dict "self")
@@ -284,7 +297,8 @@
 
   ; --- size ---------------------------------------------------------------
   (method length (self)
-    (doc "The number of stored entries (a stored property, O(1))." (returns INTEGER "Entry count")
+    (doc "The number of stored entries (a stored property, O(1))."
+      (returns INTEGER "Entry count")
       (example "((Dict from-plist (list 'a 1 'b 2)) length)" "2"))
     (field 'n))
 
@@ -347,9 +361,12 @@
   ; caller's to mean.
   (method map (self f)
     (doc "A new dict with the same keys, each value replaced by (f (key . val))."
-      (param f CALLABLE "Applied to each (key . val) pair; its result becomes the new value")
+      (param f CALLABLE "Applied to each `(key . val)` pair; its result becomes
+                         the new value")
       (returns Dict "A fresh dict: this dict's keys, mapped values")
-      (note "The callback receives the ENTRY, as for-each does, so the key is available; the RESULT is the value. To rewrite keys, map the ->alist and rebuild with from-alist.")
+      (note "The callback receives the ENTRY, as `for-each` does, so the key is
+             available; the RESULT is the value. To rewrite keys, map the
+             `->alist` and rebuild with `from-alist`.")
       (example "(((Dict from-plist (list 'a 1 'b 2)) map (fn (_ e) (* (rest e) 10))) get 'b)" "20"))
     (def out (Dict make (self cap)))
     (List for-each (fn (_ e) (out set! (first e) (f e))) (self ->alist))
@@ -369,6 +386,8 @@
 (Block method! Dict (lit get-or-else) (lit thunk) 1)
 
 (doc (provide x/type/dict Dict)
-  (note "Buckets over a raw slot vector; content hashing (FNV-1a) + equal? keys, instances by identity (address hash + eq?); doubles past a 3/4 load factor.")
+  (note "Buckets over a raw slot vector; content hashing (FNV-1a) + `equal?`
+         keys, instances by identity (address hash + `eq?`); doubles past a 3/4
+         load factor.")
   (example "(let ((d (Dict make))) (d set! \"k\" 1) (d get \"k\"))" "1")
   "Dict: a mutable content-hashed table -- the O(1) associative container.")

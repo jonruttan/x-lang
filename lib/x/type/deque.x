@@ -12,7 +12,9 @@
 (import x/type/list)
 
 (def-class Deque ()
-  (doc "A double-ended queue: push!/pop! work the right end, push-left!/pop-left! the left, all amortized O(1) (the two-list construction). Empty pops raise a label 'value."
+  (doc "A double-ended queue: `push!`/`pop!` work the right end,
+        `push-left!`/`pop-left!` the left, all amortized O(1) (the two-list
+        construction). Empty pops raise a label `'value`."
     (example "(let ((d (Deque make))) (d push! 2) (d push-left! 1) (d push! 3) (d ->list))" "(1 2 3)")
     (see push!) (see pop-left!))
 
@@ -53,7 +55,8 @@
     (set-field! 'front ()))
 
   (method pop-left! (self)
-    (doc "Remove and return the leftmost value: amortized O(1); raises a label 'value when empty."
+    (doc "Remove and return the leftmost value: amortized O(1); raises a label
+          `'value` when empty."
       (returns ANY "The leftmost value")
       (example "(let ((d (Deque make))) (d push! 1) (d push! 2) (d pop-left!))" "1"))
     (match
@@ -67,7 +70,8 @@
             v)))))
 
   (method pop! (self)
-    (doc "Remove and return the rightmost value: amortized O(1); raises a label 'value when empty."
+    (doc "Remove and return the rightmost value: amortized O(1); raises a label
+          `'value` when empty."
       (returns ANY "The rightmost value")
       (example "(let ((d (Deque make))) (d push! 1) (d push! 2) (d pop!))" "2"))
     (match
@@ -90,7 +94,9 @@
       (#t (List last (field 'back)))))
 
   (method peek (self)
-    (doc "The rightmost value without removing it; raises a label 'value when empty. O(n) when every element sits on the far list; the pops stay amortized O(1)."
+    (doc "The rightmost value without removing it; raises a label `'value` when
+          empty. O(n) when every element sits on the far list; the pops stay
+          amortized O(1)."
       (returns ANY "The rightmost value")
       (example "((((Deque make) push! 1) push! 2) peek)" "2")
       (example "((((Deque make) push-left! 2) push-left! 1) peek)" "2"))
@@ -119,6 +125,7 @@
     (List append (field 'front) (%reverse (field 'back)))))
 
 (doc (provide x/type/deque Deque)
-  (note "Two-list construction: each element moves between the lists at most once, so both ends pop amortized O(1); length rides a counter.")
+  (note "Two-list construction: each element moves between the lists at most
+         once, so both ends pop amortized O(1); length rides a counter.")
   (example "(let ((d (Deque make))) (d push! 2) (d push-left! 1) (d ->list))" "(1 2)")
   "A double-ended queue, homed on the Deque class.")
