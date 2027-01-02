@@ -153,6 +153,19 @@ bottom.
 ---
     ((17 11 3 8 192) (17 11 3 8 194))
 
+### the density, from the JFIF segment: an inch's, a centimetre's, a pixel's shape alone, none and zeros
+
+```x
+(do (import x/codec/jpeg) (import x/codec/bytes)
+  (def %jd (fn (_ hex) ((fn (_ r) (Jpeg density (first r) 0 (List ref 2 r))) (Bytes of-hex hex))))
+  (list (%jd "ffd8ffe000104a46494600010101012c00960000ffc0000b080008000801011100ffd9") (%jd "ffd8ffe000104a46494600010102006400320000ffc0000b080008000801011100ffd9") (%jd "ffd8ffe000104a46494600010100000100020000ffc0000b080008000801011100ffd9")
+        (%jd "ffd8fffe00046162ffe000104a46494600010101004800480000ffc0000b080008000801011100ffd9")
+        (%jd "ffd8ffc0000b080008000801011100ffd9") (%jd "ffd8ffe000104a46494600010101000000000000ffc0000b080008000801011100ffd9")
+        (guard (e (e msg)) (%jd "00d8ffe000104a46494600"))))
+```
+---
+    ((300 150 'inch) (100 50 'cm) () (72 72 'inch) () () "Jpeg: not a JPEG: no SOI marker")
+
 ## what is not decoded
 
 ### a progressive image raises
