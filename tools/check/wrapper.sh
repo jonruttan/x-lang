@@ -351,6 +351,65 @@ else
 	printf '  --prelude refuses a file that is not there: ok\n'
 fi
 
+# A state image is current only while every file it holds is as it was.  The
+# key check runs here in a tree of its own, with a writer that writes nothing
+# real, so a file of the library can be edited and no boot is needed.  Every
+# edit keeps the file's size and its timestamp: the key reads content.
+K="$TMP/keyed"
+mkdir -p "$K/tree/tools/dev" "$K/tree/tools/lib" "$K/tree/lib/x" "$K/real/lib" "$K/needed/lib"
+cp tools/dev/image-build.sh "$K/tree/tools/dev/"
+cp tools/lib/digest.sh "$K/tree/tools/lib/"
+ln -s real "$K/linked"
+for _f in tree/tools/dev/image-write.x tree/lib/x/a.x tree/engine-bin real/lib/b.x \
+	needed/lib/c.x needed/lib/d.scm manifest.xon boot.x; do
+	printf '(def v 1)\n' > "$K/$_f"
+done
+cat > "$K/writer.sh" <<'EOF'
+sed -n 's/.*(def %IMG-OUT "\([^"]*\)").*/\1/p' | while read -r _img; do echo image > "$_img"; done
+echo 'unnameable: 0'
+EOF
+keyed() { # [IMG_CHECK] -- the exit status: 0 current or written, 4 stale
+	_s=0
+	IMG_CHECK="$1" IMG_KEY_EXT="x scm" X_BIN="$K/tree/engine-bin" X_SH="$K/writer.sh" \
+		sh "$K/tree/tools/dev/image-build.sh" "$K/boot.x" "$K/images" \
+		"$K/linked" "$K/needed" "$K/manifest.xon" >/dev/null 2>&1 || _s=$?
+	echo "$_s"
+}
+want "an image not written yet is not current" "4" "$(keyed 1)"
+want "a written image is current" "0 0" "$(keyed '') $(keyed 1)"
+stales() { # NAME FILE
+	cp -p "$K/$2" "$K/saved"
+	printf '(def v 2)\n' > "$K/$2"
+	touch -r "$K/saved" "$K/$2"
+	want "$1 makes the image stale" "4" "$(keyed 1)"
+	cp -p "$K/saved" "$K/$2"
+}
+stales "an edit to a library file" tree/lib/x/a.x
+stales "an edit to the engine" tree/engine-bin
+stales "an edit to the image writer" tree/tools/dev/image-write.x
+stales "an edit to the boot" boot.x
+stales "an edit through a symlinked bundle" real/lib/b.x
+stales "an edit to a required bundle's file" needed/lib/c.x
+stales "an edit to a module of another extension" needed/lib/d.scm
+stales "an edit to a manifest" manifest.xon
+want "the files put back, the image is current" "0" "$(keyed 1)"
+: > "$K/needed/lib/e.x"
+want "an added file makes the image stale" "4" "$(keyed 1)"
+rm "$K/needed/lib/e.x"
+mv "$K/needed/lib/c.x" "$K/needed/lib/c2.x"
+want "a renamed file makes the image stale" "4" "$(keyed 1)"
+
+# The wrapper names a required bundle to that check, however deep: chaina's
+# image is used until chainc, two requirements down, is edited.
+imaged() {
+	X_IMAGE_NO_WRITE="$1" X_BUNDLE_DIR="$TMP/bundles/" XDG_CACHE_HOME="$TMP/cache-key" \
+		sh x.sh --no-pin -v -q -l chaina -c '()' 2>&1 | grep -c 'booting from state image' || true
+}
+printf '(def c 1)\n' > "$TMP/bundles/chainc/lib/chainc/c.x"
+want "a bundle's second boot is from its image" "1 1" "$(imaged '') $(imaged 1)"
+printf '(def c 2)\n' > "$TMP/bundles/chainc/lib/chainc/c.x"
+want "an edit to a bundle two requirements down makes the image stale" "0" "$(imaged 1)"
+
 if [ "$fails" -gt 0 ]; then
 	printf 'wrapper: %d failure(s).\n' "$fails" >&2
 	exit 1

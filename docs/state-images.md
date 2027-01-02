@@ -313,10 +313,11 @@ The compiled version is remade, not carried. The cache carries the bytes.
   spec file per job; `IMG=0` boots every library from source.
   `tools/dev/image-build.sh` keys an image on the library, every `.x` under
   `lib/` and `tests/x/lib/`, the engine's contract directory, the writer and
-  the engine binary, and rewrites it when the key beside it differs. A lib
-  edit rewrites every image on purpose: a suite that silently tests a stale
-  library is worse than a slow one. The header's release catches a changed
-  engine; the key catches changed source.
+  the engine binary, and rewrites it when the key beside it differs. The key
+  lists a digest for each source file, so `diff` between two keys names the
+  file that changed. A lib edit rewrites every image on purpose: a suite that
+  silently tests a stale library is worse than a slow one. The header's
+  release catches a changed engine; the key catches changed source.
 - **The linter.** In a checkout, `tools/dev/lint.sh` writes
   `.images/lint-image.x.ximg`, an image of `lib/x-core.x` with the linter
   (`tools/dev/lint-image.x`), keyed as above and on `tools/dev/lint.x`. It
