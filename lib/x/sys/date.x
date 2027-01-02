@@ -57,14 +57,20 @@
 (def %pad2 (fn (_ n) (Str8 pad-left 2 #\0 (%number->str n))))
 
 (def-class Date ()
-  (doc "Civil dates over unix time: pure integer math, proleptic Gregorian, UTC; local is UTC moved by the zone the C library reports."
-    (note "A date is an alist ((year . Y) (month . M) (day . D) (hour . H) (minute . MIN) (second . S) (wday . W)); month 1-12, wday 0-6 with 0 = Sunday. (Date local secs) adds offset and zone. No timezone database, no locale: a named zone is x/sys/zone's Zone.")
+  (doc "Civil dates over unix time: pure integer math, proleptic Gregorian,
+        UTC; local is UTC moved by the zone the C library reports."
+    (note "A date is an alist ((year . Y) (month . M) (day . D) (hour . H)
+           (minute . MIN) (second . S) (wday . W)); month 1-12, wday 0-6 with 0
+           = Sunday. `(Date local secs)` adds `offset` and `zone`. No timezone
+           database, no locale: a named zone is x/sys/zone's Zone.")
     (example "(Assoc get 'year (Date from-unix 0))" "1970")
     (example "(Date ->iso (Date from-unix 0))" "\"1970-01-01T00:00:00Z\""))
   (static
-    (method from-unix (self (param secs INTEGER "Seconds since the unix epoch (negative = pre-1970)"))
+    (method from-unix (self (param secs INTEGER "Seconds since the unix epoch
+                                                 (negative = pre-1970)"))
       (doc "Split unix seconds into a civil date-time alist (UTC)."
-        (returns ALIST "((year . Y) (month . M) (day . D) (hour . H) (minute . MIN) (second . S) (wday . W))")
+        (returns ALIST "((year . Y) (month . M) (day . D) (hour . H)
+                        (minute . MIN) (second . S) (wday . W))")
         (example "(Assoc get 'wday (Date from-unix 0))" "4")
         (example "(Assoc get 'day (Date from-unix 86399))" "1")
         (example "(Assoc get 'year (Date from-unix -86400))" "1969"))
@@ -79,8 +85,10 @@
             (pair 'second (int% sod 60))
             (pair 'wday (int% (+ (int% (+ days 4) 7) 7) 7))))
 
-    (method to-unix (self (param date ALIST "Date alist; hour/minute/second default to 0 when absent"))
-      (doc "Civil date-time alist (UTC) back to unix seconds -- the inverse of from-unix."
+    (method to-unix (self (param date ALIST "Date alist; hour/minute/second
+                                             default to 0 when absent"))
+      (doc "Civil date-time alist (UTC) back to unix seconds -- the inverse of
+            `from-unix`."
         (returns INTEGER "Seconds since the unix epoch")
         (example "(Date to-unix '((year . 1970) (month . 1) (day . 1)))" "0")
         (example "(Date to-unix (Date from-unix 1234567890))" "1234567890"))
@@ -99,16 +107,29 @@
       (Date from-unix (Sys now)))
 
     (method local (self (param secs INTEGER "Seconds since the unix epoch"))
-      (doc "Split unix seconds into a civil date-time alist in local time: from-unix's fields for secs moved by the zone's offset, plus offset (seconds east of UTC) and zone (its abbreviation). The zone is the C library's, through (Sys zone); the calendar is this class's."
-        (returns ALIST "((year . Y) (month . M) (day . D) (hour . H) (minute . MIN) (second . S) (wday . W) (offset . SECONDS-EAST) (zone . NAME))")
+      (doc "Split unix seconds into a civil date-time alist in local time:
+            `from-unix`'s fields for secs moved by the zone's offset, plus
+            offset (seconds east of UTC) and zone (its abbreviation).
+
+            The zone is the C library's, through `(Sys zone)`; the calendar is
+            this class's."
+        (returns ALIST "((year . Y) (month . M) (day . D) (hour . H)
+                        (minute . MIN) (second . S) (wday . W)
+                        (offset . SECONDS-EAST) (zone . NAME))")
         (sample "(Assoc get 'hour (Date local (Sys now)))" "21"))
       (def z (Sys zone secs))
       (def off (Assoc get 'offset z))
       (List append (Date from-unix (+ secs off))
               (list (pair 'offset off) (pair 'zone (Assoc get 'name z)))))
 
-    (method local->unix (self (param date ALIST "Date alist in local time; hour/minute/second default to 0 when absent"))
-      (doc "Civil date-time alist in local time back to unix seconds -- the inverse of local, as to-unix is of from-unix. The C library resolves it, through (Sys local->unix): a time a daylight change skips or repeats lands where mktime puts it."
+    (method local->unix (self (param date ALIST "Date alist in local time;
+                                                 hour/minute/second default to 0
+                                                 when absent"))
+      (doc "Civil date-time alist in local time back to unix seconds -- the
+            inverse of local, as `to-unix` is of `from-unix`.
+
+            The C library resolves it, through `(Sys local->unix)`: a time a
+            daylight change skips or repeats lands where mktime puts it."
         (returns INTEGER "Seconds since the unix epoch")
         (sample "(Date local->unix (Date local 1790000000))" "1790000000"))
       (Sys local->unix (Assoc get 'year date) (Assoc get 'month date) (Assoc get 'day date)
@@ -128,8 +149,15 @@
         ":" (%pad2 (Assoc get-or 0 'second date))
         "Z"))
 
-    (method from-iso (self (param s STRING "ISO-8601 UTC timestamp: \"YYYY-MM-DDTHH:MM:SSZ\" or the bare date \"YYYY-MM-DD\""))
-      (doc "Parse an ISO-8601 UTC timestamp back to a date alist -- the inverse of ->iso (#364). Strict per #61: wrong structure, out-of-range fields, or a nonexistent civil date (Feb 30) raises a label 'value. A bare date reads as midnight."
+    (method from-iso (self (param s STRING "ISO-8601 UTC timestamp:
+                                            \"YYYY-MM-DDTHH:MM:SSZ\" or the
+                                            bare date \"YYYY-MM-DD\""))
+      (doc "Parse an ISO-8601 UTC timestamp back to a date alist -- the inverse
+            of `->iso` (#364).
+
+            Strict per #61: wrong structure, out-of-range fields, or a
+            nonexistent civil date (Feb 30) raises a label `'value`. A bare
+            date reads as midnight."
         (returns ALIST "Canonical date alist (wday included), as from-unix builds")
         (example "(Date from-iso \"2009-02-13T23:31:30Z\")" "(('year . 2009) ('month . 2) ('day . 13) ('hour . 23) ('minute . 31) ('second . 30) ('wday . 5))")
         (example "(Assoc get 'hour (Date from-iso \"1970-01-01\"))" "0")
@@ -183,7 +211,10 @@
         #f))))
 
 (doc (provide x/sys/date Date)
-  (note "(Date now) needs x/sys/posix loaded for (Sys now); everything else is pure. Timezone-aware work happens at the boundary -- this module is UTC by design; x/sys/zone reads named zones.")
+  (note "`(Date now)` needs x/sys/posix loaded for `(Sys now)`; everything else
+         is pure. Timezone-aware work happens at the boundary -- this module is
+         UTC by design; x/sys/zone reads named zones.")
   (example "(Date ->iso (Date from-unix 86400))" "\"1970-01-02T00:00:00Z\"")
   (sample "(Date ->iso (Date now))" "the current UTC time, e.g. \"2026-11-13T09:30:00Z\"")
-  "Civil dates over unix time on the Date class: from-unix / to-unix / now / ->iso / leap-year?.")
+  "Civil dates over unix time on the Date class: `from-unix` / `to-unix` /
+   `now` / `->iso` / `leap-year?`.")

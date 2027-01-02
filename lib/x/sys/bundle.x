@@ -30,7 +30,12 @@
 (import x/codec/xon)
 
 (def-class Bundle ()
-  (doc "The bundles a session can reach: (Bundle dir) is where they are installed, (Bundle root NAME) the directory of one that is loaded, (Bundle installed NAME) the installed ones of that name, and (Bundle arm! NAME) makes one's modules importable. A missed import asks arm! for the bundle its first segment names."
+  (doc "The bundles a session can reach: `(Bundle dir)` is where they are
+        installed, `(Bundle root NAME)` the directory of one that is loaded,
+        `(Bundle installed NAME)` the installed ones of that name, and
+        `(Bundle arm! NAME)` makes one's modules importable.
+
+        A missed import asks `arm!` for the bundle its first segment names."
     (sample "(Bundle root \"logo\")" "\"/usr/local/share/x/bundles/logo\""))
 
   (static
@@ -39,7 +44,8 @@
     (%told (pair () ()))
 
     (method dir (self)
-      (doc "The directory bundles are installed under: the one dir! gave, else the one the wrapper named in %bundle-dir, else nil."
+      (doc "The directory bundles are installed under: the one `dir!` gave,
+            else the one the wrapper named in `%bundle-dir`, else nil."
         (returns STRING "A directory, or nil when the session was told none")
         (sample "(Bundle dir)" "\"/usr/local/share/x/bundles\""))
       (if (null? (first (Bundle %told)))
@@ -54,7 +60,8 @@
       path)
 
     (method %name-of (self (param path STRING "A directory"))
-      (doc "The name the bundle.xon in a directory declares; nil where there is none or it does not read."
+      (doc "The name the bundle.xon in a directory declares; nil where there is
+            none or it does not read."
         (returns STRING "The bundle's name, or nil")
         (sample "(Bundle %name-of \"/usr/local/share/x/bundles/logo\")" "\"logo\""))
       (let ((manifest (%path-join path "bundle.xon")))
@@ -64,7 +71,8 @@
                          (Xon parse (File read-all manifest)))))
               (if (null? row) () (first (rest row))))))))
 
-    (method %named-in (self (param name STRING "A bundle's name") (param path STRING "A directory of bundles"))
+    (method %named-in (self (param name STRING "A bundle's name")
+                            (param path STRING "A directory of bundles"))
       (doc "The directories directly under path whose bundle.xon declares name."
         (returns LIST "Directories, in the order the directory lists them")
         (sample "(Bundle %named-in \"logo\" \"/usr/local/share/x/bundles\")" "(\"/usr/local/share/x/bundles/logo\")"))
@@ -74,7 +82,11 @@
             (guard (_ ()) (File list-dir path))))))
 
     (method installed (self (param name STRING "A bundle's name"))
-      (doc "The installed bundles of that name. One directly under (Bundle dir) is an official bundle and is the whole answer; with none there, each author's directory is searched, and every bundle of that name is answered."
+      (doc "The installed bundles of that name.
+
+            One directly under `(Bundle dir)` is an official bundle and is the
+            whole answer; with none there, each author's directory is searched,
+            and every bundle of that name is answered."
         (returns LIST "Directories; empty when no bundle of that name is installed")
         (sample "(Bundle installed \"crypto\")" "(\"/usr/local/share/x/bundles/crypto\")"))
       (let ((d (Bundle dir)))
@@ -88,7 +100,9 @@
                   (guard (_ ()) (File list-dir d)))))))))
 
     (method root (self (param name STRING "A bundle's name"))
-      (doc "The directory of a loaded bundle: the one holding the lib/ that is an import root and holds NAME/. A bundle reaches a file it ships through this. Nil for a bundle that is not loaded."
+      (doc "The directory of a loaded bundle: the one holding the lib/ that is
+            an import root and holds NAME/. A bundle reaches a file it ships
+            through this. Nil for a bundle that is not loaded."
         (returns STRING "The bundle's directory, or nil")
         (sample "(Bundle root \"logo\")" "\"/usr/local/share/x/bundles/logo\""))
       (let ((r (List find
@@ -97,8 +111,14 @@
         (if (null? r) () (Str8 sub 0 (- (Str8 length r) 4) r))))
 
     (method arm! (self (param name STRING "A bundle's name"))
-      (doc "Make an installed bundle's modules importable: its lib/ becomes an import root. One already loaded is left as it is. With several installed bundles of the name and none official, raises a label 'value naming them: which is meant is for a (requires-bundle ...) to say."
-        (returns STRING "The bundle's directory, or nil when no bundle of that name is installed")
+      (doc "Make an installed bundle's modules importable: its lib/ becomes an
+            import root.
+
+            One already loaded is left as it is. With several installed bundles
+            of the name and none official, raises a label `'value` naming them:
+            which is meant is for a `(requires-bundle ...)` to say."
+        (returns STRING "The bundle's directory, or nil when no bundle of that
+                         name is installed")
         (sample "(Bundle arm! \"crypto\")" "\"/usr/local/share/x/bundles/crypto\""))
       (let ((loaded (Bundle root name)))
         (if (not (null? loaded)) loaded
@@ -113,7 +133,9 @@
                     found)))))))
 
     (method arm-module! (self (param module STRING "A module's name, as crypto/aes"))
-      (doc "Arm the bundle a module's name says it belongs to: the one named by its first segment. The platform's own modules, x/..., belong to no bundle."
+      (doc "Arm the bundle a module's name says it belongs to: the one named by
+            its first segment. The platform's own modules, x/..., belong to no
+            bundle."
         (returns STRING "The bundle's directory, or nil when there is none to arm")
         (sample "(Bundle arm-module! \"crypto/aes\")" "\"/usr/local/share/x/bundles/crypto\""))
       (let ((i (Str8 index-of "/" module)))

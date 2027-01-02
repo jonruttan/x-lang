@@ -252,8 +252,11 @@
                           (pair (lit processor) (%nth 36 f)))))))))))))
 
 (def-class Host ()
-  (doc "The machine as the kernel reports it: boot time, load, memory, CPU time, system-wide counters, disk, network and interrupt totals, processes and logged-in users, the same records on Linux and Darwin."
-    (note "A field the kernel does not report is nil. Darwin reports another user's process memory and CPU time only to root.")
+  (doc "The machine as the kernel reports it: boot time, load, memory, CPU
+        time, system-wide counters, disk, network and interrupt totals,
+        processes and logged-in users, the same records on Linux and Darwin."
+    (note "A field the kernel does not report is nil. Darwin reports another
+           user's process memory and CPU time only to root.")
     (see boot-time) (see load) (see tasks) (see memory) (see cpu) (see cpus) (see counters) (see disks) (see interfaces) (see interrupts) (see processes) (see process) (see args) (see exe) (see threads) (see maps) (see regions) (see files) (see holders) (see utmp) (see users)
     (example "(List length (Host load))" "3")
     (sample "(Assoc get 'comm (Host process (Sys getpid)))" "\"x-bin\""))
@@ -280,14 +283,16 @@
         (sample "(Host %sym \"getpid\")" "the address of libc's getpid, for ptr call"))
       ((prim-ref (lit ffi) (lit dlsym)) ((prim-ref (lit ffi) (lit dlopen)) () 1) name))
 
-    (method %call (self (param name STRING "libc function name") . (param argv ANY "Its arguments"))
+    (method %call (self (param name STRING "libc function name")
+                      . (param argv ANY "Its arguments"))
       (doc "Call a libc function and fold its int result to a signed value."
         (returns INTEGER "The result, negative on failure")
         (example "(= (Host %call \"getpid\") (Sys getpid))" "#t"))
       (Sys %sign-fold (apply (prim-ref (lit ptr) (lit call)) (pair (Host %sym name) argv))))
 
     (method %buf (self (param n INTEGER "Size in bytes"))
-      (doc "A GC-owned region of n bytes. Its contents are not zeroed: read only what a call wrote."
+      (doc "A GC-owned region of n bytes. Its contents are not zeroed: read
+            only what a call wrote."
         (returns STRING "The region")
         (sample "(Host %buf 160)" "a 160-byte region, room for a struct stat"))
       ((prim-ref (lit str) (lit make)) n))
@@ -298,7 +303,8 @@
         (example "(Host %cstr-ptr (Host %ptr \"hi\"))" "\"hi\""))
       ((prim-ref (lit str) (lit ->ptr)) buf))
 
-    (method %int-at (self (param buf STRING "A region") (param off INTEGER "Byte offset")
+    (method %int-at (self (param buf STRING "A region")
+                          (param off INTEGER "Byte offset")
                           (param n INTEGER "Width: 1, 2, 4 or 8"))
       (doc "The unsigned little-endian integer of n bytes at off."
         (returns INTEGER "The value")
@@ -306,7 +312,8 @@
         (example "(Host %int-at \"AB\" 1 1)" "66"))
       ((prim-ref (lit ptr) (lit ref)) (Host %ptr buf) off n))
 
-    (method %signed-at (self (param buf STRING "A region") (param off INTEGER "Byte offset")
+    (method %signed-at (self (param buf STRING "A region")
+                             (param off INTEGER "Byte offset")
                              (param n INTEGER "Width: 1, 2 or 4"))
       (doc "The two's-complement integer of n bytes at off."
         (returns INTEGER "The value")
@@ -317,16 +324,21 @@
       (if (< v top) v (- v (* 2 top))))
 
     (method %types (self)
-      (doc "The STRING, POINTER and INTEGER type handles, looked up once: a (Type named) lookup costs tens of thousands of objects, and a C string is read for every argument of every process."
+      (doc "The STRING, POINTER and INTEGER type handles, looked up once: a
+            `(Type named)` lookup costs tens of thousands of objects, and a C
+            string is read for every argument of every process."
         (returns LIST "(STRING POINTER INTEGER)")
         (example "(List length (Host %types))" "3"))
       (when (null? (Host types))
         (Host types (list (Type named STRING) (Type named POINTER) (Type named INTEGER))))
       (Host types))
 
-    (method %cstr-at (self (param buf STRING "A region") (param off INTEGER "Byte offset")
+    (method %cstr-at (self (param buf STRING "A region")
+                           (param off INTEGER "Byte offset")
                            (param n INTEGER "Most bytes to read"))
-      (doc "The NUL-terminated string at off, at most n bytes. Read through its address: a region's own length stops at its first NUL, so a substring of it cannot reach past one."
+      (doc "The NUL-terminated string at off, at most n bytes. Read through its
+            address: a region's own length stops at its first NUL, so a
+            substring of it cannot reach past one."
         (returns STRING "The string")
         (example "(Host %cstr-at \"hello\" 1 3)" "\"ell\"")
         (example "(Host %cstr-at (bytes->str (list 97 98 0 99)) 0 4)" "\"ab\""))
@@ -352,7 +364,12 @@
       (if (null? r) () (first r)))
 
     (method %hex (self (param s STRING "Hexadecimal digits"))
-      (doc "The integer a run of hex digits spells, read up to the first byte that is not one; 0 for none. Sixteen digits are its 64 bits, through the int doors whether or not the tower is loaded, so a value past the signed range, such as an address in the top half of the address space, is negative."
+      (doc "The integer a run of hex digits spells, read up to the first byte
+            that is not one; 0 for none.
+
+            Sixteen digits are its 64 bits, through the int doors whether or
+            not the tower is loaded, so a value past the signed range, such as
+            an address in the top half of the address space, is negative."
         (returns INTEGER "The value")
         (example "(Host %hex \"ff\")" "255")
         (example "(Host %hex \"1fz\")" "31"))
@@ -382,9 +399,12 @@
         (let ((top (* 65536 65536 65536 32768)))
           (if (< v top) v (- v (* top 2))))))
 
-    (method %fold-lines (self (param path STRING "A file") (param f CALLABLE "(f line acc) answers the next acc; line has no newline")
+    (method %fold-lines (self (param path STRING "A file")
+                              (param f CALLABLE "`(f line acc)` answers the next
+                                                 acc; line has no newline")
                               (param init ANY "The first acc"))
-      (doc "Fold f over a file's lines, read a piece at a time, so a long /proc file is never held whole."
+      (doc "Fold f over a file's lines, read a piece at a time, so a long /proc
+            file is never held whole."
         (returns ANY "The last acc, or nil when the file cannot be opened")
         (example "(Host %fold-lines \"/dev/null\" (fn (_ line n) (+ n 1)) 0)" "0")
         (example "(null? (Host %fold-lines \"/nonexistent/file\" (fn (_ line n) (+ n 1)) 0))" "#t")
@@ -408,7 +428,9 @@
           r)))
 
     (method %read (self (param path STRING "A file under /proc"))
-      (doc "The whole of a /proc file, or nil when it cannot be opened. /proc files stat as empty, so this reads to end of file rather than sizing by stat. Text only: a NUL ends the string."
+      (doc "The whole of a /proc file, or nil when it cannot be opened. /proc
+            files stat as empty, so this reads to end of file rather than
+            sizing by stat. Text only: a NUL ends the string."
         (returns ANY "STRING, or nil")
         (example "(null? (Host %read \"/nonexistent/file\"))" "#t")
         (sample "(Host %read \"/proc/loadavg\")" "\"0.52 0.58 0.59 2/913 48213\\n\""))
@@ -420,7 +442,9 @@
         (example "(Host %fields \"  cpu0  12 34 \")" "(\"cpu0\" \"12\" \"34\")"))
       (List reject (fn (_ f) (str=? f "")) (Str8 split " " s)))
 
-    (method %line-value (self (param lines LIST "Lines of a /proc file") (param key STRING "Leading word, e.g. \"btime\" or \"Cached:\""))
+    (method %line-value (self (param lines LIST "Lines of a /proc file")
+                              (param key STRING "Leading word, e.g. \"btime\" or
+                                                 \"Cached:\""))
       (doc "The integer after a line's leading key, or nil when no line has it."
         (returns ANY "INTEGER, or nil")
         (example "(Host %line-value (list \"cpu 1 2\" \"btime 1700000000\") \"btime\")" "1700000000")
@@ -436,7 +460,8 @@
       (def s (Host %read (Str8 append (Host proc-root) "/" name)))
       (if (null? s) () (Str8 split "\n" s)))
 
-    (method %sysconf (self (param linux INTEGER "The name's number on Linux") (param darwin INTEGER "Its number on Darwin"))
+    (method %sysconf (self (param linux INTEGER "The name's number on Linux")
+                           (param darwin INTEGER "Its number on Darwin"))
       (doc "A sysconf value; the name numbers differ between the two libcs."
         (returns INTEGER "The value")
         (example "(= (Host %sysconf 30 29) (Host %page-size))" "#t")
@@ -462,7 +487,8 @@
 
     (method %sysinfo (self)
       (doc "struct sysinfo as an alist of the fields read here."
-        (returns ALIST "uptime, three loads (scaled by 65536), memory fields in units, unit")
+        (returns ALIST "uptime, three loads (scaled by 65536), memory fields in
+                        units, unit")
         (sample "(Assoc get 'uptime (Host %sysinfo))" "86400, a day after boot, on Linux"))
       (def b (Host %buf 128))
       (if (< (Host %call "sysinfo" (Host %ptr b)) 0) ()
@@ -476,7 +502,9 @@
 
     ; --- Darwin: sysctl -------------------------------------------------------
 
-    (method %sysctl (self (param name STRING "A sysctl name, e.g. \"vm.loadavg\"") (param n INTEGER "Buffer size"))
+    (method %sysctl (self (param name STRING "A sysctl name, e.g.
+                                              \"vm.loadavg\"")
+                          (param n INTEGER "Buffer size"))
       (doc "The value of a sysctl name as a region, or nil when the kernel refuses."
         (returns ANY "STRING region, or nil")
         (sample "(Host %int-at (Host %sysctl \"hw.ncpu\" 4) 0 4)" "10, on Darwin"))
@@ -493,7 +521,8 @@
       (if (< (Host %call "sysctlbyname" name 0 (Host %ptr len) 0 0) 0) 0 (Host %int-at len 0 8)))
 
     (method %page-size (self)
-      (doc "The page size (sysconf _SC_PAGESIZE), the unit of /proc's rss and of the Mach page counts."
+      (doc "The page size (sysconf `_SC_PAGESIZE`), the unit of /proc's rss and
+            of the Mach page counts."
         (returns INTEGER "Bytes")
         (example "(< 0 (Host %page-size))" "#t")
         (sample "(Host %page-size)" "16384 on Apple silicon, 4096 on most Linux machines"))
@@ -512,7 +541,9 @@
     ; --- boot time and load ---------------------------------------------------
 
     (method boot-time (self)
-      (doc "When the machine booted, in unix seconds. Linux answers now less sysinfo's uptime, as BusyBox's uptime -s does; Darwin answers kern.boottime."
+      (doc "When the machine booted, in unix seconds. Linux answers now less
+            sysinfo's uptime, as BusyBox's `uptime -s` does; Darwin answers
+            kern.boottime."
         (returns INTEGER "Unix seconds")
         (sample "(Host boot-time)" "1790652922"))
       (if (eq? (Host %backend) (lit darwin))
@@ -520,7 +551,9 @@
         (- (Sys now) (Assoc get (lit uptime) (Host %sysinfo)))))
 
     (method load (self)
-      (doc "The 1, 5 and 15 minute load averages. Each is the kernel's fixed-point value divided by its scale, so it is exact: sysinfo's 65536 on Linux, vm.loadavg's fscale on Darwin."
+      (doc "The 1, 5 and 15 minute load averages. Each is the kernel's
+            fixed-point value divided by its scale, so it is exact: sysinfo's
+            65536 on Linux, vm.loadavg's fscale on Darwin."
         (returns LIST "Three floats")
         (sample "(Host load)" "(3.85 4.5 6.27)"))
       (if (eq? (Host %backend) (lit darwin))
@@ -539,8 +572,14 @@
             (Float / (Host %int-at b 8 4) scale)))
 
     (method tasks (self)
-      (doc "The scheduler's counts: running (entities runnable now), total (entities that exist) and last-pid (the pid most recently handed out). Linux reads /proc/loadavg's fourth and fifth fields, which top prints after the load averages; Darwin reports none of them."
-        (returns ALIST "((running . N) (total . N) (last-pid . N)); a field not reported is nil")
+      (doc "The scheduler's counts: running (entities runnable now), total
+            (entities that exist) and last-pid (the pid most recently handed
+            out).
+
+            Linux reads /proc/loadavg's fourth and fifth fields, which top
+            prints after the load averages; Darwin reports none of them."
+        (returns ALIST "((running . N) (total . N) (last-pid . N)); a field not
+                        reported is nil")
         (sample "(Assoc get 'running (Host tasks))" "2"))
       (def record
         (fn (_ running total last)
@@ -557,8 +596,22 @@
     ; --- memory ---------------------------------------------------------------
 
     (method memory (self)
-      (doc "Memory and swap in bytes: total free shared buffers cached reclaimable available swap-total swap-free anon mapped slab dirty writeback. Linux takes the totals from sysinfo and cached (Cached), reclaimable (SReclaimable), available (MemAvailable), anon (AnonPages), mapped (Mapped), slab (Slab), dirty (Dirty) and writeback (Writeback) from /proc/meminfo, as BusyBox's free and top -m do. Darwin takes total from hw.memsize, free, cached (file-backed pages) and anon (anonymous pages) from the Mach VM statistics and swap from vm.swapusage; it reports no shared, buffers, reclaimable, available, mapped, slab, dirty or writeback."
-        (returns ALIST "((total . N) (free . N) ... (swap-free . N)); a field not reported is nil")
+      (doc "Memory and swap in bytes: total free shared buffers cached
+            reclaimable available swap-total swap-free anon mapped slab dirty
+            writeback.
+
+            Linux takes the totals from sysinfo and cached (Cached),
+            reclaimable (SReclaimable), available (MemAvailable), anon
+            (AnonPages), mapped (Mapped), slab (Slab), dirty (Dirty) and
+            writeback (Writeback) from /proc/meminfo, as BusyBox's free and
+            `top -m` do.
+
+            Darwin takes total from hw.memsize, free, cached (file-backed
+            pages) and anon (anonymous pages) from the Mach VM statistics and
+            swap from vm.swapusage; it reports no shared, buffers, reclaimable,
+            available, mapped, slab, dirty or writeback."
+        (returns ALIST "((total . N) (free . N) ... (swap-free . N)); a field
+                        not reported is nil")
         (sample "(Assoc get 'total (Host memory))" "17179869184"))
       (if (eq? (Host %backend) (lit darwin)) (Host %darwin-memory) (Host %linux-memory)))
 
@@ -605,7 +658,8 @@
             (pair (lit mapped) ()) (pair (lit slab) ()) (pair (lit dirty) ()) (pair (lit writeback) ())))
 
     (method %darwin-vm (self)
-      (doc "host_statistics64's HOST_VM_INFO64, a struct vm_statistics64, or nil when the kernel refuses."
+      (doc "host_statistics64's HOST_VM_INFO64, a struct vm_statistics64, or
+            nil when the kernel refuses."
         (returns ANY "STRING region, or nil")
         (sample "(Host %int-at (Host %darwin-vm) 0 4)" "free_count, the free pages, on Darwin"))
       (def vm (Host %buf 416))
@@ -618,8 +672,26 @@
     ; --- system-wide counters -------------------------------------------------
 
     (method counters (self)
-      (doc "The kernel's running totals since boot: context-switches interrupts softirqs forks running blocked paged-in paged-out swap-ins swap-outs faults major-faults open-files max-files. running and blocked are the processes runnable now and waiting on I/O now (the running count includes the reader); paged-in and paged-out are bytes; swap-ins and swap-outs are pages; open-files is the file handles in use and max-files the kernel's limit. Linux reads /proc/stat (ctxt intr softirq processes procs_running procs_blocked), /proc/vmstat (pgpgin pgpgout pswpin pswpout pgfault pgmajfault) and /proc/sys/fs/file-nr, as BusyBox's vmstat and nmeter do. Darwin reads the Mach VM statistics (pageins pageouts swapins swapouts faults) and kern.num_files and kern.maxfiles; it reports no context switches, interrupts, softirqs, forks, run queue or major faults. Differences between two readings give the rates vmstat shows."
-        (returns ALIST "((context-switches . N) (interrupts . N) ... (max-files . N)); a field not reported is nil")
+      (doc "The kernel's running totals since boot: context-switches interrupts
+            softirqs forks running blocked paged-in paged-out swap-ins
+            swap-outs faults major-faults open-files max-files. running and
+            blocked are the processes runnable now and waiting on I/O now (the
+            running count includes the reader); paged-in and paged-out are
+            bytes; swap-ins and swap-outs are pages; open-files is the file
+            handles in use and max-files the kernel's limit.
+
+            Linux reads /proc/stat (ctxt intr softirq processes procs_running
+            procs_blocked), /proc/vmstat (pgpgin pgpgout pswpin pswpout pgfault
+            pgmajfault) and /proc/sys/fs/file-nr, as BusyBox's vmstat and
+            nmeter do.
+
+            Darwin reads the Mach VM statistics (pageins pageouts swapins
+            swapouts faults) and kern.num_files and kern.maxfiles; it reports
+            no context switches, interrupts, softirqs, forks, run queue or
+            major faults. Differences between two readings give the rates
+            vmstat shows."
+        (returns ALIST "((context-switches . N) (interrupts . N) ...
+                        (max-files . N)); a field not reported is nil")
         (sample "(< 0 (Assoc get 'faults (Host counters)))" "#t"))
       (if (eq? (Host %backend) (lit darwin)) (Host %darwin-counters) (Host %linux-counters)))
 
@@ -674,15 +746,27 @@
             (pair (lit max-files) (int "kern.maxfiles"))))
 
     (method interrupts (self)
-      (doc "The interrupt counts since boot, one record a source: name counts total description soft?. name is the kernel's label (an IRQ number, or NMI, LOC, TIMER and the like); counts pairs each processor's number with its count, nil for a source the kernel counts only once; total is their sum; description is the rest of the line (controller, trigger, devices), nil when there is none; soft? is #t for a softirq. Linux reads /proc/interrupts and then /proc/softirqs, as BusyBox's mpstat -I does. Darwin reports none, and answers nil."
+      (doc "The interrupt counts since boot, one record a source: name counts
+            total description soft?. name is the kernel's label (an IRQ number,
+            or NMI, LOC, TIMER and the like); counts pairs each processor's
+            number with its count, nil for a source the kernel counts only
+            once; total is their sum; description is the rest of the line
+            (controller, trigger, devices), nil when there is none; soft? is
+            `#t` for a softirq.
+
+            Linux reads /proc/interrupts and then /proc/softirqs, as BusyBox's
+            `mpstat -I` does. Darwin reports none, and answers nil."
         (returns ANY "LIST of interrupt records, or nil")
         (sample "(Assoc get 'name (first (Host interrupts)))" "\"0\""))
       (if (eq? (Host %backend) (lit darwin)) ()
         (List append (Host %irq-table "interrupts" #f) (Host %irq-table "softirqs" #t))))
 
-    (method %irq-table (self (param name STRING "interrupts or softirqs, under the /proc root")
+    (method %irq-table (self (param name STRING "interrupts or softirqs, under
+                                                 the /proc root")
                              (param soft BOOL "Whether its sources are softirqs"))
-      (doc "The records of one /proc interrupt table: a header naming the processors (CPU0 CPU1 ...), then a line a source, NAME: then a count a processor."
+      (doc "The records of one /proc interrupt table: a header naming the
+            processors (CPU0 CPU1 ...), then a line a source, NAME: then a
+            count a processor."
         (returns LIST "Interrupt records")
         (sample "(Assoc get 'name (first (Host %irq-table \"softirqs\" #t)))" "\"HI\", on Linux"))
       (def ls (Host %lines name))
@@ -721,12 +805,29 @@
       (if (= n 0) #f (go 0)))
 
     (method disks (self)
-      (doc "The block devices' I/O totals since boot, one record a device: name major minor reads reads-merged read-bytes read-time writes writes-merged write-bytes write-time in-flight io-time queue-time. Times are nanoseconds: read-time and write-time the time spent on each, io-time the time the device was busy, queue-time the busy time weighted by the requests in flight. Linux reads /proc/diskstats, as BusyBox's iostat and nmeter do, every device and partition it lists (a sector there is 512 bytes); an old kernel's four-figure partition line gives only reads, read-bytes, writes and write-bytes. Darwin reads each IOBlockStorageDriver's Statistics through IOKit, named by its media's BSD name, and reports no merges, in-flight, io-time or queue-time."
+      (doc "The block devices' I/O totals since boot, one record a device: name
+            major minor reads reads-merged read-bytes read-time writes
+            writes-merged write-bytes write-time in-flight io-time queue-time.
+
+            Times are nanoseconds: read-time and write-time the time spent on
+            each, io-time the time the device was busy, queue-time the busy
+            time weighted by the requests in flight.
+
+            Linux reads /proc/diskstats, as BusyBox's iostat and nmeter do,
+            every device and partition it lists (a sector there is 512 bytes);
+            an old kernel's four-figure partition line gives only reads,
+            read-bytes, writes and write-bytes.
+
+            Darwin reads each IOBlockStorageDriver's Statistics through IOKit,
+            named by its media's BSD name, and reports no merges, in-flight,
+            io-time or queue-time."
         (returns LIST "Disk records")
         (sample "(Assoc get 'name (first (Host disks)))" "\"disk0\""))
       (if (eq? (Host %backend) (lit darwin)) (Host %darwin-disks) (Host %linux-disks)))
 
-    (method %disk-record (self (param name STRING "Device name") (param v LIST "major minor and the twelve totals, in disks' order"))
+    (method %disk-record (self (param name STRING "Device name")
+                               (param v LIST "major minor and the twelve
+                                              totals, in disks' order"))
       (doc "The disk record for a name and its figures."
         (returns ALIST "The disk record")
         (example "(Assoc get 'reads (Host %disk-record \"sda\" (list 8 0 120)))" "120")
@@ -738,7 +839,9 @@
             v)))
 
     (method %linux-disks (self)
-      (doc "disks, from /proc/diskstats: major minor name, then reads merged sectors ms, writes merged sectors ms, in-flight, io ms and weighted ms."
+      (doc "disks, from /proc/diskstats: major minor name, then reads merged
+            sectors ms, writes merged sectors ms, in-flight, io ms and weighted
+            ms."
         (returns LIST "Disk records")
         (sample "(Assoc get 'name (first (Host %linux-disks)))" "\"sda\", on Linux"))
       (def sectors (fn (_ v) (if (null? v) () (* v 512))))
@@ -761,7 +864,13 @@
       (List reject null? (List map one (Host %lines "diskstats"))))
 
     (method %darwin-disks (self)
-      (doc "disks, from IOKit: each IOBlockStorageDriver's Statistics dictionary (Operations, Bytes and Total Time, read and write, the times in nanoseconds), and the BSD Name, Major and Minor of the media under it. A driver with no media, an empty reader, is left out. nil when IOKit will not load."
+      (doc "disks, from IOKit: each IOBlockStorageDriver's Statistics
+            dictionary (Operations, Bytes and Total Time, read and write, the
+            times in nanoseconds), and the BSD Name, Major and Minor of the
+            media under it.
+
+            A driver with no media, an empty reader, is left out. nil when
+            IOKit will not load."
         (returns LIST "Disk records")
         (sample "(Assoc get 'name (first (Host %darwin-disks)))" "\"disk0\", on Darwin"))
       (def h ((prim-ref (lit ffi) (lit dlopen)) "/System/Library/Frameworks/IOKit.framework/IOKit" 1))
@@ -834,12 +943,23 @@
               all)))))
 
     (method interfaces (self)
-      (doc "The network interfaces' traffic totals since boot, one record an interface: name rx-bytes rx-packets rx-errors rx-dropped rx-fifo rx-frame rx-compressed rx-multicast tx-bytes tx-packets tx-errors tx-dropped tx-fifo tx-collisions tx-carrier tx-compressed. rx counts what arrived, tx what was sent. Linux reads /proc/net/dev, as BusyBox's nmeter and ifconfig do. Darwin reads each interface's ifmibdata sysctl, as netstat -i does, with tx-dropped its send queue's drops; it reports no fifo, frame, compressed or carrier counts."
+      (doc "The network interfaces' traffic totals since boot, one record an
+            interface: name rx-bytes rx-packets rx-errors rx-dropped rx-fifo
+            rx-frame rx-compressed rx-multicast tx-bytes tx-packets tx-errors
+            tx-dropped tx-fifo tx-collisions tx-carrier tx-compressed. rx
+            counts what arrived, tx what was sent.
+
+            Linux reads /proc/net/dev, as BusyBox's nmeter and ifconfig do.
+            Darwin reads each interface's ifmibdata sysctl, as `netstat -i`
+            does, with tx-dropped its send queue's drops; it reports no fifo,
+            frame, compressed or carrier counts."
         (returns LIST "Interface records")
         (sample "(Assoc get 'name (first (Host interfaces)))" "\"lo0\""))
       (if (eq? (Host %backend) (lit darwin)) (Host %darwin-interfaces) (Host %linux-interfaces)))
 
-    (method %interface-record (self (param name STRING "Interface name") (param v LIST "The sixteen totals, in interfaces' order"))
+    (method %interface-record (self (param name STRING "Interface name")
+                                    (param v LIST "The sixteen totals, in
+                                                   interfaces' order"))
       (doc "The interface record for a name and its totals."
         (returns ALIST "The interface record")
         (example "(Assoc get 'tx-bytes (Host %interface-record \"lo\" (list 1 2 3 4 5 6 7 8 900)))" "900"))
@@ -850,7 +970,9 @@
             v)))
 
     (method %linux-interfaces (self)
-      (doc "interfaces, from /proc/net/dev: two header lines, then NAME: and sixteen totals, received then sent. The first total may follow the colon with no space."
+      (doc "interfaces, from /proc/net/dev: two header lines, then NAME: and
+            sixteen totals, received then sent. The first total may follow the
+            colon with no space."
         (returns LIST "Interface records")
         (sample "(Assoc get 'name (first (Host %linux-interfaces)))" "\"lo\", on Linux"))
       (def one
@@ -864,7 +986,13 @@
       (List reject null? (List map one (if (< (List length ls) 2) () (rest (rest ls))))))
 
     (method %darwin-interfaces (self)
-      (doc "interfaces, as netstat -i reads them: the indexes from the RTM_IFINFO2 messages of sysctl CTL_NET PF_ROUTE 0 0 NET_RT_IFLIST2 0, then each interface's struct ifmibdata from CTL_NET PF_LINK NETLINK_GENERIC IFMIB_IFDATA INDEX IFDATA_GENERAL. The routing messages' own if_data64 counts bytes in 32 bits for a user without privileges; the ifmibdata's counts are whole."
+      (doc "interfaces, as `netstat -i` reads them: the indexes from the
+            RTM_IFINFO2 messages of sysctl CTL_NET PF_ROUTE 0 0 NET_RT_IFLIST2
+            0, then each interface's struct ifmibdata from CTL_NET PF_LINK
+            NETLINK_GENERIC IFMIB_IFDATA INDEX IFDATA_GENERAL.
+
+            The routing messages' own if_data64 counts bytes in 32 bits for a
+            user without privileges; the ifmibdata's counts are whole."
         (returns LIST "Interface records")
         (sample "(Assoc get 'name (first (Host %darwin-interfaces)))" "\"lo0\", on Darwin"))
       (def r (Host %sysctl-mib (list 4 17 0 0 6 0) ()))
@@ -896,8 +1024,14 @@
     ; --- CPU time -------------------------------------------------------------
 
     (method cpu (self)
-      (doc "CPU time since boot across all processors, in nanoseconds: user nice system idle iowait irq softirq steal guest guest-nice. Linux reads /proc/stat's cpu line; Darwin reads HOST_CPU_LOAD_INFO, which reports the first four. Differences between two readings give the percentages top shows."
-        (returns ALIST "((user . NS) (nice . NS) ... (guest-nice . NS)); a field not reported is nil")
+      (doc "CPU time since boot across all processors, in nanoseconds: user
+            nice system idle iowait irq softirq steal guest guest-nice.
+
+            Linux reads /proc/stat's cpu line; Darwin reads HOST_CPU_LOAD_INFO,
+            which reports the first four. Differences between two readings give
+            the percentages top shows."
+        (returns ALIST "((user . NS) (nice . NS) ... (guest-nice . NS)); a
+                        field not reported is nil")
         (sample "(Assoc get 'idle (Host cpu))" "1566821170000000"))
       (Host %cpu-record
         (if (eq? (Host %backend) (lit darwin))
@@ -906,7 +1040,12 @@
             (if (null? hit) () (List map (fn (_ f) (Host %int f)) (rest (Host %fields hit))))))))
 
     (method cpus (self)
-      (doc "CPU time since boot for each processor, one record each in the kernel's order, with cpu's fields. Linux reads /proc/stat's cpuN lines; Darwin reads host_processor_info's PROCESSOR_CPU_LOAD_INFO, which reports user, nice, system and idle."
+      (doc "CPU time since boot for each processor, one record each in the
+            kernel's order, with cpu's fields.
+
+            Linux reads /proc/stat's cpuN lines; Darwin reads
+            host_processor_info's PROCESSOR_CPU_LOAD_INFO, which reports user,
+            nice, system and idle."
         (returns LIST "One cpu record a processor")
         (sample "(List length (Host cpus))" "12"))
       (if (eq? (Host %backend) (lit darwin))
@@ -915,8 +1054,13 @@
           (List filter (fn (_ l) (if (Str8 starts? "cpu" l) (not (Str8 starts? "cpu " l)) #f))
             (Host %lines "stat")))))
 
-    (method %cpu-record (self (param ticks LIST "Tick counts in /proc/stat's order; fewer than ten leave the rest nil"))
-      (doc "A cpu record from clock ticks: user nice system idle iowait irq softirq steal guest guest-nice, in nanoseconds. guest and guest-nice are also counted in user and nice, as the kernel counts them."
+    (method %cpu-record (self (param ticks LIST "Tick counts in /proc/stat's
+                                                 order; fewer than ten leave the
+                                                 rest nil"))
+      (doc "A cpu record from clock ticks: user nice system idle iowait irq
+            softirq steal guest guest-nice, in nanoseconds. guest and
+            guest-nice are also counted in user and nice, as the kernel counts
+            them."
         (returns ALIST "The cpu record")
         (example "(Assoc get 'user (Host %cpu-record (list (Host %hz))))" "1000000000")
         (example "(null? (Assoc get 'idle (Host %cpu-record (list 1 2))))" "#t"))
@@ -930,7 +1074,11 @@
           ticks))
 
     (method %darwin-cpu-ticks (self)
-      (doc "host_processor_info's PROCESSOR_CPU_LOAD_INFO ticks for each processor, in cpu's order: user, nice, system, idle. The kernel hands back an array it allocated, which is returned to it with vm_deallocate."
+      (doc "host_processor_info's PROCESSOR_CPU_LOAD_INFO ticks for each
+            processor, in cpu's order: user, nice, system, idle.
+
+            The kernel hands back an array it allocated, which is returned to
+            it with vm_deallocate."
         (returns LIST "Four tick counts a processor")
         (sample "(first (Host %darwin-cpu-ticks))" "(1206744 0 712934 9847120), on Darwin"))
       (def ref (prim-ref (lit ptr) (lit ref)))
@@ -968,13 +1116,25 @@
     ; --- processes ------------------------------------------------------------
 
     (method processes (self)
-      (doc "Every process, one record each: pid ppid pgid sid uid gid ruid rgid state comm tty tty-major tty-minor nice start threads vsz rss utime stime processor. uid and gid are the effective ids, ruid and rgid the real ones. state is a Linux state letter (R S D T Z); start is unix seconds; vsz and rss are bytes; utime and stime are nanoseconds; tty is the terminal's device number, nil for none, and tty-major and tty-minor its two halves as this kernel packs them; processor is the CPU it last ran on. Darwin answers state (unless zombie or stopped), threads, vsz, rss, utime and stime only for this user's processes unless running as root, and reports no processor."
+      (doc "Every process, one record each: pid ppid pgid sid uid gid ruid rgid
+            state comm tty tty-major tty-minor nice start threads vsz rss utime
+            stime processor. uid and gid are the effective ids, ruid and rgid
+            the real ones. state is a Linux state letter (R S D T Z); start is
+            unix seconds; vsz and rss are bytes; utime and stime are
+            nanoseconds; tty is the terminal's device number, nil for none, and
+            tty-major and tty-minor its two halves as this kernel packs them;
+            processor is the CPU it last ran on.
+
+            Darwin answers state (unless zombie or stopped), threads, vsz, rss,
+            utime and stime only for this user's processes unless running as
+            root, and reports no processor."
         (returns LIST "Process records")
         (sample "(List length (Host processes))" "772"))
       (if (eq? (Host %backend) (lit darwin)) (Host %darwin-processes) (Host %linux-processes)))
 
     (method process (self (param pid INTEGER "Process ID"))
-      (doc "One process's record, as processes gives it, or nil when there is no such process."
+      (doc "One process's record, as processes gives it, or nil when there is
+            no such process."
         (returns ANY "A process record, or nil")
         (sample "(Assoc get 'comm (Host process 1))" "\"launchd\""))
       (if (eq? (Host %backend) (lit darwin))
@@ -983,13 +1143,19 @@
         (Host %linux-record (Host %linux-btime) (Str8 str pid))))
 
     (method args (self (param pid INTEGER "Process ID"))
-      (doc "The process's argument vector, or nil when the kernel will not give it: a kernel thread on Linux, another user's process on Darwin."
+      (doc "The process's argument vector, or nil when the kernel will not give
+            it: a kernel thread on Linux, another user's process on Darwin."
         (returns ANY "LIST of strings, or nil")
         (sample "(Host args (Sys getpid))" "(\"x-bin\" \"--batch\")"))
       (if (eq? (Host %backend) (lit darwin)) (Host %darwin-args pid) (Host %linux-args pid)))
 
     (method exe (self (param pid INTEGER "Process ID"))
-      (doc "The process's executable, as an absolute path, or nil when the kernel will not give it. Linux reads the /proc/PID/exe link, which only the process's owner or root may read; Darwin asks proc_pidpath, which answers for any process."
+      (doc "The process's executable, as an absolute path, or nil when the
+            kernel will not give it.
+
+            Linux reads the /proc/PID/exe link, which only the process's owner
+            or root may read; Darwin asks proc_pidpath, which answers for any
+            process."
         (returns ANY "STRING, or nil")
         (sample "(Host exe 1)" "\"/sbin/launchd\""))
       (if (eq? (Host %backend) (lit darwin))
@@ -999,7 +1165,15 @@
         (guard (e ()) (File readlink (Str8 append (Host proc-root) "/" (Str8 str pid) "/exe")))))
 
     (method threads (self (param pid INTEGER "Process ID"))
-      (doc "The process's threads, one record each with the process record's fields, pid the thread's id and comm its name. Linux reads /proc/PID/task/TID/stat, so each thread's state, CPU time and processor are its own; Darwin lists the threads with proc_pidinfo and reads each one's state, name and CPU time, the other fields being the process's, and answers only for this user's processes unless running as root. nil when the process is gone or the kernel will not say."
+      (doc "The process's threads, one record each with the process record's
+            fields, pid the thread's id and comm its name.
+
+            Linux reads /proc/PID/task/TID/stat, so each thread's state, CPU
+            time and processor are its own; Darwin lists the threads with
+            proc_pidinfo and reads each one's state, name and CPU time, the
+            other fields being the process's, and answers only for this user's
+            processes unless running as root. nil when the process is gone or
+            the kernel will not say."
         (returns ANY "LIST of thread records, or nil")
         (sample "(List length (Host threads (Sys getpid)))" "1"))
       (if (eq? (Host %backend) (lit darwin))
@@ -1013,7 +1187,8 @@
                 (List map (fn (_ n) (Host %linux-record-at btime (Str8 append dir "/" n) (Host %int n))) tids)))))))
 
     (method %darwin-threads (self (param pid INTEGER "Process ID"))
-      (doc "threads, from proc_pidinfo: PROC_PIDLISTTHREADIDS for the ids, then PROC_PIDTHREADID64INFO for each thread's struct proc_threadinfo."
+      (doc "threads, from proc_pidinfo: PROC_PIDLISTTHREADIDS for the ids, then
+            PROC_PIDTHREADID64INFO for each thread's struct proc_threadinfo."
         (returns ANY "LIST of thread records, or nil")
         (sample "(List length (Host %darwin-threads (Sys getpid)))" "1, on Darwin"))
       ; the context's primitives and the int doors, as %darwin-maps reads: a
@@ -1073,12 +1248,29 @@
           (if (if (i< 0 got) (i< got 1000000000) #f) (go (i- ((prim-ref (lit int) (lit /)) got 8) 1) ()) ()))))
 
     (method maps (self (param pid INTEGER "Process ID"))
-      (doc "The process's memory mappings, summed as BusyBox's top -m sums /proc/PID/smaps, in bytes: mapped-rw and mapped-ro, the size of the writable mappings and of the readable or executable rest (a device mapping other than /dev/zero, and a ---p guard gap, counted in neither); stack, the [stack] mapping's size; and the resident shared-clean, shared-dirty, private-clean and private-dirty. Darwin walks the regions with proc_pidinfo's PROC_PIDREGIONINFO, takes protection, the stack tag and the private and shared resident pages from the kernel, and counts a region's dirtied pages as private for a private or copy-on-write region and shared otherwise; it answers only for this user's processes unless running as root. nil when the process is gone or the kernel will not say."
-        (returns ANY "((mapped-ro . B) (mapped-rw . B) (stack . B) (shared-clean . B) (shared-dirty . B) (private-clean . B) (private-dirty . B)), or nil")
+      (doc "The process's memory mappings, summed as BusyBox's `top -m` sums
+            /proc/PID/smaps, in bytes: mapped-rw and mapped-ro, the size of the
+            writable mappings and of the readable or executable rest (a device
+            mapping other than /dev/zero, and a ---p guard gap, counted in
+            neither); stack, the `[stack]` mapping's size; and the resident
+            shared-clean, shared-dirty, private-clean and private-dirty.
+
+            Darwin walks the regions with proc_pidinfo's PROC_PIDREGIONINFO,
+            takes protection, the stack tag and the private and shared resident
+            pages from the kernel, and counts a region's dirtied pages as
+            private for a private or copy-on-write region and shared otherwise;
+            it answers only for this user's processes unless running as root.
+            nil when the process is gone or the kernel will not say."
+        (returns ANY "((mapped-ro . B) (mapped-rw . B) (stack . B)
+                      (shared-clean . B) (shared-dirty . B) (private-clean . B)
+                      (private-dirty . B)), or nil")
         (sample "(< 0 (Assoc get 'mapped-ro (Host maps (Sys getpid))))" "#t"))
       (if (eq? (Host %backend) (lit darwin)) (Host %darwin-maps pid) (Host %linux-maps pid)))
 
-    (method %maps-record (self (param v LIST "mapped-ro mapped-rw stack shared-clean shared-dirty private-clean private-dirty, bytes"))
+    (method %maps-record (self (param v LIST "mapped-ro mapped-rw stack
+                                              shared-clean shared-dirty
+                                              private-clean private-dirty,
+                                              bytes"))
       (doc "The maps record for seven sums in its order."
         (returns ALIST "The maps record")
         (example "(Assoc get 'stack (Host %maps-record (list 1 2 3 4 5 6 7)))" "3"))
@@ -1086,7 +1278,8 @@
       (go (lit (mapped-ro mapped-rw stack shared-clean shared-dirty private-clean private-dirty)) v))
 
     (method %linux-maps (self (param pid INTEGER "Process ID"))
-      (doc "maps, from /proc/PID/smaps, read a line at a time, BusyBox's procps_read_smaps over the same lines."
+      (doc "maps, from /proc/PID/smaps, read a line at a time, BusyBox's
+            procps_read_smaps over the same lines."
         (returns ANY "The maps record, or nil")
         (sample "(< 0 (Assoc get 'mapped-ro (Host %linux-maps (Sys getpid))))" "#t, on Linux"))
       ; the byte primitives and the int doors: a Str8 or class call on each of
@@ -1153,7 +1346,8 @@
       (if (null? sums) () (Host %maps-record sums)))
 
     (method %darwin-maps (self (param pid INTEGER "Process ID"))
-      (doc "maps, from proc_pidinfo's PROC_PIDREGIONINFO, one struct proc_regioninfo a region from address 0 up."
+      (doc "maps, from proc_pidinfo's PROC_PIDREGIONINFO, one struct
+            proc_regioninfo a region from address 0 up."
         (returns ANY "The maps record, or nil")
         (sample "(< 0 (Assoc get 'mapped-ro (Host %darwin-maps (Sys getpid))))" "#t, on Darwin"))
       ; straight off the context's primitives and the int doors: a class call
@@ -1206,18 +1400,46 @@
             (if seen (Host %maps-record (list ro rw stack sc sd pc pd)) ()))))
       (go 0 0 0 0 0 0 0 0 #f))
 
-    (method files (self (param pid INTEGER "Process ID") . (param uses SYMBOL "The uses to read, of 'cwd 'root 'exe 'fd 'map; every one when none is named"))
-      (doc "What the process has open, one record each: its current directory, its root, its executable, each file descriptor in descriptor order, and each file it maps. use is 'cwd, 'root, 'exe, 'fd or 'map; fd is the descriptor's number, nil for the others; dev and ino are the device and inode of what it holds; type is 'file for a path and otherwise the kernel's own word ('socket 'pipe 'anon_inode on Linux; 'socket 'pipe 'kqueue 'pshm 'psem 'fsevents 'netpolicy 'channel 'nexus on Darwin); name is the kernel's name for it; id is the kernel's number for a socket or pipe. An internet socket adds proto ('tcp 'udp 'raw or 'icmp), family (4 or 6) and port, its local port. Linux reads the /proc/PID cwd, root, exe and fd links and the maps lines, so a descriptor's name is its link's text whatever the type (socket:[INODE], anon_inode:[eventfd]), and joins a socket to /proc/net by its inode; Darwin asks proc_pidinfo and proc_pidfdinfo, names only a file, by its path, gives a socket its kernel handle as both id and ino, and reports a root only for a chrooted process. Only the process's owner or root may read them. nil when the process is gone or the kernel will not say."
+    (method files (self (param pid INTEGER "Process ID")
+                      . (param uses SYMBOL "The uses to read, of
+                                            `'cwd 'root 'exe 'fd 'map`; every
+                                            one when none is named"))
+      (doc "What the process has open, one record each: its current directory,
+            its root, its executable, each file descriptor in descriptor order,
+            and each file it maps. use is `'cwd`, `'root`, `'exe`, `'fd` or
+            `'map`; fd is the descriptor's number, nil for the others; dev and
+            ino are the device and inode of what it holds; type is `'file` for
+            a path and otherwise the kernel's own word
+            (`'socket 'pipe 'anon_inode` on Linux;
+            `'socket 'pipe 'kqueue 'pshm 'psem 'fsevents 'netpolicy 'channel 'nexus`
+            on Darwin); name is the kernel's name for it; id is the kernel's
+            number for a socket or pipe.
+
+            An internet socket adds proto (`'tcp 'udp 'raw` or `'icmp`), family
+            (4 or 6) and port, its local port.
+
+            Linux reads the /proc/PID cwd, root, exe and fd links and the maps
+            lines, so a descriptor's name is its link's text whatever the type
+            (`socket:[INODE]`, `anon_inode:[eventfd]`), and joins a socket to
+            /proc/net by its inode; Darwin asks proc_pidinfo and
+            proc_pidfdinfo, names only a file, by its path, gives a socket its
+            kernel handle as both id and ino, and reports a root only for a
+            chrooted process. Only the process's owner or root may read them.
+            nil when the process is gone or the kernel will not say."
         (returns ANY "LIST of file records, or nil")
         (sample "(Assoc get 'fd (first (Host files (Sys getpid) 'fd)))" "0")
         (sample "(Assoc get 'name (first (Host files (Sys getpid) 'cwd)))" "\"/Users/me/src\""))
       (def want (if (null? uses) (lit (cwd root exe fd map)) uses))
       (if (eq? (Host %backend) (lit darwin)) (Host %darwin-files pid want) (Host %linux-files pid want)))
 
-    (method %file-record (self (param use SYMBOL "cwd root exe fd or map") (param fd ANY "Descriptor, or nil")
-                               (param dev ANY "INTEGER, or nil") (param ino ANY "INTEGER, or nil")
-                               (param type ANY "SYMBOL, or nil") (param name ANY "STRING, or nil")
-                               (param id ANY "INTEGER, or nil") (param inet LIST "proto family port fields, or nil"))
+    (method %file-record (self (param use SYMBOL "cwd root exe fd or map")
+                               (param fd ANY "Descriptor, or nil")
+                               (param dev ANY "INTEGER, or nil")
+                               (param ino ANY "INTEGER, or nil")
+                               (param type ANY "SYMBOL, or nil")
+                               (param name ANY "STRING, or nil")
+                               (param id ANY "INTEGER, or nil")
+                               (param inet LIST "proto family port fields, or nil"))
       (doc "The files record for one thing a process has open."
         (returns ALIST "The record")
         (example "(Assoc get 'fd (Host %file-record 'fd 3 () () 'pipe () 7 ()))" "3")
@@ -1230,7 +1452,14 @@
                 (pair (pair (lit name) name) (pair (pair (lit id) id) inet))))))))
 
     (method %file-set (self)
-      (doc "A set of files by device and inode, for a walk that meets the same file many times: answers (seen? dev ino), #t when the pair was already given and #f the first time, when it is added. The pairs sit in one zeroed region of 16-byte slots, opened by address: a list scanned per region made a walk over Firefox's 7,000 regions and 2,000 files quadratic. A table holding 16,384 files answers #f for any more."
+      (doc "A set of files by device and inode, for a walk that meets the same
+            file many times: answers `(seen? dev ino)`, `#t` when the pair was
+            already given and `#f` the first time, when it is added.
+
+            The pairs sit in one zeroed region of 16-byte slots, opened by
+            address: a list scanned per region made a walk over Firefox's 7,000
+            regions and 2,000 files quadratic. A table holding 16,384 files
+            answers `#f` for any more."
         (returns CALLABLE "(seen? dev ino)")
         (example "((fn (_ seen?) (seen? 1 2)) (Host %file-set))" "#f")
         (example "((fn (_ seen?) (seen? 1 2) (seen? 1 2)) (Host %file-set))" "#t"))
@@ -1262,7 +1491,8 @@
         (probe (i& (i+ ino (i>> ino 14)) mask) slots)))
 
     (method %dev-ino (self (param path STRING "A path, followed through links"))
-      (doc "The device and inode stat(2) reports for path, or nil when it cannot be stat'd, read where the platform's stat layout puts them."
+      (doc "The device and inode stat(2) reports for path, or nil when it
+            cannot be stat'd, read where the platform's stat layout puts them."
         (returns ANY "PAIR (dev . ino), or nil")
         (example "(null? (Host %dev-ino \"/nonexistent/file\"))" "#t")
         (sample "(Host %dev-ino \"/\")" "(16777233 . 2)"))
@@ -1271,8 +1501,12 @@
         (let ((d (%dev-ino-read b 0)))
           (pair (Assoc get (lit dev) d) (Assoc get (lit ino) d)))))
 
-    (method %linux-dev (self (param s STRING "MAJ:MIN in hexadecimal, as /proc/PID/maps writes it"))
-      (doc "The device number this platform's makedev packs from a major and minor, so a maps line compares equal to stat(2)'s dev for the same file: glibc's on Linux, major << 24 | minor on Darwin, where a spec runs the Linux reader over a fixture."
+    (method %linux-dev (self (param s STRING "MAJ:MIN in hexadecimal, as
+                                              /proc/PID/maps writes it"))
+      (doc "The device number this platform's makedev packs from a major and
+            minor, so a maps line compares equal to stat(2)'s dev for the same
+            file: glibc's on Linux, `major << 24 | minor` on Darwin, where a
+            spec runs the Linux reader over a fixture."
         (returns INTEGER "The device")
         (example "(Host %maps-dev (Host %linux-dev \"08:01\"))" "\"08:01\"")
         (sample "(Host %linux-dev \"08:01\")" "2049 on Linux, 134217729 on Darwin"))
@@ -1284,7 +1518,11 @@
            (& min 255) (* (- min (& min 255)) 4096))))
 
     (method %linux-sockets (self)
-      (doc "The internet sockets /proc/net lists, by inode: an alist from each inode to its proto, family and local port, from tcp, udp, raw and icmp and their 6 twins. A table the kernel does not have is skipped."
+      (doc "The internet sockets /proc/net lists, by inode: an alist from each
+            inode to its proto, family and local port, from tcp, udp, raw and
+            icmp and their 6 twins.
+
+            A table the kernel does not have is skipped."
         (returns ALIST "inode -> (proto family port) fields")
         (sample "(Assoc get 'port (Assoc get 21734 (Host %linux-sockets)))" "22, sshd's listening socket, on Linux"))
       ; sl local_address rem_address st queues tr tm->when retrnsmt uid timeout inode
@@ -1307,8 +1545,12 @@
        (lit (("tcp" tcp 4) ("tcp6" tcp 6) ("udp" udp 4) ("udp6" udp 6) ("raw" raw 4) ("raw6" raw 6) ("icmp" icmp 4) ("icmp6" icmp 6)))
        ()))
 
-    (method %linux-files (self (param pid INTEGER "Process ID") (param uses LIST "The uses to read"))
-      (doc "files, from the /proc/PID cwd, root, exe and fd links and the maps lines: a link to a path is a file; any other spells its type before a colon and, for a socket or pipe, its inode between brackets. dev and ino are stat(2)'s through the link."
+    (method %linux-files (self (param pid INTEGER "Process ID")
+                               (param uses LIST "The uses to read"))
+      (doc "files, from the /proc/PID cwd, root, exe and fd links and the maps
+            lines: a link to a path is a file; any other spells its type before
+            a colon and, for a socket or pipe, its inode between brackets. dev
+            and ino are stat(2)'s through the link."
         (returns ANY "LIST of file records, or nil")
         (sample "(Assoc get 'use (first (Host %linux-files (Sys getpid) (list 'cwd))))" "cwd, on Linux"))
       (def dir (Str8 append (Host proc-root) "/" (Str8 str pid)))
@@ -1369,8 +1611,15 @@
           ()))
       (List append (one (lit cwd) "cwd") (one (lit root) "root") (one (lit exe) "exe") fds maps))
 
-    (method %darwin-files (self (param pid INTEGER "Process ID") (param uses LIST "The uses to read"))
-      (doc "files: proc_pidinfo's PROC_PIDVNODEPATHINFO for the current and root directories, proc_pidpath for the executable, PROC_PIDLISTFDS for the descriptors, a struct proc_fdinfo (fd, type) each, then proc_pidfdinfo for a file's struct vnode_fdinfowithpath or a socket's struct socket_fdinfo or a pipe's struct pipe_fdinfo, and PROC_PIDREGIONPATHINFO's regions from address 0 up for the mapped files."
+    (method %darwin-files (self (param pid INTEGER "Process ID")
+                                (param uses LIST "The uses to read"))
+      (doc "files: proc_pidinfo's PROC_PIDVNODEPATHINFO for the current and
+            root directories, proc_pidpath for the executable, PROC_PIDLISTFDS
+            for the descriptors, a struct proc_fdinfo (fd, type) each, then
+            proc_pidfdinfo for a file's struct vnode_fdinfowithpath or a
+            socket's struct socket_fdinfo or a pipe's struct pipe_fdinfo, and
+            PROC_PIDREGIONPATHINFO's regions from address 0 up for the mapped
+            files."
         (returns ANY "LIST of file records, or nil")
         (sample "(Assoc get 'use (first (Host %darwin-files (Sys getpid) (list 'cwd))))" "cwd, on Darwin"))
       ; straight off the context's primitives and the int doors, with no class
@@ -1501,16 +1750,32 @@
           ()))
       (List append dirs exe fds maps))
 
-    (method holders (self (param path STRING "A path, followed through links") . (param mount? BOOL "#t to ask for its whole file system instead"))
-      (doc "The processes that hold a path: as their working directory, root or executable, through a descriptor or a mapping, in pid order; with mount? #t, those that hold anything on the path's file system. Darwin asks the kernel, with proc_listpidspath (PROC_LISTPIDSPATH_PATH_IS_VOLUME for the file system); Linux reads each process's files records and compares the device and inode. A process whose files this user may not read is not among them. nil when the path will not stat."
+    (method holders (self (param path STRING "A path, followed through links")
+                        . (param mount? BOOL "`#t` to ask for its whole file
+                                              system instead"))
+      (doc "The processes that hold a path: as their working directory, root or
+            executable, through a descriptor or a mapping, in pid order; with
+            `mount?` `#t`, those that hold anything on the path's file system.
+
+            Darwin asks the kernel, with proc_listpidspath
+            (PROC_LISTPIDSPATH_PATH_IS_VOLUME for the file system); Linux reads
+            each process's files records and compares the device and inode. A
+            process whose files this user may not read is not among them. nil
+            when the path will not stat."
         (returns ANY "LIST of pids, or nil")
         (sample "(List includes? (Sys getpid) (Host holders \".\"))" "#t"))
       (def whole (if (null? mount?) #f (first mount?)))
       (if (null? (Host %dev-ino path)) ()
         (if (eq? (Host %backend) (lit darwin)) (Host %darwin-holders path whole) (Host %linux-holders path whole))))
 
-    (method %darwin-holders (self (param path STRING "A path that stats") (param whole BOOL "Its file system rather than the path"))
-      (doc "holders, from proc_listpidspath over PROC_ALL_PIDS: the kernel walks each process's descriptors, directories, text and mappings. The buffer has room for the process table proc_listpids reports, and a few hundred more."
+    (method %darwin-holders (self (param path STRING "A path that stats")
+                                  (param whole BOOL "Its file system rather than the
+                                                     path"))
+      (doc "holders, from proc_listpidspath over PROC_ALL_PIDS: the kernel
+            walks each process's descriptors, directories, text and mappings.
+
+            The buffer has room for the process table proc_listpids reports,
+            and a few hundred more."
         (returns LIST "Pids")
         (sample "(List includes? (Sys getpid) (Host %darwin-holders \".\" #f))" "#t, on Darwin"))
       (def ref (prim-ref (lit ptr) (lit ref)))
@@ -1522,8 +1787,15 @@
       (def go (fn (self i acc) (if (< i 0) acc (self (- i 1) (pair (ref p (* 4 i) 4) acc)))))
       (if (<= got 0) () (List sort < (go (- (/ got 4) 1) ()))))
 
-    (method %linux-holders (self (param path STRING "A path that stats") (param whole BOOL "Its file system rather than the path"))
-      (doc "holders, from each /proc/PID: the cwd, root and exe links and the fd links stat'd, then the maps text searched for the path's ` MAJ:MIN INODE ` (or with whole, ` MAJ:MIN `) as the kernel prints it, one strstr over the file. A process is read only as far as its first match."
+    (method %linux-holders (self (param path STRING "A path that stats")
+                                 (param whole BOOL "Its file system rather than the
+                                                    path"))
+      (doc "holders, from each /proc/PID: the cwd, root and exe links and the
+            fd links stat'd, then the maps text searched for the path's
+            ` MAJ:MIN INODE ` (or with whole, ` MAJ:MIN `) as the kernel prints
+            it, one strstr over the file.
+
+            A process is read only as far as its first match."
         (returns LIST "Pids")
         (sample "(List includes? (Sys getpid) (Host %linux-holders \".\" #f))" "#t, on Linux"))
       (def id (Host %dev-ino path))
@@ -1545,8 +1817,11 @@
       (def pids (List filter (fn (_ n) (not (null? (Host %int n)))) (guard (e ()) (File list-dir root))))
       (List sort < (List map (fn (_ n) (Host %int n)) (List filter holds? pids))))
 
-    (method %maps-dev (self (param dev INTEGER "A device number, as stat(2) reports it"))
-      (doc "The device as /proc/PID/maps prints it, MAJ:MIN in lower-case hexadecimal, two digits at least: %linux-dev read backwards, in this platform's encoding."
+    (method %maps-dev (self (param dev INTEGER "A device number, as stat(2)
+                                                reports it"))
+      (doc "The device as /proc/PID/maps prints it, MAJ:MIN in lower-case
+            hexadecimal, two digits at least: `%linux-dev` read backwards, in
+            this platform's encoding."
         (returns STRING "MAJ:MIN")
         (example "(Host %maps-dev (Host %linux-dev \"fd:1a\"))" "\"fd:1a\"")
         (sample "(Host %maps-dev 2049)" "\"08:01\" on Linux"))
@@ -1568,12 +1843,29 @@
       (Str8 append (hex maj "") ":" (hex min "")))
 
     (method regions (self (param pid INTEGER "Process ID"))
-      (doc "The process's memory mappings one record a region, in address order, as BusyBox's pmap reads /proc/PID/smaps: start, the region's address, its 64 bits as a signed integer (negative in the top half of the address space, as Linux's [vsyscall] is); size, its length in bytes; mode, four characters of permissions (r, w, x or a dash, then p for private or s for shared); name, the mapped file's path or the kernel's name for the region, nil for an anonymous one; and pss, private-dirty and swap in bytes. Darwin walks the regions with proc_pidinfo's PROC_PIDREGIONPATHINFO, takes the path of the file a region maps, counts a region's dirtied pages as private for a private or copy-on-write region, and reports no pss; it answers only for this user's processes unless running as root. nil when the process is gone or the kernel will not say."
-        (returns ANY "LIST of ((start . ADDR) (size . B) (mode . STRING) (name . STRING) (pss . B) (private-dirty . B) (swap . B)), or nil")
+      (doc "The process's memory mappings one record a region, in address
+            order, as BusyBox's pmap reads /proc/PID/smaps: start, the region's
+            address, its 64 bits as a signed integer (negative in the top half
+            of the address space, as Linux's `[vsyscall]` is); size, its length
+            in bytes; mode, four characters of permissions (r, w, x or a dash,
+            then p for private or s for shared); name, the mapped file's path
+            or the kernel's name for the region, nil for an anonymous one; and
+            pss, private-dirty and swap in bytes.
+
+            Darwin walks the regions with proc_pidinfo's
+            PROC_PIDREGIONPATHINFO, takes the path of the file a region maps,
+            counts a region's dirtied pages as private for a private or
+            copy-on-write region, and reports no pss; it answers only for this
+            user's processes unless running as root. nil when the process is
+            gone or the kernel will not say."
+        (returns ANY "LIST of ((start . ADDR) (size . B) (mode . STRING)
+                      (name . STRING) (pss . B) (private-dirty . B)
+                      (swap . B)), or nil")
         (sample "(< 0 (List length (Host regions (Sys getpid))))" "#t"))
       (if (eq? (Host %backend) (lit darwin)) (Host %darwin-regions pid) (Host %linux-regions pid)))
 
-    (method %region-record (self (param v LIST "start size mode name pss private-dirty swap"))
+    (method %region-record (self (param v LIST "start size mode name pss
+                                                private-dirty swap"))
       (doc "The region record for seven fields in its order."
         (returns ALIST "The region record")
         (example "(Assoc get 'mode (Host %region-record (list 4096 8192 \"r-xp\" \"/bin/sh\" 0 0 0)))" "\"r-xp\""))
@@ -1581,7 +1873,8 @@
       (go (lit (start size mode name pss private-dirty swap)) v))
 
     (method %linux-regions (self (param pid INTEGER "Process ID"))
-      (doc "regions, from /proc/PID/smaps, read a line at a time, BusyBox's pmap over the same lines."
+      (doc "regions, from /proc/PID/smaps, read a line at a time, BusyBox's
+            pmap over the same lines."
         (returns ANY "LIST of region records, or nil")
         (sample "(Assoc get 'mode (first (Host %linux-regions (Sys getpid))))" "\"r--p\", on Linux"))
       ; the byte primitives and the int doors, as %linux-maps reads
@@ -1638,7 +1931,8 @@
       (go rs ()))
 
     (method %darwin-regions (self (param pid INTEGER "Process ID"))
-      (doc "regions, from proc_pidinfo's PROC_PIDREGIONPATHINFO, one struct proc_regionwithpathinfo a region from address 0 up."
+      (doc "regions, from proc_pidinfo's PROC_PIDREGIONPATHINFO, one struct
+            proc_regionwithpathinfo a region from address 0 up."
         (returns ANY "LIST of region records, or nil")
         (sample "(Assoc get 'mode (first (Host %darwin-regions (Sys getpid))))" "\"r-xp\", on Darwin"))
       ; the context's primitives and the int doors, as %darwin-maps reads
@@ -1710,34 +2004,48 @@
                   (self (rest names) (if (null? r) acc (pair r acc)))))))))
       (%reverse-onto (go (File list-dir (Host proc-root)) ()) ()))
 
-    (method %linux-record (self (param btime INTEGER "Boot time, unix seconds") (param name STRING "The pid, as its /proc directory is named"))
+    (method %linux-record (self (param btime INTEGER "Boot time, unix seconds")
+                                (param name STRING "The pid, as its /proc directory
+                                                    is named"))
       (doc "One process's record from /proc/PID/stat, or nil when it is gone."
         (returns ANY "A process record, or nil")
         (sample "(Assoc get 'comm (Host %linux-record (Host %linux-btime) \"1\"))" "\"init\", on Linux"))
       (Host %linux-record-at btime (str-append (str-append (Host proc-root) "/") name) (Host %int name)))
 
-    (method %linux-record-at (self (param btime INTEGER "Boot time, unix seconds") (param dir STRING "A /proc/PID or /proc/PID/task/TID directory")
-                                   (param id INTEGER "The pid or thread id the directory is named for"))
-      (doc "A record from a directory's stat file, or nil when it is gone: unreadable, or read empty or cut short before comm's ) by a process that exited mid-read. comm is read between the first ( and the last ), since a name may hold either. A field past the end of a short line is nil."
+    (method %linux-record-at (self (param btime INTEGER "Boot time, unix seconds")
+                                   (param dir STRING "A /proc/PID or
+                                                      /proc/PID/task/TID directory")
+                                   (param id INTEGER "The pid or thread id the
+                                                      directory is named for"))
+      (doc "A record from a directory's stat file, or nil when it is gone:
+            unreadable, or read empty or cut short before comm's ) by a process
+            that exited mid-read. comm is read between the first ( and the last
+            ), since a name may hold either.
+
+            A field past the end of a short line is nil."
         (returns ANY "A process record, or nil")
         (sample "(Assoc get 'pid (Host %linux-record-at (Host %linux-btime) \"/proc/1/task/1\" 1))" "1, on Linux"))
       (%proc-record btime (Host %hz) (Host %page-size) dir id))
 
     (method %owner (self (param path STRING "A /proc/PID directory"))
-      (doc "The uid and gid owning a path, as BusyBox's ps reads a process's user and group."
+      (doc "The uid and gid owning a path, as BusyBox's ps reads a process's
+            user and group."
         (returns ANY "PAIR (uid . gid), or nil")
         (example "(null? (Host %owner \"/nonexistent/file\"))" "#t")
         (sample "(Host %owner \"/\")" "(0 . 0)"))
       (%proc-owner path))
 
     (method %real-ids (self (param dir STRING "A /proc/PID directory"))
-      (doc "The real uid and gid, the first number of /proc/PID/status's Uid: and Gid: lines, as BusyBox's ps reads ruser and rgroup."
+      (doc "The real uid and gid, the first number of /proc/PID/status's Uid:
+            and Gid: lines, as BusyBox's ps reads ruser and rgroup."
         (returns ANY "PAIR (ruid . rgid), or nil")
         (sample "(Host %real-ids \"/proc/1\")" "(0 . 0), on Linux"))
       (%proc-real-ids dir))
 
     (method %linux-args (self (param pid INTEGER "Process ID"))
-      (doc "args, from /proc/PID/cmdline: the strings between its NUL bytes, split as each read lands, since a string holding a NUL cannot be carried whole."
+      (doc "args, from /proc/PID/cmdline: the strings between its NUL bytes,
+            split as each read lands, since a string holding a NUL cannot be
+            carried whole."
         (returns ANY "LIST of strings, or nil")
         (sample "(Host %linux-args (Sys getpid))" "(\"x-bin\" \"--batch\"), on Linux"))
       (def fd (File open (Str8 append (Host proc-root) "/" (Str8 str pid) "/cmdline") (lit rdonly)))
@@ -1762,7 +2070,8 @@
           (if (null? r) () r))))
 
     (method %nul-split (self (param s STRING "Bytes holding NUL-terminated strings")
-                             (param from INTEGER "Where to start") (param end INTEGER "Where to stop")
+                             (param from INTEGER "Where to start")
+                             (param end INTEGER "Where to stop")
                              (param most INTEGER "Most strings to take"))
       (doc "The first most NUL-terminated strings between from and end."
         (returns LIST "Strings")
@@ -1774,8 +2083,14 @@
               (self (+ i (Str8 length piece) 1) (+ k 1) (pair piece acc))))))
       (go from 0 ()))
 
-    (method %sysctl-mib (self (param mib LIST "The name as integers") (param n ANY "Buffer size, or nil to ask the kernel how much the value needs"))
-      (doc "A sysctl value by numeric name, as (region . length), or nil when the kernel refuses or answers nothing (no such process). With no size, the kernel is asked first, so the region is as large as the value and no larger."
+    (method %sysctl-mib (self (param mib LIST "The name as integers")
+                              (param n ANY "Buffer size, or nil to ask the
+                                            kernel how much the value needs"))
+      (doc "A sysctl value by numeric name, as `(region . length)`, or nil when
+            the kernel refuses or answers nothing (no such process).
+
+            With no size, the kernel is asked first, so the region is as large
+            as the value and no larger."
         (returns ANY "PAIR (region . length), or nil")
         (sample "(rest (Host %sysctl-mib (list 6 3) 4))" "4, hw.ncpu's four bytes, on Darwin"))
       (def set (prim-ref (lit ptr) (lit set!)))
@@ -1798,7 +2113,9 @@
             (let ((got (Host %int-at len 0 8))) (if (= 0 got) () (pair b got)))))))
 
     (method %darwin-processes (self)
-      (doc "processes, from kern.proc.all and proc_pidinfo. The table is asked for its size first and given room for a few more processes, since it can grow between the two calls."
+      (doc "processes, from kern.proc.all and proc_pidinfo. The table is asked
+            for its size first and given room for a few more processes, since
+            it can grow between the two calls."
         (returns LIST "Process records")
         (sample "(List length (Host %darwin-processes))" "772, on Darwin"))
       (def need (+ (Host %sysctl-size "kern.proc.all") (* 64 648)))
@@ -1811,8 +2128,16 @@
           (go (- n 1) ()))))
 
     (method %darwin-ctx (self)
-      (doc "What reading Darwin's process records needs, fetched once a process rather than once a field: the pointer and conversion primitives, the type handles, proc_pidinfo, getsid and sysctl resolved, and the Mach timebase. Cached in ctx; the image recache hook clears it, since a resolved symbol is a fact of the process that resolved it."
-        (returns LIST "(ref call make ->ptr proc_pidinfo getsid numer denom sysctl set! cvt string-type pointer-type integer-type byte-len byte-ref)")
+      (doc "What reading Darwin's process records needs, fetched once a process
+            rather than once a field: the pointer and conversion primitives,
+            the type handles, proc_pidinfo, getsid and sysctl resolved, and the
+            Mach timebase.
+
+            Cached in ctx; the image recache hook clears it, since a resolved
+            symbol is a fact of the process that resolved it."
+        (returns LIST "(ref call make ->ptr proc_pidinfo getsid numer denom
+                       sysctl set! cvt string-type pointer-type integer-type
+                       byte-len byte-ref)")
         (sample "(List length (Host %darwin-ctx))" "16, on Darwin"))
       (when (null? (Host ctx))
         (let ((ref (prim-ref (lit ptr) (lit ref)))
@@ -1831,9 +2156,15 @@
                   (prim-ref (lit str) (lit byte-len)) (prim-ref (lit str) (lit byte-ref))))))
       (Host ctx))
 
-    (method %darwin-record (self (param b STRING "kinfo_proc rows") (param o INTEGER "This row's offset")
+    (method %darwin-record (self (param b STRING "kinfo_proc rows")
+                                 (param o INTEGER "This row's offset")
                                  (param ctx LIST "What %darwin-ctx answers"))
-      (doc "One process's record from its kinfo_proc row, with proc_pidinfo's task info where the kernel gives it. state is Z or T from p_stat (SZOMB, SSTOP); otherwise p_stat reads SRUN for nearly every process, so R or S comes from the task info's running-thread count, as Darwin's ps decides it, and is nil where the task info is refused."
+      (doc "One process's record from its kinfo_proc row, with proc_pidinfo's
+            task info where the kernel gives it. state is Z or T from p_stat
+            (SZOMB, SSTOP); otherwise p_stat reads SRUN for nearly every
+            process, so R or S comes from the task info's running-thread count,
+            as Darwin's ps decides it, and is nil where the task info is
+            refused."
         (returns ALIST "A process record")
         (sample "(Assoc get 'comm (Host process 1))" "\"launchd\": process reads its row through this, on Darwin"))
       ; every field a ptr ref at its offset: a class call a field cost a
@@ -1884,7 +2215,8 @@
             (pair (lit processor) ())))
 
     (method %darwin-args (self (param pid INTEGER "Process ID"))
-      (doc "args, from kern.procargs2: argc, the executable's path, padding NULs, then the argc strings."
+      (doc "args, from kern.procargs2: argc, the executable's path, padding
+            NULs, then the argc strings."
         (returns ANY "LIST of strings, or nil")
         (sample "(Host %darwin-args (Sys getpid))" "(\"x-bin\" \"--batch\"), on Darwin"))
       ; straight off the context's primitives: ps reads this for every
@@ -1930,14 +2262,22 @@
     ; --- users ----------------------------------------------------------------
 
     (method users (self)
-      (doc "The logged-in sessions: utmp's user-process entries, as BusyBox's who and uptime count them: user tty host time pid. time is the login, in unix seconds."
+      (doc "The logged-in sessions: utmp's user-process entries, as BusyBox's
+            who and uptime count them: user tty host time pid. time is the
+            login, in unix seconds."
         (returns LIST "Session records")
         (sample "(List map (fn (_ u) (Assoc get 'tty u)) (Host users))" "(\"console\" \"ttys000\")"))
       (List map (fn (_ e) (List reject (fn (_ f) (eq? (first f) (lit type))) e))
         (List filter (fn (_ e) (eq? (Assoc get (lit type) e) (lit user-process))) (Host utmp))))
 
     (method utmp (self)
-      (doc "Every entry in libc's utmpx database with a user name (setutxent/getutxent, as BusyBox's who -a reads it): user tty host time pid type. type is the entry's kind: run-level, boot-time, new-time, old-time, init-process, login-process, user-process, dead-process, accounting, signature or shutdown-time (the last two Darwin's), or nil for one this table does not know. time is unix seconds."
+      (doc "Every entry in libc's utmpx database with a user name
+            (setutxent/getutxent, as BusyBox's `who -a` reads it): user tty
+            host time pid type. type is the entry's kind: run-level, boot-time,
+            new-time, old-time, init-process, login-process, user-process,
+            dead-process, accounting, signature or shutdown-time (the last two
+            Darwin's), or nil for one this table does not know. time is unix
+            seconds."
         (returns LIST "Entry records")
         (sample "(List map (fn (_ e) (Assoc get 'type e)) (Host utmp))" "(user-process user-process)"))
       ; struct utmpx, (field offset width): Darwin's and glibc's differ
@@ -1986,6 +2326,9 @@
 (image-recache-hook! (fn (_) (Host ctx ()) (Host hz ()) (Host page-size ())))
 
 (doc (provide x/sys/host Host)
-  (note "Linux reads sysinfo(2) and /proc; Darwin reads sysctl, the Mach host statistics, IOKit and proc_pidinfo over the dlopen FFI; both read utmpx through libc.")
+  (note "Linux reads sysinfo(2) and /proc; Darwin reads sysctl, the Mach host
+         statistics, IOKit and proc_pidinfo over the dlopen FFI; both read
+         utmpx through libc.")
   (sample "(Host load)" "(3.85 4.5 6.27)")
-  "Host: boot time, load, memory, CPU time, counters, disks, interfaces, interrupts, processes and users, the same records on Linux and Darwin.")
+  "Host: boot time, load, memory, CPU time, counters, disks, interfaces,
+   interrupts, processes and users, the same records on Linux and Darwin.")

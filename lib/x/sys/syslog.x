@@ -25,7 +25,9 @@
 (import x/sys/socket)
 
 (def-class Syslog ()
-  (doc "A line to the system log as syslog(3) sends it: (Syslog send ident facility severity text) builds it and sends it to the log daemon's socket; (Syslog line ...) builds it alone."
+  (doc "A line to the system log as syslog(3) sends it:
+        `(Syslog send ident facility severity text)` builds it and sends it to
+        the log daemon's socket; `(Syslog line ...)` builds it alone."
     (example "(Syslog priority (lit authpriv) (lit info))" "86"))
 
   (static
@@ -38,14 +40,20 @@
     (%months (lit ("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec")))
 
     (method path (self)
-      (doc "The log daemon's socket on this system: /var/run/syslog on Darwin, /dev/log elsewhere."
+      (doc "The log daemon's socket on this system: /var/run/syslog on Darwin,
+            /dev/log elsewhere."
         (returns STRING "A socket path")
         (sample "(Syslog path)" "\"/dev/log\" on Linux"))
       (if os-darwin? "/var/run/syslog" "/dev/log"))
 
-    (method priority (self (param facility SYMBOL "kern, user, mail, daemon, auth, syslog, lpr, news, uucp, cron, authpriv, ftp, local0 to local7")
-                           (param severity SYMBOL "emerg, alert, crit, err, warning, notice, info, debug"))
-      (doc "The PRI a line leads with: the facility's number times eight plus the severity's. Raises a label 'value for a name it does not know."
+    (method priority (self (param facility SYMBOL "kern, user, mail, daemon, auth,
+                                                   syslog, lpr, news, uucp, cron,
+                                                   authpriv, ftp, local0 to local7")
+                           (param severity SYMBOL "emerg, alert, crit, err,
+                                                   warning, notice, info, debug"))
+      (doc "The PRI a line leads with: the facility's number times eight plus
+            the severity's. Raises a label `'value` for a name it does not
+            know."
         (returns INTEGER "0 to 191")
         (sample "(Syslog priority (lit authpriv) (lit info))" "86"))
       (def f (Assoc get facility (Syslog %facilities)))
@@ -54,7 +62,8 @@
       (when (null? s) (Err raise 'value "Syslog: no such severity" severity))
       (+ (* f 8) s))
 
-    (method %two (self (param n INTEGER "0 to 99") (param pad STRING "The leading character under ten"))
+    (method %two (self (param n INTEGER "0 to 99")
+                       (param pad STRING "The leading character under ten"))
       (doc "n in two characters." (returns STRING "Two characters")
         (example "(Syslog %two 7 \"0\")" "\"07\"")
         (example "(Syslog %two 7 \" \")" "\" 7\"")
@@ -63,7 +72,8 @@
       (if (< n 10) (Str8 append pad t) t))
 
     (method stamp (self (param secs INTEGER "Seconds since the unix epoch"))
-      (doc "The time a line carries: local, as \"Mmm dd hh:mm:ss\" with the day space-padded, as the C libraries write it."
+      (doc "The time a line carries: local, as `\"Mmm dd hh:mm:ss\"` with the
+            day space-padded, as the C libraries write it."
         (returns STRING "15 characters")
         (sample "(Syslog stamp 0)" "\"Jan  1 00:00:00\" where local time is UTC"))
       (def d (Date local secs))
@@ -79,7 +89,8 @@
                        (param text STRING "The message")
                        (param secs INTEGER "The time, seconds since the unix epoch")
                        (param pid INTEGER "The process id the line names"))
-      (doc "The line syslog(3) sends, without sending it: \"<PRI>Mmm dd hh:mm:ss IDENT[PID]: TEXT\"."
+      (doc "The line syslog(3) sends, without sending it:
+            `\"<PRI>Mmm dd hh:mm:ss IDENT[PID]: TEXT\"`."
         (returns STRING "The line")
         (sample "(Syslog line \"sshd\" (lit auth) (lit notice) \"hi\" 0 7)" "\"<37>Jan  1 00:00:00 sshd[7]: hi\" where local time is UTC"))
       (def num (fn (_ n) ((prim-ref (lit convert) (lit to)) n (Type named STRING) 10)))
@@ -90,8 +101,11 @@
                        (param facility SYMBOL "The facility, as priority takes it")
                        (param severity SYMBOL "The severity, as priority takes it")
                        (param text STRING "The message")
-                       . (param where STRING "The daemon's socket; (Syslog path) when not given"))
-      (doc "Send one line to the log daemon, stamped now with this process's id. Answers #t, or #f when no daemon is listening there -- the caller decides what then."
+                       . (param where STRING "The daemon's socket;
+                                              `(Syslog path)` when not given"))
+      (doc "Send one line to the log daemon, stamped now with this process's
+            id. Answers `#t`, or `#f` when no daemon is listening there -- the
+            caller decides what then."
         (returns BOOL "Whether the line was sent")
         (sample "(Syslog send \"myprog\" (lit daemon) (lit info) \"started\")" "#t with a syslogd running"))
       (def path (if (null? where) (Syslog path) (first where)))
@@ -103,7 +117,8 @@
             (> sent 0))))))
 
 (doc (provide x/sys/syslog Syslog)
-  (note "No daemon is needed to build a line: (Syslog line ...) is pure but for the zone the time is shown in.")
+  (note "No daemon is needed to build a line: `(Syslog line ...)` is pure but
+         for the zone the time is shown in.")
   (example "(Syslog priority (lit user) (lit err))" "11")
   (sample "(Syslog send \"myapp\" (lit user) (lit info) \"started\")" "#t with a syslogd listening, #f with none")
   "syslog(3)'s line and its send, over Socket's unix datagram door.")

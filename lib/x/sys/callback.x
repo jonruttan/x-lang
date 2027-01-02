@@ -33,23 +33,33 @@
 (import x/core/doors ffi-dlopen ffi-dlsym image-recache-hook! image-transient! obj->ptr ptr->int)
 
 (def-class Callback ()
-  (doc "A C function pointer that calls an x function: (Callback make f nargs), then hand (cb address) to a C library that takes a function pointer."
-    (note "The C caller passes up to four integer or pointer arguments; F gets each as an integer and answers the C result, #t as 1 and anything else that is not an integer as 0.")
-    (note "Keep the Callback while the library may call the address: it holds F, and the stub reaches F through its address.")
-    (note "An error raised in F unwinds through the C caller's frames; a callback that can fail should catch its own errors.")
+  (doc "A C function pointer that calls an x function:
+        `(Callback make f nargs)`, then hand `(cb address)` to a C library that
+        takes a function pointer."
+    (note "The C caller passes up to four integer or pointer arguments; F gets
+           each as an integer and answers the C result, `#t` as 1 and anything
+           else that is not an integer as 0.")
+    (note "Keep the Callback while the library may call the address: it holds
+           F, and the stub reaches F through its address.")
+    (note "An error raised in F unwinds through the C caller's frames; a
+           callback that can fail should catch its own errors.")
     (sample "(Callback make (fn (_ a b) (- a b)) 2)" "a comparator a C library can call"))
-  (doc (target ()) "The function the stub calls: the one made with, answering its result as an integer"
+  (doc (target ()) "The function the stub calls: the one made with, answering
+                    its result as an integer"
     (example "(((new Callback target (fn (_ a) (* a 2))) target) 21)" "42"))
   (doc (nargs 0) "How many arguments the C caller passes, 0 to 4"
     (example "((new Callback nargs 2) nargs)" "2"))
-  (doc (asm ()) "The assembler buffer the stub was written into, or nil between an image write and its load"
+  (doc (asm ()) "The assembler buffer the stub was written into, or nil between
+                 an image write and its load"
     (example "(null? ((new Callback) asm))" "#t"))
-  (doc (address 0) "The stub's address, the integer to hand a C library; 0 between an image write and its load"
+  (doc (address 0) "The stub's address, the integer to hand a C library; 0
+                    between an image write and its load"
     (example "((new Callback) address)" "0")
     (sample "((Callback make (fn (_ a b) (- a b)) 2) address)" "the stub's address, an integer"))
 
   (method remake! (self)
-    (doc "Write the stub again -- what the recache hook does after an image load; a consumer never needs to call it."
+    (doc "Write the stub again -- what the recache hook does after an image
+          load; a consumer never needs to call it."
       (returns INTEGER "The stub's new address")
       (sample "(cb remake!)" "the stub's new address"))
     (self free!)
@@ -69,9 +79,12 @@
 
   (static
 
-    (method make (self (param f CALLABLE "The x function to call, taking NARGS integers")
-                       (param nargs INTEGER "How many arguments the C caller passes, 0 to 4"))
-      (doc "A C function pointer that calls f: the stub is written and its address is (cb address)."
+    (method make (self (param f CALLABLE "The x function to call, taking NARGS
+                                          integers")
+                       (param nargs INTEGER "How many arguments the C caller
+                                             passes, 0 to 4"))
+      (doc "A C function pointer that calls f: the stub is written and its
+            address is `(cb address)`."
         (returns Callback "The callback")
         (sample "(let ((cb (Callback make (fn (_ a b) (- a b)) 2))) (cb address))" "an integer address"))
       (if (if (< nargs 0) #t (> nargs 4))
@@ -172,4 +185,5 @@
 (doc (provide x/sys/callback Callback)
   (example "((new Callback nargs 2) nargs)" "2")
   (sample "(Callback make (fn (_ a b) (- a b)) 2)" "a comparator a C library such as qsort can call")
-  "C function pointers that call x functions: a stub per callback, for a C library that takes a function pointer.")
+  "C function pointers that call x functions: a stub per callback, for a C
+   library that takes a function pointer.")

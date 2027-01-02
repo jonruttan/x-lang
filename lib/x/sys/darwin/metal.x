@@ -113,8 +113,12 @@
   (fn (_) (%set-first! %mt-fns ()) (%set-first! %mt-sels ()) (%set-first! %mt-device ())))
 
 (def-class Metal ()
-  (doc "Buffers the GPU and x share, and kernels compiled from grid forms or Metal Shading Language source and run over them, through macOS's Metal framework loaded with dlopen."
-    (note "The module loads on any host; available? answers #f off macOS and on a Mac that is not arm64, and the other messages raise a label 'io there.")
+  (doc "Buffers the GPU and x share, and kernels compiled from grid forms or
+        Metal Shading Language source and run over them, through macOS's Metal
+        framework loaded with dlopen."
+    (note "The module loads on any host; `available?` answers `#f` off macOS
+           and on a Mac that is not arm64, and the other messages raise a label
+           `'io` there.")
     (note "A kernel's floats are 32-bit: the Metal Shading Language has no double.")
     (example "(boolean? (Metal available?))" "#t")
     (see available?) (see buffer) (see compile) (see run))
@@ -160,7 +164,8 @@
       (Str8 append (ptr->str (int->ptr (%mt-send ns "UTF8String"))) ""))
 
     (method %pooled (self (param body CALLABLE "A function of no arguments"))
-      (doc "Call body inside an autorelease pool and answer its result. body must not raise: the pool would stay open."
+      (doc "Call body inside an autorelease pool and answer its result. body
+            must not raise: the pool would stay open."
         (returns ANY "What body answers")
         (sample "(Metal %pooled (fn (_) 1))" "1"))
       (def pool (ptr-call (%mt-fn "objc_autoreleasePoolPush")))
@@ -169,7 +174,8 @@
       result)
 
     (method %device (self)
-      (doc "The default Metal device, or 0 when this host has none. It is made the first time it is asked for and kept for the process."
+      (doc "The default Metal device, or 0 when this host has none. It is made
+            the first time it is asked for and kept for the process."
         (returns INTEGER "The device, which the caller does not release")
         (sample "(Metal %device)" "the device"))
       (when (null? (first %mt-device))
@@ -179,7 +185,8 @@
       (first %mt-device))
 
     (method %need-device (self)
-      (doc "The default Metal device, kept for the process; raises a label 'io when this host has none."
+      (doc "The default Metal device, kept for the process; raises a label
+            `'io` when this host has none."
         (returns INTEGER "The device, which the caller does not release")
         (sample "(Metal %need-device)" "the device"))
       (def device (Metal %device))
@@ -187,14 +194,17 @@
         (Err raise (lit io) "Metal: no device on this host" ()))
       device)
 
-    (method %error-text (self (param cell STRING "The word an error: argument pointed at"))
-      (doc "The description of the NSError a call left in the cell, or an empty string when it left none."
+    (method %error-text (self (param cell STRING "The word an error: argument
+                                                  pointed at"))
+      (doc "The description of the NSError a call left in the cell, or an empty
+            string when it left none."
         (returns STRING "The description")
         (sample "(Metal %error-text cell)" "the compiler's message"))
       (def e (ptr-ref-word (str->ptr cell) 0))
       (if (= e 0) "" (Metal %string (%mt-send e "localizedDescription"))))
 
-    (method %size (self (param width INTEGER "Points across") (param height INTEGER "Points down"))
+    (method %size (self (param width INTEGER "Points across")
+                        (param height INTEGER "Points down"))
       (doc "An MTLSize of width, height and a depth of 1: three words."
         (returns STRING "The 24-byte region")
         (sample "(Metal %size 8 8)" "a 24-byte region"))
@@ -229,15 +239,21 @@
       buf)
 
     (method pointer (self (param buf INTEGER "A buffer from buffer"))
-      (doc "The buffer's bytes: what x reads and writes, and what a kernel bound to the buffer sees."
-        (returns POINTER "The first byte; it stays where it is until the buffer is released")
+      (doc "The buffer's bytes: what x reads and writes, and what a kernel
+            bound to the buffer sees."
+        (returns POINTER "The first byte; it stays where it is until the buffer
+                          is released")
         (sample "(ptr-ref-word (Metal pointer buf) 0)" "the buffer's first word"))
       (int->ptr (%mt-send buf "contents")))
 
     (method compile (self (param source STRING "Metal Shading Language source")
                           (param name STRING "The kernel function to run"))
-      (doc "Compile the source and answer a pipeline that runs its kernel NAME. Raises a label 'value with the compiler's message when the source does not compile, and when it has no kernel of that name."
-        (returns LIST "The pipeline, (STATE QUEUE THREADS): the compiled kernel, its command queue, and the threads across for each grid point, 1; give it back with release")
+      (doc "Compile the source and answer a pipeline that runs its kernel NAME.
+            Raises a label `'value` with the compiler's message when the source
+            does not compile, and when it has no kernel of that name."
+        (returns LIST "The pipeline, `(STATE QUEUE THREADS)`: the compiled
+                       kernel, its command queue, and the threads across for
+                       each grid point, 1; give it back with `release`")
         (sample "(Metal compile \"kernel void k(device uint* a [[buffer(0)]], uint2 at [[thread_position_in_grid]]) { a[at.x] *= 2; }\" \"k\")" "a pipeline"))
       (def device (Metal %need-device))
       (def cell (str-make 8))
@@ -270,7 +286,11 @@
 
     (method %kernel (self (param form LIST "A grid form")
                           (param name STRING "The kernel's name, any text"))
-      (doc "Compile a grid form and answer a pipeline that runs it: the form's parameters are its buffers, bound in order from index 0. A form that names a team runs 32 threads, a simdgroup, at each grid point. Raises a label 'value for a form that is not a grid form."
+      (doc "Compile a grid form and answer a pipeline that runs it: the form's
+            parameters are its buffers, bound in order from index 0.
+
+            A form that names a team runs 32 threads, a simdgroup, at each grid
+            point. Raises a label `'value` for a form that is not a grid form."
         (returns LIST "The pipeline; give it back with release")
         (sample "(Metal %kernel (lit (fn (_ a) (f32-set! a at-x (f* (f32-ref a at-x) (f32-ref a at-x))))) \"square\")" "a pipeline"))
       (def plan (grid-form-plan form))
@@ -279,10 +299,16 @@
       (list (first made) (List ref 1 made) (if (List ref 4 plan) 32 1)))
 
     (method run (self (param pipeline LIST "A pipeline from compile")
-                      (param buffers LIST "The buffers the kernel reads and writes, in the order of its buffer indexes")
+                      (param buffers LIST "The buffers the kernel reads and
+                                           writes, in the order of its buffer
+                                           indexes")
                       (param width INTEGER "The grid's points across, above 0")
                       (param height INTEGER "The grid's points down, above 0"))
-      (doc "Run the pipeline's kernel once for each point of the width by height grid, with the buffers bound in order from index 0, and wait until the GPU has finished. Raises a label 'io with Metal's message when the run fails."
+      (doc "Run the pipeline's kernel once for each point of the width by
+            height grid, with the buffers bound in order from index 0, and wait
+            until the GPU has finished.
+
+            Raises a label `'io` with Metal's message when the run fails."
         (returns ANY "nil")
         (sample "(Metal run pipeline (list buf) 1024 1)" "nil, the kernel run on 1024 points"))
       (def state (first pipeline))
@@ -316,10 +342,13 @@
     ; message sent with its selector already found, and waits once.  The
     ; steps run in order, each seeing what those before it wrote.
     (method %step (self (param pipeline LIST "A pipeline from compile")
-                        (param buffers LIST "The buffers the kernel reads and writes, in the order of its buffer indexes")
+                        (param buffers LIST "The buffers the kernel reads and
+                                             writes, in the order of its buffer
+                                             indexes")
                         (param width INTEGER "The grid's points across, above 0")
                         (param height INTEGER "The grid's points down, above 0"))
-      (doc "A kernel's run made ready for %run-steps: the grid and the group it runs in are worked out now."
+      (doc "A kernel's run made ready for `%run-steps`: the grid and the group
+            it runs in are worked out now."
         (returns LIST "The step")
         (sample "(Metal %step pipeline (list buf) 1024 1)" "a step"))
       (def state (first pipeline))
@@ -329,7 +358,9 @@
             (Metal %size (* width (List ref 2 pipeline)) height) (Metal %size across down)))
 
     (method %run-steps (self (param steps LIST "Steps from %step, at least one"))
-      (doc "Run the steps' kernels in order in one command buffer, and wait until the GPU has finished them all. Raises a label 'io with Metal's message when the run fails."
+      (doc "Run the steps' kernels in order in one command buffer, and wait
+            until the GPU has finished them all. Raises a label `'io` with
+            Metal's message when the run fails."
         (returns ANY "nil")
         (sample "(Metal %run-steps (list step))" "nil, every step's kernel run"))
       (def msg (%mt-fn "objc_msgSend"))
@@ -348,8 +379,10 @@
       ())
 
     (method %finish (self (param commands INTEGER "A command buffer")
-                          (param encoder INTEGER "Its compute encoder, its commands encoded"))
-      (doc "End the encoder, commit the command buffer and wait until the GPU has finished it. Called inside %pooled."
+                          (param encoder INTEGER "Its compute encoder, its
+                                                  commands encoded"))
+      (doc "End the encoder, commit the command buffer and wait until the GPU
+            has finished it. Called inside `%pooled`."
         (returns STRING|ANY "nil when the run completed, else Metal's message")
         (sample "(Metal %finish commands encoder)" "nil"))
       (%mt-send encoder "endEncoding")
@@ -357,8 +390,10 @@
       (%mt-send commands "waitUntilCompleted")
       (if (= (%mt-send commands "status") (Metal %completed)) () (Metal %failure commands)))
 
-    (method %failure (self (param commands INTEGER "A command buffer that did not complete"))
-      (doc "Metal's message for a command buffer that did not complete. Called inside the pool the command buffer was made in."
+    (method %failure (self (param commands INTEGER "A command buffer that did not
+                                                    complete"))
+      (doc "Metal's message for a command buffer that did not complete. Called
+            inside the pool the command buffer was made in."
         (returns STRING "The message")
         (sample "(Metal %failure commands)" "Metal's message"))
       (let ((e (%mt-send commands "error")))
@@ -381,19 +416,30 @@
     ; On a device that cannot run indirect commands a pass is (() STEPS),
     ; and each run encodes the steps again, as %run-steps does.
     (method %indirect? (self)
-      (doc "Whether the device runs indirect compute commands. Apple's paravirtual device, the GPU of a macOS virtual machine, makes an indirect command buffer but stops the process with a failed assertion inside Metal when one runs, so it answers #f."
+      (doc "Whether the device runs indirect compute commands.
+
+            Apple's paravirtual device, the GPU of a macOS virtual machine,
+            makes an indirect command buffer but stops the process with a
+            failed assertion inside Metal when one runs, so it answers `#f`."
         (returns BOOL "#f on a paravirtual device, #t otherwise")
         (sample "(Metal %indirect?)" "#t on an Apple silicon Mac"))
       (null? (Str8 index-of "Paravirtual" (Metal device-name))))
 
     (method %pass (self (param steps LIST "Steps from %step, at least one"))
-      (doc "The steps recorded once, to run in order each time %pass-run is asked. On a device that does not run indirect commands, the pass holds the steps and each run encodes them again. Raises a label 'io when the device makes no indirect command buffer."
+      (doc "The steps recorded once, to run in order each time `%pass-run` is
+            asked.
+
+            On a device that does not run indirect commands, the pass holds the
+            steps and each run encodes them again. Raises a label `'io` when
+            the device makes no indirect command buffer."
         (returns LIST "The pass; give it back with %pass-done")
         (sample "(Metal %pass (list step))" "a pass"))
       (if (Metal %indirect?) (Metal %pass-record steps) (list () steps)))
 
     (method %pass-record (self (param steps LIST "Steps from %step, at least one"))
-      (doc "The steps recorded into an indirect command buffer: the pass %pass answers on a device that runs indirect commands. Raises a label 'io when the device makes none."
+      (doc "The steps recorded into an indirect command buffer: the pass
+            `%pass` answers on a device that runs indirect commands. Raises a
+            label `'io` when the device makes none."
         (returns LIST "The pass, (COMMANDS QUEUE RESOURCES COUNT SIZE RUN)")
         (sample "(Metal %pass-record (list step))" "a pass"))
       (def device (Metal %need-device))
@@ -457,20 +503,25 @@
                     ()))))))))
 
     (method %pass-run (self (param pass LIST "A pass from %pass"))
-      (doc "Run the pass's steps in order in one command buffer, and wait until the GPU has finished them all. Raises a label 'io with Metal's message when the run fails."
+      (doc "Run the pass's steps in order in one command buffer, and wait until
+            the GPU has finished them all. Raises a label `'io` with Metal's
+            message when the run fails."
         (returns ANY "nil")
         (sample "(Metal %pass-run pass)" "nil, every step's kernel run"))
       (if (null? (first pass)) (Metal %run-steps (List ref 1 pass)) ((List ref 5 pass))))
 
     (method %pass-done (self (param pass LIST "A pass from %pass"))
-      (doc "Give the pass's indirect command buffer back to Metal. The pass must not be run afterwards; its buffers are the caller's still."
+      (doc "Give the pass's indirect command buffer back to Metal. The pass
+            must not be run afterwards; its buffers are the caller's still."
         (returns ANY "nil")
         (sample "(Metal %pass-done pass)" "nil"))
       (unless (null? (first pass)) (%mt-send (first pass) "release"))
       ())
 
-    (method release (self (param x INTEGER|LIST "A buffer from buffer, or a pipeline from compile"))
-      (doc "Give a buffer or a pipeline back to Metal. A buffer's pointer, and the pipeline, must not be used afterwards."
+    (method release (self (param x INTEGER|LIST "A buffer from buffer, or a
+                                                 pipeline from compile"))
+      (doc "Give a buffer or a pipeline back to Metal. A buffer's pointer, and
+            the pipeline, must not be used afterwards."
         (returns ANY "nil")
         (sample "(Metal release buf)" "nil"))
       (if (pair? x)
@@ -480,4 +531,6 @@
 
 (doc (provide x/sys/darwin/metal Metal)
   (example "(boolean? (Metal available?))" "#t")
-  "Buffers shared with the GPU, and kernels compiled from grid forms or Metal Shading Language source and run over them, through macOS's Metal framework over the dlopen FFI.")
+  "Buffers shared with the GPU, and kernels compiled from grid forms or Metal
+   Shading Language source and run over them, through macOS's Metal framework
+   over the dlopen FFI.")

@@ -321,10 +321,18 @@
         (if (null? at) () (Str8 sub (+ at 9) (Str8 length target) target))))))
 
 (def-class Zone ()
-  (doc "A named time zone, read from the system's zone database: its offset from UTC at any instant, and civil time on its clock both ways."
-    (note "A zone is one file under /usr/share/zoneinfo, or under the directory TZDIR names in the environment, in the TZif format of RFC 8536: the changes the file lists, and past the last of them the yearly rule it ends with. Nothing is asked of the C library, so several zones can be held at once and TZ does not matter. \"UTC\" needs no file.")
-    (note "The calendar is x/sys/date's: a date is the alist Date uses, and seconds are unix seconds.")
-    (note "Where an integer is 32 bits and no numeric tower is loaded, the seconds there are run from 1901 to 2038, as (Sys now)'s do; a zone answers for those.")
+  (doc "A named time zone, read from the system's zone database: its offset
+        from UTC at any instant, and civil time on its clock both ways."
+    (note "A zone is one file under /usr/share/zoneinfo, or under the directory
+           TZDIR names in the environment, in the TZif format of RFC 8536: the
+           changes the file lists, and past the last of them the yearly rule it
+           ends with. Nothing is asked of the C library, so several zones can
+           be held at once and TZ does not matter. \"UTC\" needs no file.")
+    (note "The calendar is x/sys/date's: a date is the alist Date uses, and
+           seconds are unix seconds.")
+    (note "Where an integer is 32 bits and no numeric tower is loaded, the
+           seconds there are run from 1901 to 2038, as `(Sys now)`'s do; a zone
+           answers for those.")
     (sample "((Zone named \"Europe/Paris\") offset 1784116800)" "7200")
     (sample "(Assoc get 'hour ((Zone named \"Asia/Tokyo\") local 0))" "9"))
 
@@ -334,8 +342,10 @@
   rule      ; the yearly rule past the last change, or nil
 
   (static
-    (method named (self (param name STRING "A zone's name in the database, as \"America/New_York\""))
-      (doc "The zone a name names, or nil when the system has no such zone. \"UTC\", in any case, is always there."
+    (method named (self (param name STRING "A zone's name in the database, as
+                                            \"America/New_York\""))
+      (doc "The zone a name names, or nil when the system has no such zone.
+            \"UTC\", in any case, is always there."
         (returns Zone|NIL "The zone, or nil")
         (example "((Zone named \"UTC\") offset 0)" "0")
         (example "(null? (Zone named \"Nowhere/Land\"))" "#t")
@@ -348,7 +358,8 @@
                                  'initial (List second read) 'rule (List third read)))))))
 
     (method system (self)
-      (doc "The system's zone: the one TZ names when it names one in the database, else the one /etc/localtime is a link to, else UTC."
+      (doc "The system's zone: the one TZ names when it names one in the
+            database, else the one /etc/localtime is a link to, else UTC."
         (returns Zone "The system's zone")
         (sample "((Zone system) name)" "\"America/New_York\""))
       (let ((tz (Sys getenv "TZ")))
@@ -365,23 +376,38 @@
     (field 'name))
 
   (method offset (self (param secs INTEGER "Seconds since the unix epoch"))
-    (doc "The zone's offset from UTC at an instant, in seconds east: what its clock is ahead of UTC by."
+    (doc "The zone's offset from UTC at an instant, in seconds east: what its
+          clock is ahead of UTC by."
       (returns INTEGER "Seconds east of UTC")
       (example "((Zone named \"UTC\") offset 1784116800)" "0")
       (sample "((Zone named \"America/New_York\") offset 1784116800)" "-14400"))
     (%zone-offset (field 'changes) (field 'initial) (field 'rule) secs))
 
   (method local (self (param secs INTEGER "Seconds since the unix epoch"))
-    (doc "Split unix seconds into a civil date-time alist on the zone's clock: (Date from-unix)'s fields for secs moved by the zone's offset, plus offset (seconds east of UTC) and zone (the zone's name). The same shape (Date local secs) answers for the process's own zone."
-      (returns ALIST "((year . Y) (month . M) (day . D) (hour . H) (minute . MIN) (second . S) (wday . W) (offset . SECONDS-EAST) (zone . NAME))")
+    (doc "Split unix seconds into a civil date-time alist on the zone's clock:
+          `(Date from-unix)`'s fields for secs moved by the zone's offset, plus
+          offset (seconds east of UTC) and zone (the zone's name).
+
+          The same shape `(Date local secs)` answers for the process's own
+          zone."
+      (returns ALIST "((year . Y) (month . M) (day . D) (hour . H)
+                      (minute . MIN) (second . S) (wday . W)
+                      (offset . SECONDS-EAST) (zone . NAME))")
       (example "(Assoc get 'hour ((Zone named \"UTC\") local 3600))" "1")
       (sample "(Assoc get 'hour ((Zone named \"Asia/Tokyo\") local 0))" "9"))
     (let ((off (self offset secs)))
       (List append (Date from-unix (+ secs off))
               (list (pair 'offset off) (pair 'zone (field 'name))))))
 
-  (method local->unix (self (param date ALIST "Date alist on the zone's clock; hour/minute/second default to 0 when absent"))
-    (doc "Civil date-time alist on the zone's clock back to unix seconds -- the inverse of local. A time the clock shows twice, when it is set back, is the second of the two; a time it skips, when it is set forward, is the instant that much after the skip."
+  (method local->unix (self (param date ALIST "Date alist on the zone's clock;
+                                               hour/minute/second default to 0
+                                               when absent"))
+    (doc "Civil date-time alist on the zone's clock back to unix seconds -- the
+          inverse of `local`.
+
+          A time the clock shows twice, when it is set back, is the second of
+          the two; a time it skips, when it is set forward, is the instant that
+          much after the skip."
       (returns INTEGER "Seconds since the unix epoch")
       (example "((Zone named \"UTC\") local->unix '((year . 1970) (month . 1) (day . 2)))" "86400")
       (sample "((Zone named \"Asia/Tokyo\") local->unix '((year . 1970) (month . 1) (day . 1) (hour . 9)))" "0"))
@@ -393,7 +419,9 @@
           (- clock before))))))
 
 (doc (provide x/sys/zone Zone)
-  (note "Needs x/sys/posix loaded for (Sys getenv), as (Date now) needs it for (Sys now). A system with no zone database knows \"UTC\" alone.")
+  (note "Needs x/sys/posix loaded for `(Sys getenv)`, as `(Date now)` needs it
+         for `(Sys now)`. A system with no zone database knows \"UTC\" alone.")
   (example "((Zone named \"UTC\") offset 0)" "0")
   (sample "(Assoc get 'hour ((Zone named \"Europe/Paris\") local (Sys now)))" "the hour in Paris now, e.g. 15")
-  "Named time zones on the Zone class: named / system, and a zone's name / offset / local / local->unix.")
+  "Named time zones on the Zone class: `named` / `system`, and a zone's `name`
+   / `offset` / `local` / `local->unix`.")

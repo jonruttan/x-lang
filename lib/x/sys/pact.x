@@ -113,14 +113,20 @@
 (def-class Pact ()
   (static
     (method join (self (param name SYMBOL "The joining module's stable name")
-                       (param value ANY "The published value (typically the type handle)"))
-      (doc "Announce NAME as joined, publishing VALUE, and fire every pending when-entry this join completes."
+                       (param value ANY "The published value (typically the
+                                         type handle)"))
+      (doc "Announce NAME as joined, publishing VALUE, and fire every pending
+            when-entry this join completes."
         (returns NIL "Nothing")
         (example "(do (Pact join 'doc-join-demo 42) (Pact get 'doc-join-demo))" "42"))
       (%pact-join name value))
     (method when (self (param names LIST "Name symbols this registration needs")
-                       (param thunk CALLABLE "(fn (_ . values) ...), applied to the joined values in NAMES order"))
-      (doc "Run THUNK once all NAMES have joined: immediately if they already have, else at the completing join. Fires exactly once; never fires if a name never joins."
+                       (param thunk CALLABLE "`(fn (_ . values) ...)`, applied
+                                              to the joined values in NAMES
+                                              order"))
+      (doc "Run THUNK once all NAMES have joined: immediately if they already
+            have, else at the completing join. Fires exactly once; never fires
+            if a name never joins."
         (returns NIL "Nothing")
         (example "(do (Pact when (list 'doc-when-a) (fn (_ v) (Pact join 'doc-when-b (* v 2)))) (Pact join 'doc-when-a 5) (Pact get 'doc-when-b))" "10"))
       (%pact-when names thunk)
@@ -140,7 +146,10 @@
       (if (null? (%pact-entry %pact-joined name)) #f #t))))
 
 (doc (provide x/sys/pact Pact)
-  (note "Modules join as their last load-time act; when-entries fire in registration order.")
-  (note "A when-thunk may reference the waited-on module's globals: it only runs once they are bound.")
+  (note "Modules join as their last load-time act; when-entries fire in
+         registration order.")
+  (note "A when-thunk may reference the waited-on module's globals: it only
+         runs once they are bound.")
   (example "(do (Pact join 'doc-pact-demo 3) (Pact when (list 'doc-pact-demo) (fn (_ v) (Pact join 'doc-pact-twice (* v 2)))) (Pact get 'doc-pact-twice))" "6")
-  "Deferred cross-module registration: run a pairwise setup once every party has loaded, in any load order.")
+  "Deferred cross-module registration: run a pairwise setup once every party
+   has loaded, in any load order.")
