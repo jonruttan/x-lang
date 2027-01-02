@@ -52,6 +52,15 @@ extent can be counted.
 ---
     ((100000 500000 10000 12000 "ab" 0) (112000 500000 10000 6000 "c" 0) (118000 500000 10000 17000 "a b" 0) (135000 500000 10000 5000 "c" 0) (140000 500000 10000 5000 "ab" 0) (145000 500000 10000 2500 "c" 0) (147500 503000 10000 5000 "r" 0) (100000 488000 10000 5000 "n" 0) (100000 476000 10000 7000 "m" 0) (100000 464000 10000 7000 "z" 0))
 
+### text in marked content with an /ActualText is that text, one run as wide as what it replaces, the outermost of several; an empty one or a soft hyphen leaves the characters shown
+
+```x
+(do (import x/codec/pdf) (import x/codec/pdf-text)
+  (%pts-runs (%pts-page "BT /F1 10 Tf 72 700 Td /Span<</ActualText(fish)>>BDC [(ab) -500 (c)] TJ EMC (d) Tj /Span<</ActualText<FEFF00AD>>>BDC (-) Tj EMC /Span<</ActualText()>>BDC (e) Tj EMC /Span<</ActualText(X)>>BDC /Span<</ActualText(Y)>>BDC (f) Tj EMC (g) Tj EMC (h) Tj ET" %pts-plain ())))
+```
+---
+    ((72000 700000 10000 20000 "fish" 0) (92000 700000 10000 5000 "d" 0) (97000 700000 10000 5000 "-" 0) (102000 700000 10000 5000 "e" 0) (107000 700000 10000 10000 "X" 0) (117000 700000 10000 5000 "h" 0))
+
 ## characters
 
 ### /Differences names glyphs; a WinAnsi byte past ASCII; a ligature is its letters
