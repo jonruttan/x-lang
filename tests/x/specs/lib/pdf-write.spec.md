@@ -251,7 +251,7 @@ objects, where its runs are placed, and the document its text spells.
 
 ## characters
 
-### WinAnsi's characters are their bytes, a character outside it a question mark; a link is read back, an image is its alternative text, raw HTML where it stood
+### WinAnsi's characters are their bytes, a character outside it a question mark whose /ActualText it is; a link is read back, an image is its alternative text, raw HTML where it stood
 
 ```x
 (do (import x/codec/pdf-write) (import x/codec/pdf-text)
@@ -260,7 +260,24 @@ objects, where its runs are placed, and the document its text spells.
                    (list (lit html-block) "<div>x</div>"))))
 ```
 ---
-    (('paragraph ("café “q” – € • ?? " ('link "/u" () ("link")) " alt" ('html-inline "<b>") ".")) ('html-block "<div>x</div>"))
+    (('paragraph ("café “q” – € • 日本 " ('link "/u" () ("link")) " alt" ('html-inline "<b>") ".")) ('html-block "<div>x</div>"))
+
+### text outside WinAnsi is kept in every kind of block, past U+FFFF, across spaces, in a link, and in a code line cut by characters
+
+```x
+(do (import x/codec/pdf-write) (import x/codec/pdf-text)
+  (def %pwa-blocks
+    (list (list (lit heading) 1 (list "Ελλάδα 1"))
+          (list (lit paragraph) (list "a日b 日本 語 é " (list (lit strong) (list "жир")) " 🙂 " (list (lit link) "/u" () (list "см. тут")) "."))
+          (list (lit code-block) "x" "λ = 1\n  日本\n")
+          (list (lit table) #t (list () ()) (list (list (list "Имя") (list "B")) (list (list "α β") (list "2"))))))
+  (def %pwa-r (PdfWrite bytes %pwa-blocks))
+  (def %pwa-long (PdfWrite bytes (list (list (lit code-block) "" "日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日\n"))))
+  (list (PdfText parse (first %pwa-r) (List ref 2 %pwa-r))
+        (PdfText parse (first %pwa-long) (List ref 2 %pwa-long))))
+```
+---
+    ((('heading 1 ("Ελλάδα 1")) ('paragraph ("a日b 日本 語 é " ('strong ("жир")) " 🙂 " ('link "/u" () ("см. тут")) ".")) ('code-block "x" "λ = 1\n  日本\n") ('table #t (() ()) ((("Имя") ("B")) (("α β") ("2"))))) (('code-block "" "日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日\n")))
 
 ## read back
 

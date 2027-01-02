@@ -65,7 +65,8 @@
 ;
 ; A code is a character through the font's /ToUnicode map; with none, a
 ; simple font's /Encoding and its /Differences, or the encoding an embedded
-; Type 1 font program declares.  Lengths are integers in thousandths of a
+; Type 1 font program declares; text in marked content with an /ActualText
+; is that text.  Lengths are integers in thousandths of a
 ; point, multiplied in halves so a product stays inside a 32-bit word.
 ;
 ; Not yet here: a composite font with no /ToUnicode, vertical writing, a
@@ -383,13 +384,15 @@
 ; NODE), NODE the image, html-block or html-inline it is read as; the
 ; marked content open, each sequence's values of %pt-mark-keys, each nil
 ; when it has none, the innermost first; and the baselines of runs shown
-; inside an /Info, each (Y . INFO).
+; inside an /Info, each (Y . INFO); and the /ActualText open, (MARKS . TEXT),
+; MARKS the marked content when it began and TEXT nil once it is shown.
 (def %S-IMAGES 16)
 (def %S-MARKS 17)
 (def %S-INFOS 18)
+(def %S-ACTUAL 19)
 (def %pt-state
   (fn (_)
-    (def s (%pt-node 19))
+    (def s (%pt-node 20))
     (%pt-put! s %S-CTM %pt-identity)
     (%pt-put! s %S-TM %pt-identity)
     (%pt-put! s %S-TLM %pt-identity)
@@ -408,6 +411,45 @@
          (list (%pt-nth m 0) (%pt-nth m 1) (%pt-nth m 2) (%pt-nth m 3)
                (int+ (%pt-nth m 4) (%pt-mul tx (%pt-nth m 0))) (int+ (%pt-nth m 5) (%pt-mul tx (%pt-nth m 1))))))
      (%pt-get s %S-TM))))
+; The /ActualText of the properties D, when they have one and no sequence
+; open around it has: the text the sequence just begun is read as (ISO
+; 32000-1, 14.9.4).  An empty one, or a soft hyphen alone -- a word broken
+; at a line's end -- is left to the characters shown.
+(def %pt-actual!
+  (fn (_ f s d)
+    ((fn (_ t)
+       (when (match ((%pt-tagged? t (lit string)) (null? (%pt-get s %S-ACTUAL))) (#t #f))
+         ((fn (_ text)
+            (unless (match ((str=? text "") #t) (#t (str=? text "\xc2\xad")))
+              (%pt-put! s %S-ACTUAL (pair (%pt-get s %S-MARKS) text))))
+          (%pt-text t))))
+     (Pdf lookup f d "ActualText"))))
+; The innermost marked-content sequence ended, its /ActualText with it.
+(def %pt-unmark!
+  (fn (_ s)
+    (def marks (%pt-get s %S-MARKS))
+    (unless (null? marks)
+      (def actual (%pt-get s %S-ACTUAL))
+      (when (match ((null? actual) #f) (#t (same? (first actual) marks))) (%pt-put! s %S-ACTUAL ()))
+      (%pt-put! s %S-MARKS (rest marks)))))
+; The run of TEXT at X Y, SIZE high and WIDE across in FONT, onto the
+; runs.  Inside an /ActualText the first run is that text, and those after
+; it on its line only make it wider.
+(def %pt-run-shown!
+  (fn (_ s x y size wide text font)
+    (def actual (%pt-get s %S-ACTUAL))
+    (def runs (%pt-get s %S-RUNS))
+    (match
+      ((null? actual) (unless (str=? text "") (%pt-put! s %S-RUNS (pair (list x y size wide text font) runs))))
+      ((not (null? (rest actual)))
+        (do (%pt-put! s %S-RUNS (pair (list x y size wide (rest actual) font) runs))
+            (%pt-put! s %S-ACTUAL (pair (first actual) ()))))
+      ((match ((null? runs) #f) (#t (int= (%pt-nth (first runs) 1) y)))
+        ((fn (_ r)
+           (%pt-put! s %S-RUNS
+             (pair (list (first r) y (%pt-nth r 2) (%pt-max (%pt-nth r 3) (int- (int+ x wide) (first r))) (%pt-nth r 4) (%pt-nth r 5)) (rest runs))))
+         (first runs)))
+      (#t ()))))
 ; Show a string object: one run of its codes' text, and the text matrix
 ; moved past them.
 (def %pt-show!
@@ -439,15 +481,10 @@
       (def m (%pt-concat (%pt-get s %S-TM) (%pt-get s %S-CTM)))
       (def sx (%pt-max (%pt-abs (%pt-nth m 0)) (%pt-abs (%pt-nth m 1))))
       (def sy (%pt-max (%pt-abs (%pt-nth m 2)) (%pt-abs (%pt-nth m 3))))
+      (def y (int+ (%pt-nth m 5) (%pt-mul (%pt-get s %S-RISE) (%pt-nth m 3))))
+      (%pt-run-shown! s (int+ (%pt-nth m 4) (%pt-mul (%pt-get s %S-RISE) (%pt-nth m 2))) y (%pt-mul size sy) (%pt-mul (rest got) sx) (first got) (%pt-nth font 4))
       (unless (str=? (first got) "")
-        (%pt-put! s %S-RUNS
-          (pair (list (int+ (%pt-nth m 4) (%pt-mul (%pt-get s %S-RISE) (%pt-nth m 2)))
-                      (int+ (%pt-nth m 5) (%pt-mul (%pt-get s %S-RISE) (%pt-nth m 3)))
-                      (%pt-mul size sy) (%pt-mul (rest got) sx) (first got) (%pt-nth font 4))
-                (%pt-get s %S-RUNS)))
-        ((fn (_ info)
-           (unless (null? info)
-             (%pt-put! s %S-INFOS (pair (pair (int+ (%pt-nth m 5) (%pt-mul (%pt-get s %S-RISE) (%pt-nth m 3))) info) (%pt-get s %S-INFOS)))))
+        ((fn (_ info) (unless (null? info) (%pt-put! s %S-INFOS (pair (pair y info) (%pt-get s %S-INFOS)))))
          (%pt-marked s 1)))
       (%pt-advance! s (rest got)))))
 ; Start the next line: the line matrix moved by TX TY, the text matrix it.
@@ -597,7 +634,7 @@
                          (%pt-put! s %S-STACK (rest (%pt-get s %S-STACK)))))
                      ((str=? op "BMC") (%pt-put! s %S-MARKS (pair (List map (fn (_ _) ()) %pt-mark-keys) (%pt-get s %S-MARKS))))
                      ((str=? op "BDC") (%pt-mark! f s res (arg args 0)))
-                     ((str=? op "EMC") (unless (null? (%pt-get s %S-MARKS)) (%pt-put! s %S-MARKS (rest (%pt-get s %S-MARKS)))))
+                     ((str=? op "EMC") (%pt-unmark! s))
                      ((match ((str=? op "Do") (%pt-image? f (Pdf lookup f (Pdf lookup f res "XObject") (%pt-name (arg args 0))))) (#t #f))
                        (%pt-image! s))
                      ((str=? op "Do")
@@ -636,6 +673,7 @@
   (fn (_ f s res props)
     ((fn (_ d)
        (%pt-put! s %S-MARKS (pair (List map (fn (_ k) (%pt-entry-text f d k)) %pt-mark-keys) (%pt-get s %S-MARKS)))
+       (%pt-actual! f s d)
        (%pt-raw! f s d "Html" (lit html-block))
        (%pt-raw! f s d "HtmlInline" (lit html-inline)))
      (match ((%pt-tagged? props (lit name)) (Pdf lookup f (Pdf lookup f res "Properties") (%pt-name props)))

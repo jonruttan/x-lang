@@ -15,7 +15,9 @@
 ;
 ; Text is written in WinAnsiEncoding, so a character outside it -- outside
 ; Latin-1 and the quotes, dashes and few letters Windows adds -- is written
-; as a question mark.  The title, and the text the file's dictionaries
+; as a question mark inside a /Span sequence whose /ActualText is the
+; character, so the text is kept though the page does not show it.  The
+; title, and the text the file's dictionaries
 ; hold -- a picture's /Alt, a link's title, a code block's info string --
 ; are text strings, UTF-16 when past ASCII, so they keep any character.
 ; A link is its text with an annotation over it that
@@ -97,10 +99,12 @@
         (list "Helvetica-Oblique" "96/FontBBox[-170 -225 1116 931]/ItalicAngle -12/Ascent 718/Descent -207/CapHeight 718/StemV 88")
         (list "Helvetica-BoldOblique" "96/FontBBox[-174 -228 1114 962]/ItalicAngle -12/Ascent 718/Descent -207/CapHeight 718/StemV 140")
         (list "Courier" "33/FontBBox[-23 -250 715 805]/ItalicAngle 0/Ascent 629/Descent -157/CapHeight 562/StemV 51")))
-; The width of CODE in FONT, in thousandths of the size.
+; The width of CODE in FONT, in thousandths of the size; a negative one is
+; shown as a question mark.
 (def %pw-wide
-  (fn (_ font code)
+  (fn (self font code)
     (match ((int= font 4) 600)
+           ((int< code 0) (self font 63))
            ((int< code 32) 0)
            ((int< 255 code) 0)
            ((int= (int& font 1) 1) (obj-ref %pw-bold (int+ (int- code 32) 1)))
@@ -108,14 +112,16 @@
 
 ; --- text -------------------------------------------------------------------
 (def %pw-u8 (fn (_ p i) (int& (ptr-ref p i 1) 255)))
-; The WinAnsi code of a code point, a question mark's for one it lacks.
+; The WinAnsi code of a code point, or for one it lacks the code point
+; made negative: a question mark is shown for it, with the character as the
+; /ActualText.
 (def %pw-code
   (fn (_ cp)
     (match ((int< cp 32) 32)
            ((int< cp 127) cp)
-           ((int< cp 160)  63)
+           ((int< cp 160) (int- 0 cp))
            ((int< cp 256) cp)
-           (#t ((fn (self c) (match ((int< 159 c) 63) ((eq? (pdf-encoding "WinAnsiEncoding" c) cp) c) (#t (self (int+ c 1))))) 128)))))
+           (#t ((fn (self c) (match ((int< 159 c) (int- 0 cp)) ((eq? (pdf-encoding "WinAnsiEncoding" c) cp) c) (#t (self (int+ c 1))))) 128)))))
 ; The code point of the UTF-8 at I of P, before N: (CODE-POINT . NEXT).  A
 ; byte that starts no character is itself.
 (def %pw-cp
@@ -449,6 +455,19 @@
       (match ((null? form) "")
              (#t (Str8 append "/XForm[" (Str8 str (first form)) " " (%pw-text-string (List ref 1 form)) " /" (%pw-field-name (List ref 2 form)) " /" (%pw-field-name (List ref 3 form)) "]")))
       "/DA(/F0 " (Str8 str size) " Tf 0 g)>>")))
+; The operators that show CODES, a list of %pw-code's: each run of
+; characters WinAnsi lacks as question marks inside a /Span sequence whose
+; /ActualText is the characters (ISO 32000-1, 14.9.4).
+(def %pw-strings
+  (fn (self codes)
+    (def lacks? (fn (_ c) (int< c 0)))
+    (def lack (List take-while lacks? codes))
+    (def has (List take-while (fn (_ c) (not (lacks? c))) codes))
+    (match ((null? codes) "")
+           ((null? lack) (Str8 append " (" (%pw-literal has) ") Tj" (self (List drop (List length has) codes))))
+           (#t (Str8 append " /Span<</ActualText<FEFF" (%str-concat (List map (fn (_ c) (%pw-utf16 (int- 0 c))) lack)) ">>>BDC ("
+                            (%pw-literal (List map (fn (_ _) 63) lack)) ") Tj EMC"
+                            (self (List drop (List length lack) codes)))))))
 ; The operators that show a line's chunks from X on the baseline Y at
 ; SIZE: a font named when it changes, a space between chunks, and each
 ; picture between text objects, its bottom on the baseline.
@@ -462,7 +481,7 @@
     (def flush!
       (fn (_)
         (unless (null? codes)
-          (set! out (pair (Str8 append " (" (%pw-literal (List reverse codes)) ") Tj") out))
+          (set! out (pair (%pw-strings (List reverse codes)) out))
           (set! codes ()))))
     (def link ())
     ; A string ends where the font or the link changes, so a link's text is
@@ -523,15 +542,21 @@
           (obj-set! s 4 (List append (List reverse (%pw-annotations line x (int- (%pw-y s) (int* size 1000)) size)) (obj-ref s 4))))
         (obj-set! s 1 (int- (%pw-y s) leading)))
       (%pw-lines chunks (int/ (int- (int- %pw-width %pw-margin) x) size)))))
-; The lines of TEXT, each cut to WIDE bytes a piece.
+; The lines of TEXT, each cut to WIDE characters a piece.
 (def %pw-code-lines
   (fn (_ text wide)
     (List flat-map
       (fn (_ line)
-        ((fn (self l acc)
-           (match ((int< wide (Str8 length l)) (self (Str8 sub wide (int- (Str8 length l) wide) l) (pair (Str8 sub 0 wide l) acc)))
-                  (#t (List reverse (pair l acc)))))
-         line ()))
+        (def p (str->ptr line))
+        (def n (str-byte-len line))
+        ; The byte K characters past the byte I, or the end.
+        (def past (fn (self i k) (match ((int< i n) (match ((int= k 0) i) (#t (self (rest (%pw-cp p i n)) (int- k 1))))) (#t n))))
+        ((fn (self i acc)
+           ((fn (_ to)
+              (match ((int< to n) (self to (pair (Str8 sub i (int- to i) line) acc)))
+                     (#t (List reverse (pair (Str8 sub i (int- n i) line) acc)))))
+            (past i wide)))
+         0 ()))
       ((fn (_ ls) (match ((null? ls) ()) ((str=? (List last ls) "") (List init ls)) (#t ls))) (Str8 split "\n" text)))))
 ; --- tables -----------------------------------------------------------------
 ; A cell's text is set PAD in from its column's edges and VPAD below and
@@ -1019,7 +1044,7 @@
   (static
     (method bytes (self (param blocks LIST "A document's blocks")
                         . (param more ANY "Optionally the document's title for the file's /Info, or nil; then the image files, each (DEST . FILE): the bytes of the file an image's destination DEST names, a region (BUF START LEN)"))
-      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it a question mark. A link is its text under a link annotation that goes to its destination, its title the /Contents. A code block with an info string has each line in a /Code marked-content sequence holding it as /Info. An image whose file is given and is a JPEG, PNG or GIF is a picture, a CSS pixel a pixel: on lines of its own when it is a paragraph alone, made smaller to fit the width and a page, else on its line, its bottom on the baseline, made smaller to the text's size; its alternative text its /Alt, its destination its /Src and its title its /Title; any other image is its alternative text. A form's field is a form field on its line, drawn by the viewer: a check box or radio button a button field, a submit or other button a push button (a submit button submitting to its form's action), a select a combo box, any other a text field, its type and form kept in /XType and /XForm. Raw HTML paints nothing and is held where it stands, its text the /Html (a block's) or /HtmlInline (an inline's) of a marked-content sequence."
+      (doc "The bytes of a PDF that sets the blocks: headings bold at a size for each level, paragraphs broken at spaces and set ragged right, emph oblique and strong bold, code and code blocks in Courier, list items indented, quotes indented with a grey bar down their side, a rule for a thematic break, a table as a grid of ruled cells (columns as wide as their widest cell or sharing the page, a cell aligned as its column, a header row bold), a new page when one is full. Text is WinAnsiEncoding, a character outside it shown as a question mark whose /ActualText is the character. A link is its text under a link annotation that goes to its destination, its title the /Contents. A code block with an info string has each line in a /Code marked-content sequence holding it as /Info. An image whose file is given and is a JPEG, PNG or GIF is a picture, a CSS pixel a pixel: on lines of its own when it is a paragraph alone, made smaller to fit the width and a page, else on its line, its bottom on the baseline, made smaller to the text's size; its alternative text its /Alt, its destination its /Src and its title its /Title; any other image is its alternative text. A form's field is a form field on its line, drawn by the viewer: a check box or radio button a button field, a submit or other button a push button (a submit button submitting to its form's action), a select a combo box, any other a text field, its type and form kept in /XType and /XForm. Raw HTML paints nothing and is held where it stands, its text the /Html (a block's) or /HtmlInline (an inline's) of a marked-content sequence."
         (returns LIST "(BUF START LENGTH): the file")
         (example "(do (import x/codec/pdf-text) (def r (PdfWrite bytes (list (list 'heading 1 (list \"Hi\")) (list 'paragraph (list \"a \" (list 'strong (list \"b\")) \" c\"))) \"T\")) (list (PdfText title (first r) (List ref 2 r)) (PdfText parse (first r) (List ref 2 r))))" "(\"T\" (('heading 1 (\"Hi\")) ('paragraph (\"a \" ('strong (\"b\")) \" c\"))))"))
       (def s (%pw-state (match ((null? more) ()) ((null? (rest more)) ()) (#t (first (rest more))))))
