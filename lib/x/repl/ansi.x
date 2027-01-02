@@ -8,9 +8,9 @@
 ; every use is a zero-cost no-op). When stdout is not a terminal, or NO_COLOR
 ; is set, or TERM is "dumb", or --no-color was passed, color is off.
 ;
-; Color scheme follows LSP semantic token types mapped to standard ANSI:
-;   number=yellow, string=green, variable/symbol=blue, keyword=bold-red,
-;   function=cyan, string.escape/char=magenta, regexp=red, nil=dim
+; A printed result is coloured by the theme in use (Theme, x/tool/syntax): a
+; number, string, character, symbol, #t or #f in its class's colour.  A theme
+; has no class for a function or nil, so those are always cyan and dim.
 ;
 ; Load-time wiring (by design, the module's integration job): fills doc.x's
 ; %c-* color stubs and installs the syntax-highlighted REPL printer.
@@ -78,6 +78,13 @@
         (example "(boolean? (Ansi enabled?))" "#t")
         (sample "(Ansi enabled?)" "#t at a terminal; #f under NO_COLOR, TERM=dumb, --no-color or a pipe"))
       %ansi?)
+    (method exact? (self)
+      (doc "Whether the terminal shows exact, 24-bit colours: $COLORTERM is truecolor or 24bit. Asked of the environment each time."
+        (returns BOOL "#t or #f")
+        (example "(boolean? (Ansi exact?))" "#t")
+        (sample "(Ansi exact?)" "#t under COLORTERM=truecolor"))
+      (let ((c (Sys getenv "COLORTERM")))
+        (if (null? c) #f (or (str=? c "truecolor") (str=? c "24bit")))))
     (method wrap (self (param style STRING "ANSI escape sequence") (param text STRING "Text to wrap"))
       (doc "Wrap text in an ANSI style code with automatic reset."
         (returns STRING "Text wrapped in ANSI codes, or plain text if colors disabled")
@@ -94,12 +101,12 @@
         (do (import x/tool/syntax)
             (display (Syntax ansi code ((Syntax x) spans code) 0 (Str8 length code))))))
     (method enable-repl (self)
-      (doc "Enable syntax-highlighted REPL output using LSP semantic token colors."
+      (doc "Print REPL results in the colours of the theme in use."
         (sample "(Ansi enable-repl)" "results print in colour from the next line on; nothing changes when colour is off"))
       (unless (not %ansi?)
         (set! %repl-print
           (fn (_ result)
-            (unless (null? result) (%ansi-write result))
+            (unless (null? result) (%ansi-theme!) (%ansi-write result))
             (newline)))
         ; Remembered, so `install` can tell a printer THIS class put there
         ; from one a lang installed for itself -- and registered as x's, so a
@@ -142,12 +149,7 @@
         (Ansi bold-yellow (str-append (%sgr "1") (%sgr "33")))
         (Ansi bold-red    (str-append (%sgr "1") (%sgr "31")))
         (Ansi bold-blue   (str-append (%sgr "1") (%sgr "34")))
-        ; The printer's own colours.
-        (set! %c-number   (Ansi yellow))
-        (set! %c-string   (Ansi green))
-        (set! %c-symbol   (Ansi blue))
-        (set! %c-char     (Ansi magenta))
-        (set! %c-bool     (Ansi bold-red))
+        ; The printer's colours that are not the theme's.
         (set! %c-nil-val  (Ansi dim))
         (set! %c-function (Ansi cyan))
         (set! %c-rst      (Ansi reset))
@@ -183,18 +185,29 @@
         ()))
 ))
 
-; --- LSP semantic token colors ---
-; number=yellow, string=green, symbol=blue, char=magenta,
-; keyword/bool=bold-red, function=cyan, regexp=red, nil=dim
+; --- The printer's colours ---
+; The theme's are set before each result is printed, so a theme chosen during
+; a session colours the next one.
 
-(def %c-number   (Ansi yellow))
-(def %c-string   (Ansi green))
-(def %c-symbol   (Ansi blue))
-(def %c-char     (Ansi magenta))
-(def %c-bool     (Ansi bold-red))
+(def %c-number   "")
+(def %c-string   "")
+(def %c-symbol   "")
+(def %c-char     "")
+(def %c-bool     "")
 (def %c-nil-val  (Ansi dim))
 (def %c-function (Ansi cyan))
 (def %c-rst      (Ansi reset))
+
+; Take the theme's colours.  x/tool/syntax is imported here because this file
+; is boot-included and cannot import it at load.
+(def %ansi-theme!
+  (fn (_)
+    (import x/tool/syntax)
+    (set! %c-number (Syntax code 'number))
+    (set! %c-string (Syntax code 'string))
+    (set! %c-symbol (Syntax code 'name))
+    (set! %c-char   (Syntax code 'char))
+    (set! %c-bool   (Syntax code 'constant))))
 
 ; --- Syntax-highlighted recursive writer ---
 ;
@@ -251,7 +264,7 @@
 (image-recache-hook! (fn (_) (Ansi install)))
 
 (doc (provide x/repl/ansi Ansi)
-  (note "Color scheme: LSP semantic tokens — number=yellow, string=green, symbol=blue, char=magenta, bool=bold-red, function=cyan.")
+  (note "REPL results are drawn in the theme in use (Theme, x/tool/syntax); functions are cyan and nil is dim in every theme.")
   (note "Colors are Ansi static fields ((Ansi red), (Ansi bold-cyan), ...); empty strings when color is off.")
   (note "Respects NO_COLOR and TERM=dumb; pass --no-color to disable.")
   (example "(Str8 sub 0 3 (Ansi wrap \"<\" \"hi\"))" "\"<hi\"")

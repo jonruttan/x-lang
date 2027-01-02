@@ -16,6 +16,7 @@
 (module x/tui/picture)
 (import x/type/class)
 (import x/type/vector)
+(import x/tui/style style-nearest)
 
 (import x/core/doors int& int* int+ int- int/ int< int= int>> ptr-ref str->ptr)
 (def %pc-cvt (prim-ref (lit convert) (lit to)))
@@ -71,31 +72,12 @@
 
 ; --- Colours ---------------------------------------------------------------
 
-; The 256-colour palette's cube levels, and the nearest level of a value.
-(def %pc-levels (list 0 95 135 175 215 255))
-(def %pc-level (fn (_ v) (match ((int< v 48) 0) ((int< v 115) 1) (#t (int/ (int- v 35) 40)))))
-(def %pc-sq (fn (_ x) (int* x x)))
-(def %pc-dist
-  (fn (_ r g b r2 g2 b2) (int+ (%pc-sq (int- r r2)) (int+ (%pc-sq (int- g g2)) (%pc-sq (int- b b2))))))
-; The nearest of the cube's colours and the 24 greys (8, 18, ... 238).
-(def %pc-index
-  (fn (_ c)
-    (def r (first c)) (def g (List ref 1 c)) (def b (List ref 2 c))
-    (def ri (%pc-level r)) (def gi (%pc-level g)) (def bi (%pc-level b))
-    (def cube (int+ 16 (int+ (int* ri 36) (int+ (int* gi 6) bi))))
-    (def gk (%pc-min 23 (%pc-max 0 (int/ (int- (int/ (int+ r (int+ g b)) 3) 3) 10))))
-    (def gv (int+ 8 (int* gk 10)))
-    (match ((int< (%pc-dist r g b gv gv gv)
-                  (%pc-dist r g b (List ref ri %pc-levels) (List ref gi %pc-levels) (List ref bi %pc-levels)))
-             (int+ 232 gk))
-           (#t cube))))
-
 ; The SGR parameters setting colour C as BASE (38 foreground, 48 background).
 (def %pc-colour
   (fn (_ base c colours)
     (match ((eq? colours (lit rgb))
              (list base ";2;" (%pc-dec (first c)) ";" (%pc-dec (List ref 1 c)) ";" (%pc-dec (List ref 2 c))))
-           (#t (list base ";5;" (%pc-dec (%pc-index c)))))))
+           (#t (list base ";5;" (%pc-dec (style-nearest c)))))))
 
 ; A cell as (TEXT FG BG): the half block and its colours, nil for the
 ; terminal's own.

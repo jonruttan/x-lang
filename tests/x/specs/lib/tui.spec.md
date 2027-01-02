@@ -38,6 +38,16 @@ Wide CJK and emoji take two columns, combining marks and controls none.
 ---
     ("\x1b[0;1;4;34m" 4 512 17 #t 12 200 "\x1b[0m" "\x1b[0;2;91;48;5;200m" ())
 
+### the nearest of the 256 to an exact colour: the cube, or a grey
+
+```x
+(do (import x/tui/style)
+  (List map (fn (_ c) (Style nearest c))
+    '((0 0 0) (255 255 255) (255 0 0) (128 128 128) (174 174 174) (226 137 100) (0 95 135))))
+```
+---
+    (16 231 196 244 145 173 24)
+
 ## Screen
 
 ### the first render draws every row, later ones only the changed cells

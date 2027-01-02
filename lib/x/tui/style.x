@@ -9,7 +9,7 @@
 (module x/tui/style)
 (import x/type/class)
 
-(import x/core/doors int& int+ int< int<< int>> int|)
+(import x/core/doors int& int* int+ int- int/ int< int<< int>> int|)
 (def %st-cvt (prim-ref (lit convert) (lit to)))
 (def %st-string (Type named STRING))
 (def %st-num (fn (_ n) (%st-cvt n %st-string 10)))
@@ -30,6 +30,29 @@
            ((match ((int< c 0) #t) ((int< 255 c) #t) (#t #f))
              (Err raise (lit value) "Style: a colour is 0 to 255" c))
            (#t (int+ c 1)))))
+; The 6x6x6 cube's levels are 0, 95, 135, 175, 215 and 255: the nearest
+; level's index to a value, and an index's level.
+(def %st-level (fn (_ v) (match ((int< v 48) 0) ((int< v 115) 1) (#t (int/ (int- v 35) 40)))))
+(def %st-level-value (fn (_ i) (match ((= i 0) 0) (#t (int+ 55 (int* 40 i))))))
+(def %st-square (fn (_ x) (int* x x)))
+(def %st-distance
+  (fn (_ r g b r2 g2 b2)
+    (int+ (%st-square (int- r r2)) (int+ (%st-square (int- g g2)) (%st-square (int- b b2))))))
+; The nearest of colours 16-255, the cube and the 24 greys from 8 by tens, to
+; C, a list starting RED GREEN BLUE, each 0-255.  0-15 are left out, a
+; terminal setting those as it likes.  A plain function: a picture asks it
+; once a pixel.
+(def style-nearest
+  (fn (_ c)
+    (def r (first c)) (def g (first (rest c))) (def b (first (rest (rest c))))
+    (def ri (%st-level r)) (def gi (%st-level g)) (def bi (%st-level b))
+    (def mean (int/ (int+ r (int+ g b)) 3))
+    (def step (match ((int< mean 8) 0) ((int< 238 mean) 23) (#t (int/ (int- mean 3) 10))))
+    (def grey (int+ 8 (int* 10 step)))
+    (match ((int< (%st-distance r g b grey grey grey)
+                  (%st-distance r g b (%st-level-value ri) (%st-level-value gi) (%st-level-value bi)))
+             (int+ 232 step))
+           (#t (int+ 16 (int+ (int* 36 ri) (int+ (int* 6 gi) bi)))))))
 ; The SGR parameters for colour field F (colour plus one, 0 for none): BASE
 ; for 0-7, BRIGHT for 8-15, EXTENDED;5;N past them.
 (def %st-colour-codes
@@ -91,6 +114,12 @@
         (returns ANY "0-255 or nil")
         (example "(Style bg (Style make () () 200))" "200"))
       ((fn (_ f) (match ((= f 0) ()) (#t (- f 1)))) (int& (int>> style 17) 511)))
+    (method nearest (self (param colour LIST "RED, GREEN and BLUE, each 0-255"))
+      (doc "The colour 16-255 nearest an exact one, for a terminal of 256 colours. 0-15 are never answered: each terminal sets those as it likes."
+        (returns INTEGER "16-255")
+        (example "(Style nearest (list 255 0 0))" "196")
+        (example "(Style nearest (list 128 128 128))" "244"))
+      (style-nearest colour))
     (method sgr (self (param style INTEGER "A style"))
       (doc "The escape sequence that sets STYLE: it resets first, so it does not depend on the style before it."
         (returns STRING "ESC [ 0 ; ... m")
@@ -98,4 +127,4 @@
         (example "(Style sgr (Style make '(dim) 9 200))" "\"\\x1b[0;2;91;48;5;200m\""))
       (style-sgr style))))
 
-(provide x/tui/style Style style-sgr)
+(provide x/tui/style Style style-sgr style-nearest)
