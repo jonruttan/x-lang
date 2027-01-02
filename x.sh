@@ -154,49 +154,91 @@ xon_lang_name() {
 	done < "$1"
 }
 
-# The directory of the bundle calling itself $1, or empty.  Factored out
-# because dependency resolution needs exactly the same lookup, including the
-# duplicate-name refusal: a bundle reached as a dependency is no more allowed
-# to be ambiguous than one named on the command line.
-bundle_dir_of() {
-	_found=
+# Every installed bundle's name and directory, one NAME"DIRECTORY a line with
+# a newline ahead of each.  A name ends at its first quote, so the quote
+# separates the two whatever the name holds.  Read once, on the first lookup:
+# a bundle with requirements looks up several names, and each lookup would
+# otherwise read every installed bundle.xon again.
+_nl='
+'
+bundle_index=
+bundle_index_read() {
+	[ -z "$bundle_index" ] || return 0
+	# What `cd BUNDLE && pwd` answers, asked once for the directory that holds
+	# them all.
+	_root=$(cd "$BUNDLES_PATH" 2>/dev/null && pwd) || return 0
 	for _d in "$BUNDLES_PATH"*/; do
 		[ -f "$_d/bundle.xon" ] || continue
 		xon_lang_name "$_d/bundle.xon"
-		[ "$_n" = "$1" ] || continue
-		# TWO BUNDLES CLAIMING ONE NAME IS A MISCONFIGURATION, not a race to
-		# be won by directory order: a project pins ONE release, and picking
-		# silently would make which one you got depend on the filesystem.
-		if [ -n "$_found" ]; then
+		[ -n "$_n" ] || continue
+		_d=${_d%/}
+		bundle_index="$bundle_index$_nl$_n\"${_root%/}/${_d##*/}"
+	done
+	bundle_index="$bundle_index$_nl"
+}
+
+# _found set to the directory of the bundle calling itself $1, or status 1.
+# Factored out because dependency resolution needs exactly the same lookup,
+# including the duplicate-name refusal: a bundle reached as a dependency is no
+# more allowed to be ambiguous than one named on the command line.  It answers
+# in a variable, as the readers below do, because a command substitution is a
+# process and every launch of a bundle pays for it.
+bundle_dir_of() {
+	_found=
+	bundle_index_read
+	case $bundle_index in
+		*"$_nl$1\""*) ;;
+		*) return 1 ;;
+	esac
+	_v=${bundle_index#*"$_nl$1\""}
+	_found=${_v%%"$_nl"*}
+	# TWO BUNDLES CLAIMING ONE NAME IS A MISCONFIGURATION, not a race to
+	# be won by directory order: a project pins ONE release, and picking
+	# silently would make which one you got depend on the filesystem.
+	case $_v in
+		*"$_nl$1\""*)
+			_v=${_v#*"$_nl$1\""}
 			echo "Error: two bundles both call themselves '$1':" >&2
 			echo "    $_found" >&2
-			echo "    $_d" >&2
+			echo "    ${_v%%"$_nl"*}" >&2
 			echo "  remove the one you are not pinning" >&2
 			exit 1
-		fi
-		_found="$_d"
-	done
-	[ -n "$_found" ] || return 1
-	(cd "$_found" && pwd)
+			;;
+	esac
 }
 
-# The (requires-bundle ...) rows of $1's bundle.xon, as NAME|VERSION tokens with
-# VERSION empty when the row names none.  One expression for each shape rather
-# than optional groups, because BRE has no optional group worth relying on.  A
-# row's third string is the repository the bundle comes from, which only the
-# workflows that clone it read.
+# _reqs set to the (requires-bundle ...) rows of $1's bundle.xon, in the order
+# they stand, as NAME|VERSION tokens with VERSION empty when the row names
+# none.  A row's third string is the repository the bundle comes from, which
+# only the workflows that clone it read.
 bundle_reqs_of() {
-	sed -n 's/^(requires-bundle "\([^"]*\)"[^"]*"\([^"]*\)"[^"]*"[^"]*").*/\1|\2/p' "$1/bundle.xon"
-	sed -n 's/^(requires-bundle "\([^"]*\)"[^"]*"\([^"]*\)").*/\1|\2/p' "$1/bundle.xon"
-	sed -n 's/^(requires-bundle "\([^"]*\)")[[:space:]]*$/\1|/p' "$1/bundle.xon"
+	_reqs=
+	while IFS= read -r _l || [ -n "$_l" ]; do
+		case $_l in
+			'(requires-bundle "'*\"*) ;;
+			*) continue ;;
+		esac
+		_v=${_l#*\"}
+		_n=${_v%%\"*}
+		_v=${_v#*\"}
+		case $_v in
+			')'*) _reqs="$_reqs $_n|" ;;
+			*\"*\"*)
+				_v=${_v#*\"}
+				_reqs="$_reqs $_n|${_v%%\"*}"
+				;;
+		esac
+	done < "$1/bundle.xon"
 }
 
-# What an INSTALLED lang says it is.  Written by its `make install` from git
-# describe, never committed -- a version in bundle.xon could only be true at the
-# one commit that gets tagged, and would lie on every other.  Absent in a
-# checkout, which is a fact worth reporting rather than papering over.
+# _have set to what an INSTALLED lang says it is, or empty.  Written by its
+# `make install` from git describe, never committed -- a version in bundle.xon
+# could only be true at the one commit that gets tagged, and would lie on every
+# other.  Absent in a checkout, which is a fact worth reporting rather than
+# papering over.
 bundle_version_of() {
-	[ -f "$1/version" ] && head -1 "$1/version"
+	_have=
+	[ ! -f "$1/version" ] || IFS= read -r _have < "$1/version" || :
 }
 
 # Every root $1's bundle needs armed, deepest dependency first, in
@@ -218,7 +260,7 @@ bundle_version_of() {
 # $2 is the chain so far, used both to break cycles and to say where a missing
 # lang was asked for.
 bundle_deps_collect() {
-	_dir=$(bundle_dir_of "$1") || {
+	bundle_dir_of "$1" || {
 		echo "Error: lang '$1' is required but not installed" >&2
 		echo "  required by: $2" >&2
 		echo "  searched ${BUNDLES_PATH}*/bundle.xon" >&2
@@ -231,6 +273,10 @@ bundle_deps_collect() {
 			exit 1
 			;;
 	esac
+	# The directory is kept as $4: the shell's variables are global, so the
+	# recursion below rebinds _found, and a chain A -> B -> C would append C
+	# in B's place.  Positional parameters are each call's own.
+	set -- "$1" "$2" "$3" "$_found"
 	# $3 is the version the requirer named, empty when it named none.
 	#
 	# COMPARED FOR EQUALITY, NEVER PARSED -- the platform's existing rule for
@@ -238,35 +284,34 @@ bundle_deps_collect() {
 	# ranges would need a version algebra this tree has avoided everywhere
 	# else; equality plus a declared waiver is smaller and says what it means.
 	if [ -n "$3" ] && [ -z "$allow_bundle_skew" ]; then
-		_have=$(bundle_version_of "$_dir")
+		bundle_version_of "$4"
 		if [ -z "$_have" ]; then
 			echo "Error: lang '$1' is required at $3 but reports no version" >&2
 			echo "  required by: $2" >&2
-			echo "  $_dir carries no version stamp -- it is a checkout, not an install" >&2
+			echo "  $4 carries no version stamp -- it is a checkout, not an install" >&2
 			echo "  run 'make install' in it, or pass --allow-bundle-skew" >&2
 			exit 1
 		fi
 		if [ "$_have" != "$3" ]; then
 			echo "Error: lang '$1' is $_have, but $3 is required" >&2
 			echo "  required by: $2" >&2
-			echo "  found in $_dir" >&2
+			echo "  found in $4" >&2
 			echo "  install the version asked for, or pass --allow-bundle-skew" >&2
 			exit 1
 		fi
 	fi
-	# The directory is kept as $4: the shell's variables are global, so the
-	# recursion below rebinds _dir, and a chain A -> B -> C would append C
-	# in B's place.  Positional parameters are each call's own.
-	set -- "$1" "$2" "$3" "$_dir"
-	for _row in $(bundle_reqs_of "$4"); do
+	# Already armed for another requirer, and its own rows walked then.  Every
+	# requirer's version is checked, above, before this.
+	case " $BUNDLE_DEPS " in
+		*" $4 "*) return 0 ;;
+	esac
+	bundle_reqs_of "$4"
+	for _row in $_reqs; do
 		bundle_deps_collect "${_row%%|*}" "$2 $1" "${_row#*|}"
 	done
 	# Append after our own dependencies, so a diamond arms the shared one
 	# once and earliest.
-	case " $BUNDLE_DEPS " in
-		*" $4 "*) ;;
-		*) BUNDLE_DEPS="$BUNDLE_DEPS $4" ;;
-	esac
+	BUNDLE_DEPS="$BUNDLE_DEPS $4"
 }
 
 # The entries a bundle.xon lists, one name a line: its (entry NAME) rows.
@@ -311,7 +356,7 @@ bundle_resolve() {
 		*/*) _bn=${1%%/*}; _be=${1#*/} ;;
 		*) _bn=$1; _be=$X_RUN ;;
 	esac
-	_found=$(bundle_dir_of "$_bn") || return 0
+	bundle_dir_of "$_bn" || return 0
 	BUNDLE_DIR="$_found"
 	BUNDLE_NAME="$_bn"
 	BUNDLE_MODULE="$_bn/$_be"
@@ -324,7 +369,8 @@ bundle_resolve() {
 	path_form_safe "$BUNDLE_DIR" "bundle root"
 	# Dependencies of the bundle itself, not the bundle -- it is armed by
 	# bundle_form, after these and therefore ahead of them in the search.
-	for _row in $(bundle_reqs_of "$BUNDLE_DIR"); do
+	bundle_reqs_of "$BUNDLE_DIR"
+	for _row in $_reqs; do
 		bundle_deps_collect "${_row%%|*}" "$_bn" "${_row#*|}"
 	done
 	for _d in $BUNDLE_DEPS; do
@@ -340,26 +386,29 @@ bundle_resolve() {
 # it lists one, is imported and not started.  A library named here is armed
 # and nothing is imported.
 extra_resolve() {
-	_found=$(bundle_dir_of "$1") || {
+	bundle_dir_of "$1" || {
 		echo "Error: '$1' is not an installed bundle" >&2
 		echo "  a further -l names a bundle to load beside the first;" >&2
 		echo "  searched ${BUNDLES_PATH}*/bundle.xon" >&2
 		exit 1
 	}
 	path_form_safe "$_found" "bundle root"
+	# Kept by name: the walk below rebinds _found.
+	_extra=$_found
 	case " $(bundle_entries_of "$_found" | tr '\n' ' ') " in
 		*" $X_RUN "*)
 			bundle_entry_check "$_found" "$1" "$X_RUN"
 			EXTRA_MODULES="$EXTRA_MODULES $1/$X_RUN"
 			;;
 	esac
-	for _row in $(bundle_reqs_of "$_found"); do
+	bundle_reqs_of "$_extra"
+	for _row in $_reqs; do
 		bundle_deps_collect "${_row%%|*}" "$1" "${_row#*|}"
 	done
 	for _d in $BUNDLE_DEPS; do
 		path_form_safe "$_d" "required bundle root"
 	done
-	EXTRA_DIRS="$EXTRA_DIRS $_found"
+	EXTRA_DIRS="$EXTRA_DIRS $_extra"
 }
 
 # What stands where a bundle's entry file used to be pasted.  An entry is a
@@ -939,7 +988,7 @@ $user_files}"
 			# does.  With a lang, a file or an expression already given the
 			# word is the program's argument, as it always was.
 			if [ -n "$1" ] && [ -z "$lib_given" ] && [ -z "$file1" ] && [ -z "$have_eval" ]; then
-				bundle_dir_of "${1%%/*}" >/dev/null || {
+				bundle_dir_of "${1%%/*}" || {
 					echo "Error: '${1%%/*}' is not an installed bundle" >&2
 					echo "  x NAME ARG... runs the bundle NAME; searched ${BUNDLES_PATH}*/bundle.xon" >&2
 					echo "  a program's arguments follow --" >&2
